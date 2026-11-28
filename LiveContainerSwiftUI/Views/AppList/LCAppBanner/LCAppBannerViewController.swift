@@ -508,6 +508,18 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             self?.delegate.restoreApp(app: model)
         })
 
+        // 交互一致性第一轮：查看备份——网格菜单（CZFAppGridView）有、
+        // 横幅菜单原来没有；位置对齐网格菜单相对顺序（恢复之后、
+        // 置顶之前），标题与图标同网格菜单一字不差，经 delegate 走
+        // LCAppListView 与网格 onViewBackups 完全相同的入口与参数
+        //（直进数据管理恢复页、搜索预填该 App 显示名）。
+        sectionChildren.append(UIAction(
+            title: "查看备份",
+            image: UIImage(systemName: "externaldrive")
+        ) { [weak self] _ in
+            self?.delegate.viewBackupsApp(app: model)
+        })
+
         // 3.8.641（F1）：置顶/取消置顶——与网格菜单同款（列表置顶键，
         // 与坞固定区无关）；标题硬编码中文，同“复制 Bundle ID”先例。
         sectionChildren.append(UIAction(

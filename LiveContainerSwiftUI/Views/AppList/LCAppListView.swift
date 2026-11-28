@@ -6699,6 +6699,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         batchSelectedIDs = [czfBatchKey(for: app)]
         batchRestoreScopeConfirm = true
     }
+
+    // 交互一致性第一轮：查看备份（LCAppBannerDelegate）——列表模式
+    // 长按菜单入口；函数体与网格菜单 onViewBackups 接线（本文件网格
+    // actions 处）一字相同：同开 LCDataManagementView 恢复页、同以
+    // 该 App 显示名预填备份搜索。
+    func viewBackupsApp(app: LCAppModel) {
+        let czfName = app.appInfo.displayName() ?? ""
+        openNavigationView(view: AnyView(LCDataManagementView(initialSheet: .restore, czfInitialBackupSearchText: czfName)))
+    }
     
     func changeAppVisibility(app: LCAppModel) {
         DispatchQueue.main.async {

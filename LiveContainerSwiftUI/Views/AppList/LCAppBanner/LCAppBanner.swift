@@ -20,6 +20,10 @@ protocol LCAppBannerDelegate {
     // 3.8.726（F-1）：恢复这个 App——列表模式长按菜单入口，唯一实现
     // 方 LCAppListView（单项写入批量选中 + 弹批量恢复范围单）。
     func restoreApp(app: LCAppModel)
+    // 交互一致性第一轮：查看备份——列表模式长按菜单入口，唯一实现
+    // 方 LCAppListView（直进数据管理恢复页、搜索预填该 App 显示名，
+    // 与网格菜单 onViewBackups 接线同一入口、同一参数）。
+    func viewBackupsApp(app: LCAppModel)
 }
 
 struct LCAppBanner: UIViewControllerRepresentable {
