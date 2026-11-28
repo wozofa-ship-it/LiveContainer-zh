@@ -93,7 +93,7 @@ struct LCStorageSummarySection: View {
 
     var body: some View {
         Section("lc.storage.totalStorage".loc) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: LCTheme.Spacing.m) {
                 if isCalculating {
                     HStack {
                         Spacer()
@@ -215,8 +215,8 @@ struct LCStorageSummarySection: View {
 
     @ViewBuilder
     private func storageRow(title: String, size: Int64, color: Color?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: LCTheme.Spacing.m) {
+            HStack(spacing: LCTheme.Spacing.s) {
                 Circle()
                     .fill(color ?? .clear)
                     .frame(width: 8, height: 8)
@@ -264,7 +264,7 @@ struct LCInstalledAppsSection: View {
         NavigationLink {
             LCAppStorageDetailView(appItem: appItem)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: LCTheme.Spacing.m) {
                 // 3.8.515（L39）：iconIsDarkIcon 生成失败时返 nil
                 //（无图标的包），IconImageView 要求非空 UIImage，
                 // 直接传 nil 会在隐式解包处闪退——网格/排序页在
@@ -347,7 +347,7 @@ private struct LCAppStorageDetailView: View {
                 LCAppStorageSummaryHeaderView(appItem: appItem)
 
                 if let bundleSize = appItem.bundleSize {
-                    HStack(spacing: 12) {
+                    HStack(spacing: LCTheme.Spacing.m) {
                         Text("lc.storage.appBundle".loc)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -360,7 +360,7 @@ private struct LCAppStorageDetailView: View {
                             .lineLimit(1)
                     }
                 }
-                HStack(spacing: 12) {
+                HStack(spacing: LCTheme.Spacing.m) {
                     Text("lc.storage.containers".loc)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -388,7 +388,7 @@ private struct LCAppStorageDetailView: View {
 }
 
 private func appContainerRow(_ container: LCAppStorageContainerItem) -> some View {
-    HStack(spacing: 12) {
+    HStack(spacing: LCTheme.Spacing.m) {
         Text(container.name)
             .foregroundStyle(.secondary)
             .lineLimit(1)

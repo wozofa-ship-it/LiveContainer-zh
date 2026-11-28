@@ -258,7 +258,7 @@ struct CZFVPNSettingsView: View {
             Button {
                 showVPNHelp.toggle()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: LCTheme.Spacing.xs) {
                     Text("VPN 说明")
                     Image(systemName: showVPNHelp ? "chevron.up" : "chevron.down")
                 }
@@ -379,7 +379,7 @@ struct CZFVPNSettingsView: View {
                     refreshVPNState()
                 }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: LCTheme.Spacing.s) {
                     if vpnNodeSelecting {
                         Image(systemName: vpnSelectedNodeLinks.contains(link) ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(vpnSelectedNodeLinks.contains(link) ? Color.blue : Color.secondary)
@@ -699,7 +699,7 @@ struct CZFVPNSettingsView: View {
         // 长文字把按钮全挤没了；单独一行文字自然换行，
         // 按钮放下面一行，不再抢宽度。
         if vpnPingRejected && !vpnPinging {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: LCTheme.Spacing.xs) {
                 Text("上次测速被在跑的核心占用，结果没更新：先停核心再测更准，清理/排序按上次真测结果")
                     .font(.footnote)
                     .foregroundStyle(.orange)

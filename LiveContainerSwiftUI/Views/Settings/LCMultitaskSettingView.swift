@@ -111,7 +111,7 @@ struct LCMultitaskSettingView: View {
             }
             
             Section {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: LCTheme.Spacing.m) {
                     HStack {
                         LCSettingsIcon(systemName: "rectangle.expand.horizontal", color: .blue)
                         Text("lc.settings.dockWidth".loc)

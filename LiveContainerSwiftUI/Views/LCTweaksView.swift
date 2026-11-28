@@ -165,7 +165,7 @@ struct LCTweakFolderView : View {
                 // 空态：照源页格式（图标 + 一句文案）；
                 // 工具栏的导入/新建入口挂在 List 上，不受影响。
                 Section {
-                    VStack(spacing: 12) {
+                    VStack(spacing: LCTheme.Spacing.m) {
                         Image(systemName: "building.columns.fill")
                             .font(.system(size: 48))
                             .foregroundColor(.secondary)
@@ -1015,7 +1015,7 @@ struct LCTweaksView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
-                .padding(.vertical, 8)
+                .padding(.vertical, LCTheme.Spacing.s)
                 if selectedTab == .vpn {
                     CZFVPNSettingsView()
                 } else {

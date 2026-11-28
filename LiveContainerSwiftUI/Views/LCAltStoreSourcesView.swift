@@ -1035,7 +1035,7 @@ struct CZFUpdatableAppsSheet: View {
                     }
                 }
                 ForEach(apps, id: \.czfStableID) { app in
-                    HStack(spacing: 12) {
+                    HStack(spacing: LCTheme.Spacing.m) {
                         SourceIconView(url: app.iconURL)
                             .frame(width: 44, height: 44)
                             .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 44), style: .continuous))
@@ -3727,7 +3727,7 @@ private struct CZFTwoYiSection: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: LCTheme.Spacing.s) {
                 // 3.8.714（F-2 补）：包大小动态读——desc 里“约 609 MB”是
                 // 1.1.0 的数；zh/en/zh-Hant 已改 %@ 占位，其余语言无占位、
                 // 参数忽略不崩。大小取 API 资产体积（无则静态值）。
@@ -3756,7 +3756,9 @@ private struct CZFTwoYiSection: View {
             }
             .padding()
             .background(Color(.secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            // 圆角（UI 换新第二版）：原写死 14，不在 LCTheme 刻度
+            // （12/18/22）上；此卡是页内表单式卡片，对齐 Radius.m。
+            .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.m, style: .continuous))
         }
     }
 }
@@ -3924,7 +3926,7 @@ private struct AltStoreSourceSectionView: View {
             // 刷新失败只在列表上方贴一行小提示；无缓存或未展开
             // 时仍走下面的大错误块（与旧行为一致）。
             if let source = item.source, isExpanded || isFiltering {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: LCTheme.Spacing.m) {
                     if let error = item.error {
                         CZFSourceRefreshErrorRow(error: error, onRefresh: onRefresh)
                     }
@@ -3956,7 +3958,7 @@ private struct AltStoreSourceSectionView: View {
                 }
                 .padding()
                 .background(
-                    RoundedRectangle(cornerRadius: 18)
+                    RoundedRectangle(cornerRadius: LCTheme.Radius.card)
                         .fill(Color(uiColor: UIColor.secondarySystemBackground))
                 )
             } else if item.isLoading {
@@ -4207,7 +4209,7 @@ struct LCSourceAppBanner: View {
         HStack {
             HStack(alignment: .center, spacing: 12) {
                 SourceIconView(url: app.iconURL)
-                    .frame(width: 60, height: 60)
+                    .frame(width: LCTheme.IconSize.listApp, height: LCTheme.IconSize.listApp)
                     // 图标圆角（UI 换新第一版）：原写死 14，同尺寸
                     // 在 App 页横幅是 16；改走 LCTheme 统一比例。
                     .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 60), style: .continuous))
@@ -4639,7 +4641,7 @@ struct LCSourceAppDetailView: View {
                         }
                     }
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: LCTheme.Spacing.xs) {
                         Text(model.appInfo.displayName())
                             .font(.system(size: 15)).bold()
                         Text("容器 \(model.uiSelectedContainer?.name ?? model.uiSelectedContainer?.folderName ?? "") • 版本 \(model.appInfo.version())")
@@ -4661,12 +4663,12 @@ struct LCSourceAppDetailView: View {
         NavigationView {
             List {
                 Section {
-                    HStack(spacing: 12) {
+                    HStack(spacing: LCTheme.Spacing.m) {
                         SourceIconView(url: app.iconURL)
                             .frame(width: 64, height: 64)
                             .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 64), style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 64), style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: LCTheme.Spacing.xs) {
                             Text(app.name)
                                 .font(.headline)
                             if let latest = app.latestVersion {
@@ -4691,7 +4693,7 @@ struct LCSourceAppDetailView: View {
                 // 有下载链接时出现）；安装/新建无链接时不关单，
                 // 在详情页内就地提示，不写父级 errorMessage。
                 Section {
-                    HStack(spacing: 12) {
+                    HStack(spacing: LCTheme.Spacing.m) {
                         Button {
                             // 3.8.692（F2）：已装最新版时顶部“安装”变“打开”——
                             // 与列表行绿色“打开”同义；打开不关详情单（行上

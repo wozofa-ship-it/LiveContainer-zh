@@ -630,7 +630,7 @@ struct LCDataManagementView : View {
                 NavigationView {
                     Group {
                         if previewLoading && previewItems.isEmpty {
-                            VStack(spacing: 12) {
+                            VStack(spacing: LCTheme.Spacing.m) {
                                 ProgressView()
                                 Text("正在加载清单…")
                                     .font(.subheadline)
@@ -695,7 +695,7 @@ struct LCDataManagementView : View {
                         ForEach(selectBackupFolders, id: \.self) { folderURL in
                             HStack {
                                 VStack(alignment: .leading) {
-                                    HStack(spacing: 4) {
+                                    HStack(spacing: LCTheme.Spacing.xs) {
                                         Text(folderURL.lastPathComponent)
                                             .font(.headline)
                                         // 3.8.281：锁了的备份挂 🔒
@@ -1011,7 +1011,7 @@ struct LCDataManagementView : View {
 
             Section(header: Text("lc.settings.backupRestore".loc)) {
                 if let progress = backupRestoreProgress {
-                    HStack(spacing: 8) {
+                    HStack(spacing: LCTheme.Spacing.s) {
                         ProgressView()
                         Text(progress)
                             .font(.subheadline)
@@ -2867,7 +2867,7 @@ struct LCDataManagementView : View {
     /// 做不到着色，预览 sheet 里可以——这是预览存在的意义之一）。
     @ViewBuilder
     func previewRow(for item: BackupPreviewItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: LCTheme.Spacing.xs) {
             HStack {
                 Text(item.displayName)
                     .font(.headline)
@@ -2977,7 +2977,7 @@ struct LCDataManagementView : View {
     func restoreRow(for folderURL: URL) -> some View {
         HStack {
             VStack(alignment: .leading) {
-                HStack(spacing: 4) {
+                HStack(spacing: LCTheme.Spacing.xs) {
                     Text(folderURL.lastPathComponent)
                         .font(.headline)
                         // 3.8.310：名字只显示一行（用户斥“app 名字
@@ -4953,7 +4953,7 @@ struct LCDataManagementView : View {
     @ViewBuilder
     private var migrationWizardView: some View {
         NavigationView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: LCTheme.Spacing.l) {
                 Text("第 \(migrationStep + 1) 步，共 4 步")
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -5006,7 +5006,7 @@ struct LCDataManagementView : View {
                         Text("这个来源下没有备份文件夹。")
                             .foregroundColor(.secondary)
                     } else {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: LCTheme.Spacing.s) {
                             Text("App 备份：\(migrationFolders.count) 个文件夹，共 \(migrationPreviews.count) 个 App")
                             Text(migrationHasSettings ? "设置备份：有" : "设置备份：没有")
                             if migrationHasSettings {
@@ -5037,7 +5037,7 @@ struct LCDataManagementView : View {
                     Text("正在恢复")
                         .font(.title2).bold()
                     if let progress = backupRestoreProgress {
-                        HStack(spacing: 8) {
+                        HStack(spacing: LCTheme.Spacing.s) {
                             ProgressView()
                             Text(progress)
                                 .font(.subheadline)

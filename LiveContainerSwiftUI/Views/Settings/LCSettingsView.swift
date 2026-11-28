@@ -1043,10 +1043,12 @@ struct LCSettingsView: View {
                     openGitHub()
                 } label: {
                     HStack {
+                        // 图标圆角（UI 换新第二版）：原写死 7，不在
+                        // LCTheme 刻度上；30pt 图标对齐 Radius.s(8)。
                         Image("GitHub")
                             .resizable()
-                            .frame(width: 30, height: 30)
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .frame(width: LCTheme.IconSize.settings, height: LCTheme.IconSize.settings)
+                            .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.s))
                         Text("LiveContainer/LiveContainer")
                     }
                 }
@@ -1056,8 +1058,8 @@ struct LCSettingsView: View {
                     HStack {
                         Image("Twitter")
                             .resizable()
-                            .frame(width: 30, height: 30)
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .frame(width: LCTheme.IconSize.settings, height: LCTheme.IconSize.settings)
+                            .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.s))
                         Text("khanhduytran0")
                     }
                 }
@@ -1067,8 +1069,8 @@ struct LCSettingsView: View {
                     HStack {
                         Image("GitHub")
                             .resizable()
-                            .frame(width: 30, height: 30)
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .frame(width: LCTheme.IconSize.settings, height: LCTheme.IconSize.settings)
+                            .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.s))
                         Text("Huge_Black")
                     }
                 }
