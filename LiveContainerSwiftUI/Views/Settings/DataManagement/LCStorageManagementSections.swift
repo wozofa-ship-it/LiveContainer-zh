@@ -137,7 +137,7 @@ struct LCStorageSummarySection: View {
                     // 不列隐藏 App 的名字与大小（锁定的隐藏区不应泄露）。
                     // 文案硬编码中文（沿用“关闭全部”等先例），0 新 key。
                     if czfHiddenAppsInOther {
-                        Text("隐藏 App 的占用已计入“其他”，解锁隐藏区后显示明细")
+                        Text("隐藏 App 的占用已计入「其他」，解锁隐藏区后显示明细")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .padding(.top, 4)

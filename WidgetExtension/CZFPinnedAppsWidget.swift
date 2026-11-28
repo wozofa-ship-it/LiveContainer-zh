@@ -118,7 +118,7 @@ struct CZFPinnedAppsWidgetView: View {
 
     var body: some View {
         if entry.apps.isEmpty {
-            Text("在 Live 内固定 App 后，这里显示一键启动")
+            Text("在 LiveContainer 内固定 App 后，这里显示一键启动")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -230,8 +230,8 @@ struct CZFPinnedAppsWidget: Widget {
         StaticConfiguration(kind: kind, provider: CZFWidgetProvider()) { entry in
             CZFPinnedAppsWidgetView(entry: entry)
         }
-        .configurationDisplayName("置顶 App")
-        .description("一点即在 Live 内启动置顶的 App")
+        .configurationDisplayName("固定 App")
+        .description("一点即在 LiveContainer 内启动固定的 App")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

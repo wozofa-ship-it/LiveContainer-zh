@@ -859,7 +859,7 @@ struct LCContainerView : View {
         // 不自动设选中/默认（createFolder 同款：只在 selected == nil
         // 时才设），避免正在用的 App 下次启动切走。
         await MainActor.run {
-            successInfo = "已复制为“\(newName)”，只复制文件数据，登录需重新登录。"
+            successInfo = "已复制为「\(newName)」，只复制文件数据，登录需重新登录。"
             successShow = true
         }
     }

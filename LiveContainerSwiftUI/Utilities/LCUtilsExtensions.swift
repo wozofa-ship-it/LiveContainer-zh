@@ -282,7 +282,7 @@ extension LCUtils {
                 czfTopTimeoutTask = Task {
                     try? await Task.sleep(nanoseconds: 300_000_000_000)
                     if czfTopResumeOnce.claimTimeout() {
-                        c.resume(throwing: "插件签名超时（已等待 5 分钟），请重试")
+                        c.resume(throwing: "模块签名超时（已等待 5 分钟），请重试")
                     }
                 }
                 let progress = signFilesWithZSign(with: topFiles) { success, error in
@@ -381,7 +381,7 @@ extension LCUtils {
             czfSingleTimeoutTask = Task {
                 try? await Task.sleep(nanoseconds: 300_000_000_000)
                 if czfSingleResumeOnce.claimTimeout() {
-                    c.resume(throwing: "插件签名超时（已等待 5 分钟），请重试")
+                    c.resume(throwing: "模块签名超时（已等待 5 分钟），请重试")
                 }
             }
             let _ = signFilesWithZSign(with: [fileURL]) { success, error in

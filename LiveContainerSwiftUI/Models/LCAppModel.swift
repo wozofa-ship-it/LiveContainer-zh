@@ -1799,7 +1799,7 @@ class LCAppModel: ObservableObject, Hashable {
                 }
             }
             if hasTweaks {
-                throw "证书缺失，插件无法签名：请到设置 → 证书里重新导入证书，再打开 App"
+                throw "证书缺失，模块无法签名：请到设置 → 证书里重新导入证书，再打开 App"
             }
         }
 

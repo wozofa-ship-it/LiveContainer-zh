@@ -40,7 +40,7 @@ struct LCStorageOverviewSection: View {
                 }
             }
         } header: {
-            Text("储存总览")
+            Text("存储总览")
         } footer: {
             Text("「已下载的 IPA」是在源里点「下载」存进来的安装包，装完就没用了、可以放心清。每个 App 的数据占用明细在设置里的「存储管理」页看。")
         }

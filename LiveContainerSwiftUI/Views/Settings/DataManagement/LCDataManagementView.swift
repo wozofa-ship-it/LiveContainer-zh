@@ -1456,7 +1456,7 @@ struct LCDataManagementView : View {
                     }
                     Section(header: Text("备份范围")) {
                         Picker("范围", selection: $scheduleKeychainOnly) {
-                            Text("完整（数据+登录态）").tag(false)
+                            Text("完整（数据 + 登录态）").tag(false)
                             Text("只备份登录态").tag(true)
                         }
                         .pickerStyle(.segmented)
@@ -3775,9 +3775,9 @@ struct LCDataManagementView : View {
         // 目录、但 containerCount 保持 0，对不上是设计内的）。
         var verifyFailure: String?
         if let info = Self.manifestInfo(of: appBackupURL) {
-            if info.scope != (loginOnly ? "login" : "full") { verifyFailure = "manifest 范围不对" }
+            if info.scope != (loginOnly ? "login" : "full") { verifyFailure = "备份清单范围不对" }
         } else {
-            verifyFailure = "manifest 读不到"
+            verifyFailure = "备份清单读不到"
         }
         if verifyFailure == nil && !loginOnly {
             let diskContainers = (try? fm.contentsOfDirectory(at: appBackupURL, includingPropertiesForKeys: [.isDirectoryKey]))?.filter {
@@ -3789,7 +3789,7 @@ struct LCDataManagementView : View {
                 // 的容器（残留目录清不掉也会落到这里），别只报
                 // “数对不上”——用户从报错看不出真正原因。
                 if loginFailed > 0 {
-                    verifyFailure = "容器拷贝失败 \(loginFailed) 个（\(loginFailedPaths.prefix(3).joined(separator: "、"))）"
+                    verifyFailure = "容器复制失败 \(loginFailed) 个（\(loginFailedPaths.prefix(3).joined(separator: "、"))）"
                 } else {
                     verifyFailure = "容器数对不上（备了 \(containerCount) 个、盘上有 \(diskContainers) 个）"
                 }
@@ -3866,7 +3866,7 @@ struct LCDataManagementView : View {
                         // 日志留痕（App 名 + 失败数 + 前 3 条路径）。
                         if one.loginFailed > 0 {
                             let name = Self.czfAppDisplayName(for: app)
-                            print("[AutoBackup] \(name) 覆盖安装前自动备份有 \(one.loginFailed) 个文件拷贝失败：\(one.loginFailedPaths.prefix(3).joined(separator: "、"))")
+                            print("[AutoBackup] \(name) 覆盖安装前自动备份有 \(one.loginFailed) 个文件复制失败：\(one.loginFailedPaths.prefix(3).joined(separator: "、"))")
                         }
                     }
                 }
@@ -3910,7 +3910,7 @@ struct LCDataManagementView : View {
             parts.append("钥匙串 ⚠️ 快照过期")
         }
         if loginFailed > 0 {
-            parts.append("拷贝失败 ❌ \(loginFailed) 个")
+            parts.append("复制失败 ❌ \(loginFailed) 个")
         }
         return "\(name)：\(parts.joined(separator: " · "))"
     }
@@ -4248,7 +4248,7 @@ struct LCDataManagementView : View {
             // 都报——完整备份列容器/组容器名，登录态档列会
             // 话文件相对路径。
             if loginFailedTotal > 0 {
-                czfSuccessText += "\n⚠️ 拷贝失败 \(loginFailedTotal) 个文件"
+                czfSuccessText += "\n⚠️ 复制失败 \(loginFailedTotal) 个文件"
                 if !loginFailedPathsTotal.isEmpty {
                     czfSuccessText += "（前 \(loginFailedPathsTotal.count) 条：\n" + loginFailedPathsTotal.joined(separator: "\n") + "）"
                     if loginFailedTotal > loginFailedPathsTotal.count {
@@ -4257,11 +4257,11 @@ struct LCDataManagementView : View {
                 }
             }
             if !bridgeStatuses.isEmpty {
-                czfSuccessText += "\n—— 桥回执 ——\n" + bridgeStatuses.joined(separator: "\n")
+                czfSuccessText += "\n—— 桥接模块回执 ——\n" + bridgeStatuses.joined(separator: "\n")
             }
             if !snapshotDates.isEmpty {
                 czfSuccessText += "\n—— 钥匙串快照时间 ——\n" + snapshotDates.joined(separator: "\n")
-                czfSuccessText += "\n（快照是 App 打开/切后台时由桥写的；若之后登录过，先打开 App 切一次后台再备份）"
+                czfSuccessText += "\n（快照是 App 打开/切后台时由桥接模块写的；若之后登录过，先打开 App 切一次后台再备份）"
             }
             // 3.8.582（BKP-1）：过期快照单列明报——这份备份的钥匙串
             // 是旧令牌，恢复会把活令牌换成旧的；用户照提示重备一次
@@ -4432,9 +4432,9 @@ struct LCDataManagementView : View {
         }
         guard !names.isEmpty else { return "" }
         if names.count > 3 {
-            return "⚠️ 注意：其中 \(names.count) 个 App 已有完整备份，选“只备份登录态”会把它替换掉，整套数据将被覆盖，只留登录态。\n"
+            return "⚠️ 注意：其中 \(names.count) 个 App 已有完整备份，选「只备份登录态」会把它替换掉，整套数据将被覆盖，只留登录态。\n"
         }
-        return "⚠️ 注意：\(names.joined(separator: "、"))已有完整备份，选“只备份登录态”会把它替换掉，整套数据将被覆盖，只留登录态。\n"
+        return "⚠️ 注意：\(names.joined(separator: "、"))已有完整备份，选「只备份登录态」会把它替换掉，整套数据将被覆盖，只留登录态。\n"
     }
 
     // 3.8.306：备份前先报钥匙串快照状态——快照空/缺/旧时备份
@@ -4600,7 +4600,7 @@ struct LCDataManagementView : View {
                 }
             }
             if !hasDump {
-                lines.append("• \(name)：钥匙串 ❌ 无快照（装桥后没打开过 App，备份里没有令牌）")
+                lines.append("• \(name)：钥匙串 ❌ 无快照（装上桥接模块后没打开过 App，备份里没有令牌）")
             } else if !hasItems {
                 lines.append("• \(name)：钥匙串 ⚠️ 快照为空")
             } else if let d = newestDate, Date().timeIntervalSince(d) > 24 * 3600 {
@@ -5641,9 +5641,9 @@ struct LCDataManagementView : View {
             }
             var msg = String(format: "lc.settings.restoreComplete".loc, restoredCount + installRestoredCount)
             if keychainFoundTotal > 0 {
-                msg += "\n\n钥匙串：备份含 \(keychainFoundTotal) 条，已排队 \(keychainQueuedTotal) 条（打开 App 时由桥写回），宿主直写 \(keychainImportedTotal) 条"
+                msg += "\n\n钥匙串：备份含 \(keychainFoundTotal) 条，已排队 \(keychainQueuedTotal) 条（打开 App 时由桥接模块写回），宿主直写 \(keychainImportedTotal) 条"
                 if keychainUnwritableTotal > 0 {
-                    msg += "\n其中 \(keychainUnwritableTotal) 条所属 App 不注入插件（桥不加载），排队文件不会被写回"
+                    msg += "\n其中 \(keychainUnwritableTotal) 条所属 App 不注入模块（桥接模块不加载），排队文件不会被写回"
                 }
                 // 直写失败码：以前算了没展示，“钥匙串没回来”时
                 // 只能猜卡在哪一环；现在把第一个非成功码连 App
@@ -5651,7 +5651,7 @@ struct LCDataManagementView : View {
                 // 共享钥匙串组（签名/描述文件问题，App 代码修不了，
                 // 需重签带共享组的描述文件，或走文件会话恢复）。
                 if let first = keychainStatusFirst {
-                    msg += "\n宿主直写失败码：\(first.status)（\(first.name)，OSStatus）"
+                    msg += "\n宿主直写失败，错误码：\(first.status)（\(first.name)）"
                     if first.status == -34018 {
                         msg += "——多为新签名描述文件没带共享钥匙串组，需重签带共享组的描述文件"
                     }
@@ -5668,7 +5668,7 @@ struct LCDataManagementView : View {
                 if keychainPlistTotal > 0 {
                     msg += "\n\n钥匙串：备份里有快照文件但读出 0 条（快照本身为空，或文件还没同步完；先在文件 App 里确认文件夹已下载，再打开 App 切一次后台重新备份）"
                 } else {
-                    msg += "\n\n钥匙串：备份里没有钥匙串快照，登录态无从恢复（备份前先打开一次要备份的 App，让桥生成快照）"
+                    msg += "\n\n钥匙串：备份里没有钥匙串快照，登录态无从恢复（备份前先打开一次要备份的 App，让桥接模块生成快照）"
                 }
             } else {
                 // 3.8.566（L318-2）：完整恢复 0 条时报告也得点名——
@@ -5679,14 +5679,14 @@ struct LCDataManagementView : View {
                 if keychainPlistTotal > 0 {
                     msg += "\n\n钥匙串：备份里有快照文件但读出 0 条（快照本身为空，或文件还没同步完；先在文件 App 里确认文件夹已下载，再打开 App 切一次后台重新备份）"
                 } else {
-                    msg += "\n\n钥匙串：备份里没有钥匙串快照，登录态无从恢复（备份前先打开一次要备份的 App，让桥生成快照）"
+                    msg += "\n\n钥匙串：备份里没有钥匙串快照，登录态无从恢复（备份前先打开一次要备份的 App，让桥接模块生成快照）"
                 }
             }
             // v216：登录态提醒链——排队快照在 App 下次全新启动
             // 时才由桥写回，不打开就还没恢复登录态；恢复完逐个
             // 点名提醒（纯文本报告，不另开弹窗叠加）。
             if !keychainQueuedApps.isEmpty {
-                msg += "\n\n—— 登录态提醒 ——\n以下 App 的钥匙串已排队，请逐个打开一次（排队快照在 App 下次全新启动时才由桥写回，不打开就还没恢复登录态）：\n" + keychainQueuedApps.joined(separator: "\n")
+                msg += "\n\n—— 登录态提醒 ——\n以下 App 的钥匙串已排队，请逐个打开一次（排队快照在 App 下次全新启动时才由桥接模块写回，不打开就还没恢复登录态）：\n" + keychainQueuedApps.joined(separator: "\n")
             }
             // 完整恢复才带回全局设置：设置 JSON 跟备份一起刷新
             // （本地文稿根 + 外部备份根），但恢复流程从没读过它，
@@ -5813,7 +5813,7 @@ struct LCDataManagementView : View {
             if keychainFoundTotal > 0 {
                 line += "；钥匙串备份含 \(keychainFoundTotal) 条，已排队 \(keychainQueuedTotal) 条，宿主直写 \(keychainImportedTotal) 条"
                 if keychainUnwritableTotal > 0 {
-                    line += "，\(keychainUnwritableTotal) 条不注入无法写回"
+                    line += "，\(keychainUnwritableTotal) 条因未注入模块无法写回"
                 }
             } else {
                 // 3.8.566（L318-2）：汇总行同款——0 条时也要写清
@@ -7069,7 +7069,7 @@ struct LCDataManagementView : View {
             let parts = rel.split(separator: "/")
             let key: String
             if parts.count <= 1 {
-                key = "(根目录)"
+                key = "（根目录）"
             } else if parts[0] == "LCAppGroup", parts.count >= 2 {
                 key = "LCAppGroup/" + parts[1]
             } else {
@@ -8404,7 +8404,7 @@ struct LCDataManagementView : View {
                                 staleSnapshotNames.append(Self.czfAppDisplayName(for: app))
                             }
                             if one.loginFailed > 0 {
-                                copyFailedNames.append("\(Self.czfAppDisplayName(for: app))（\(one.loginFailed) 个文件拷贝失败）")
+                                copyFailedNames.append("\(Self.czfAppDisplayName(for: app))（\(one.loginFailed) 个文件复制失败）")
                             }
                         } catch {
                             failedNames.append(Self.czfAppDisplayName(for: app))
@@ -8427,7 +8427,7 @@ struct LCDataManagementView : View {
                         if !copyFailedNames.isEmpty {
                             // L146-1：“等”后面是余数，不是总数。
                             let names = copyFailedNames.prefix(3).joined(separator: "、") + (copyFailedNames.count > 3 ? "等 \(copyFailedNames.count - 3) 个" : "")
-                            failureParts.append("\(names)有文件拷贝失败")
+                            failureParts.append("\(names)有文件复制失败")
                         }
                         // 3.8.565（L318-1）：锁定跳过也留痕——原来只在
                         // 有失败时才写记录，锁定跳过永远不留痕。
@@ -8614,7 +8614,7 @@ struct CZFScopeChoiceView: View {
             return LCDataManagementView.lastRestoreScopeHint()
                 + LCDataManagementView.restoreTargetText(all: restoreAll, url: restoreURL, folders: restoreFolders)
                 + "恢复会用备份里的登录态覆盖当前登录态。\n"
-                + "只恢复登录态：只写回登录，现有数据不动。"
+                + "只恢复登录态：只恢复登录会话，现有数据不动。"
         }
     }
 

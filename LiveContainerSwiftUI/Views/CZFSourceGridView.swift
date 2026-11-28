@@ -677,7 +677,7 @@ struct CZFSourceAppGridCell: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.appInfo.displayName())
                             .font(.system(size: 15)).bold()
-                        Text("容器 \(model.uiSelectedContainer?.name ?? model.uiSelectedContainer?.folderName ?? "") • 版本 \(model.appInfo.version())")
+                        Text("容器 \(model.uiSelectedContainer?.name ?? model.uiSelectedContainer?.folderName ?? "") · 版本 \(model.appInfo.version())")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
                     }

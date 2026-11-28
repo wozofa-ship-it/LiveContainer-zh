@@ -1090,7 +1090,7 @@ struct CZFUpdatableAppsSheet: View {
                     }
                 }
             }
-            .navigationTitle("全部更新(\(apps.count))")
+            .navigationTitle("全部更新（\(apps.count)）")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1101,7 +1101,7 @@ struct CZFUpdatableAppsSheet: View {
                 Button {
                     onUpdateAll()
                 } label: {
-                    Text("全部更新(\(apps.count))")
+                    Text("全部更新（\(apps.count)）")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -1612,7 +1612,7 @@ struct LCSourcesView: View {
                                 // 硬编码中文，App 页“筛选条件下没有 App”同款
                                 // 先例，0 新 L() key。
                                 if isFiltering {
-                                    Text("没有找到与“\(searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines))”匹配的 App")
+                                    Text("没有找到与「\(searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines))」匹配的 App")
                                         .foregroundStyle(.gray)
                                         .multilineTextAlignment(.center)
                                     Button("清除搜索") {
@@ -1909,7 +1909,7 @@ struct LCSourcesView: View {
                     // 有已装 App 能更新时才出现：点开先列清单
                     // （见 showUpdatableList 注释），不在这直接装
                     if !cachedUpdatableApps.isEmpty {
-                        Button("全部更新(\(cachedUpdatableApps.count))") {
+                        Button("全部更新（\(cachedUpdatableApps.count)）") {
                             showUpdatableList = true
                         }
                     }
@@ -2944,7 +2944,7 @@ struct LCSourcesView: View {
            freeSize < need {
             let fmt = ByteCountFormatter()
             fmt.countStyle = .file
-            errorMessage = "存储空间不足：安装这个应用约需 \(fmt.string(fromByteCount: need)) 空闲空间，当前只剩 \(fmt.string(fromByteCount: freeSize))"
+            errorMessage = "存储空间不足：安装这个 App 约需 \(fmt.string(fromByteCount: need)) 空闲空间，当前只剩 \(fmt.string(fromByteCount: freeSize))"
             return
         }
         czfTwoYiDownloading = true
@@ -4479,7 +4479,7 @@ struct LCSourceAppBanner: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(model.appInfo.displayName())
                                 .font(.system(size: 15)).bold()
-                            Text("容器 \(model.uiSelectedContainer?.name ?? model.uiSelectedContainer?.folderName ?? "") • 版本 \(model.appInfo.version())")
+                            Text("容器 \(model.uiSelectedContainer?.name ?? model.uiSelectedContainer?.folderName ?? "") · 版本 \(model.appInfo.version())")
                                 .font(.system(size: 11))
                                 .foregroundColor(.secondary)
                         }
@@ -4644,7 +4644,7 @@ struct LCSourceAppDetailView: View {
                     VStack(alignment: .leading, spacing: LCTheme.Spacing.xs) {
                         Text(model.appInfo.displayName())
                             .font(.system(size: 15)).bold()
-                        Text("容器 \(model.uiSelectedContainer?.name ?? model.uiSelectedContainer?.folderName ?? "") • 版本 \(model.appInfo.version())")
+                        Text("容器 \(model.uiSelectedContainer?.name ?? model.uiSelectedContainer?.folderName ?? "") · 版本 \(model.appInfo.version())")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
                     }

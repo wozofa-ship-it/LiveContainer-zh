@@ -706,7 +706,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 // 跟设置页的毫秒数对不上。旧结果留着，菜单继续显示
                 // 上次真测的毫秒数；没测过就不挂后缀。先停核心后
                 // 正常不应再被拒，这支留作兜底。
-                self.vpnPingMessage = "核心在跑，测速被占用——先停核心再测"
+                self.vpnPingMessage = "核心在跑，测延迟被占用——先停核心再测"
             } else if listUnchanged {
                 var stored: [Int: CZFVPNManager.CZFNodePingResult] = [:]
                 for (idx, r) in results.enumerated() { stored[idx] = r }
@@ -717,14 +717,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 self.vpnPingResultsFetchedAt = Date()
                 // R-3：结果写共用缓存（与 VPN 页同一份
                 // CZFVPNPingCache），VPN 页测完切到 App 页，
-                // 盾牌菜单不再显示"未测速"。
+                // 盾牌菜单不再显示"未测延迟"。
                 CZFVPNManager.savePingResults(stored, nodes: links)
                 if let best = results.enumerated().filter({ $0.element.success }).min(by: { $0.element.delay < $1.element.delay }) {
                     bestIndex = best.offset
                     let name = CZFVPNManager.nodeDisplay(for: links[best.offset]).name
                     self.vpnPingMessage = "最快：\(name)（\(best.element.delay)ms），共测了 \(results.count) 个节点"
                 } else {
-                    self.vpnPingMessage = "全部节点测速失败"
+                    self.vpnPingMessage = "全部节点测延迟失败"
                 }
             }
             // 停过的核心测完重启原来那条（没停过就不启动）；
@@ -827,7 +827,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         if let r = vpnPingResults[idx] {
             return r.success ? "当前节点：\(name) · \(r.delay)ms" : "当前节点：\(name) · 失败"
         }
-        return "当前节点：\(name) · 未测速"
+        return "当前节点：\(name) · 未测延迟"
     }
 
     @ViewBuilder
@@ -839,7 +839,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 toggleVPNCore()
             }
             .disabled(vpnPinging)
-            Button(vpnPinging ? "测速中…" : "测延迟") {
+            Button(vpnPinging ? "测延迟中…" : "测延迟") {
                 toolbarPingNodes()
             }
             .disabled(vpnPinging || CZFVPNManager.shared.nodeLinks.isEmpty)
@@ -933,13 +933,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         // App 页原来只有筛选开关、没有批量更新入口）。复用现成
         // 跨页触发器 czfOpenUpdateListFromApps（先切源页 Tab 再写
         // deepLink，顺序不可换）；文案沿用源页
-        // "全部更新(\(czfUpdatableCount))"，门控与仅可更新同款。
+        // "全部更新（\(czfUpdatableCount)）"，门控与仅可更新同款。
         ToolbarItem(placement: .topBarTrailing) {
             if topToolsExpanded, !czfIsGuestScene, czfUpdatableOnly, czfUpdatableCount > 0 {
                 Button {
                     czfOpenUpdateListFromApps()
                 } label: {
-                    Label("全部更新(\(czfUpdatableCount))", systemImage: "arrow.down.circle.fill")
+                    Label("全部更新（\(czfUpdatableCount)）", systemImage: "arrow.down.circle.fill")
                 }
             }
         }
@@ -1453,7 +1453,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     czfOpenUpdateListFromApps()
                 } label: {
                     HStack {
-                        Label("全部更新(\(czfUpdatableCount))", systemImage: "arrow.down.circle.fill")
+                        Label("全部更新（\(czfUpdatableCount)）", systemImage: "arrow.down.circle.fill")
                         Spacer()
                     }
                 }
@@ -1742,7 +1742,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         Divider()
-        Button(vpnPinging ? "测速中…" : "测延迟") {
+        Button(vpnPinging ? "测延迟中…" : "测延迟") {
             toolbarPingNodes()
         }
         .disabled(vpnPinging || CZFVPNManager.shared.nodeLinks.isEmpty)
@@ -2384,7 +2384,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             let backupSummaryOverwritten = overwrittenCount > 0 ? "（其中 \(overwrittenCount) 个覆盖了旧备份）" : ""
             let backupSummaryFailed = failedNames.isEmpty ? "" : "，失败 \(failedNames.count) 个：\n" + failedNames.joined(separator: "\n")
             let backupSummarySkipped = skippedNames.isEmpty ? "" : "，跳过 \(skippedNames.count) 个（已锁定）：\n" + skippedNames.joined(separator: "\n")
-            let backupSummaryCopyFailed = copyFailedCount > 0 ? "\n其中 \(copyFailedCount) 个文件拷贝失败（备份可能不完整）" : ""
+            let backupSummaryCopyFailed = copyFailedCount > 0 ? "\n其中 \(copyFailedCount) 个文件复制失败（备份可能不完整）" : ""
             let backupSummary = backupSummaryBase + backupSummaryOverwritten + backupSummaryFailed + backupSummarySkipped + backupSummaryCopyFailed
             await MainActor.run {
                 installInfo = backupSummary
@@ -2586,7 +2586,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             if czfKeychainFoundTotal > 0 {
                 summary += "；钥匙串备份含 \(czfKeychainFoundTotal) 条，已排队 \(czfKeychainQueuedTotal) 条，宿主直写 \(czfKeychainImportedTotal) 条"
                 if czfKeychainUnwritableTotal > 0 {
-                    summary += "，\(czfKeychainUnwritableTotal) 条不注入无法写回"
+                    summary += "，\(czfKeychainUnwritableTotal) 条因未注入模块无法写回"
                 }
             } else {
                 if czfKeychainPlistTotal > 0 {
@@ -2907,7 +2907,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass")
                         .font(.title3)
-                    Text("在网上搜索“\(czfSearchText)”")
+                    Text("在网上搜索「\(czfSearchText)」")
                         .font(.headline)
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -3424,7 +3424,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 if !vpnPinging {
                     vpnCoreRunning = CZFVPNManager.shared.isRunning
                     // R-3：回前台也从共用缓存恢复测速结果
-                    // （VPN 页测完切回来时盾牌菜单不再"未测速"）。
+                    // （VPN 页测完切回来时盾牌菜单不再"未测延迟"）。
                     czfRestorePingResultsFromCache()
                 }
                 // F1（3.8.635）：回前台也刷签名剩余天数（重签后回来即更新）。
@@ -4431,7 +4431,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 return
             }
         }
-        throw "这个 IPA 还没下载完（iCloud 文件），请先在“文件”里点一下它、等下载完成再安装"
+        throw "这个 IPA 还没下载完（iCloud 文件），请先在「文件」里点一下它、等下载完成再安装"
     }
 
     // 3.8.666（B-2）：czfProgressBase——进度基准偏移。远程下载段已占
@@ -4457,7 +4457,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             if freeSize < need {
                 let fmt = ByteCountFormatter()
                 fmt.countStyle = .file
-                throw "存储空间不足：安装这个应用约需 \(fmt.string(fromByteCount: need)) 空闲空间，当前只剩 \(fmt.string(fromByteCount: freeSize))"
+                throw "存储空间不足：安装这个 App 约需 \(fmt.string(fromByteCount: need)) 空闲空间，当前只剩 \(fmt.string(fromByteCount: freeSize))"
             }
         }
 
@@ -5166,7 +5166,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     if outcome.keychainFound > 0 {
                         msg += "；钥匙串备份含 \(outcome.keychainFound) 条，已排队 \(outcome.keychainQueued) 条，宿主直写 \(outcome.keychainImported) 条"
                         if outcome.keychainUnwritable > 0 {
-                            msg += "，\(outcome.keychainUnwritable) 条不注入无法写回"
+                            msg += "，\(outcome.keychainUnwritable) 条因未注入模块无法写回"
                         }
                         if outcome.keychainQueued > 0 {
                             msg += "；请打开一次「\(name)」完成登录态写回"
@@ -5664,7 +5664,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             content.title = "批量安装完成"
             // 3.8.428 安装#2：通知里也单独报取消数。
             if failedNames.isEmpty && cancelledNames.isEmpty {
-                content.body = "共 \(count) 个应用，全部成功"
+                content.body = "共 \(count) 个 App，全部成功"
             } else {
                 content.body = "成功 \(succeeded) 个，失败 \(failedNames.count) 个，取消 \(cancelledNames.count) 个：\((failedNames + cancelledNames).joined(separator: "、"))"
             }

@@ -156,7 +156,7 @@ struct LCTweakFolderView : View {
             // 设置页导入证书。证书密码在设置页导入证书时一并设置。
             if LCSharedUtils.certificatePassword() == nil {
                 Section {
-                    Text("未设置证书密码，无法签名插件：去设置页导入证书并设置密码")
+                    Text("未设置证书密码，无法签名模块：去设置页导入证书并设置密码")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -169,7 +169,7 @@ struct LCTweakFolderView : View {
                         Image(systemName: "building.columns.fill")
                             .font(.system(size: 48))
                             .foregroundColor(.secondary)
-                        Text("暂无插件")
+                        Text("暂无模块")
                             .multilineTextAlignment(.center)
                             .foregroundStyle(.secondary)
                     }
@@ -182,7 +182,7 @@ struct LCTweakFolderView : View {
                 // 文件夹本身为空，搜索无匹配走这里；文件夹本身为空
                 // 时不重复再贴一行。
                 if !tweakItems.isEmpty && !czfSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && czfVisibleTweakItems.isEmpty {
-                    Text("没有找到匹配的插件")
+                    Text("没有找到匹配的模块")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(czfVisibleTweakItems, id:\.self) { tweakItem in
@@ -285,7 +285,7 @@ struct LCTweakFolderView : View {
         }
         // 3.8.688（F1）：插件搜索——挂 List 链上（NavigationView 内，
         // 与 App/源页同款挂法）；prompt 硬编码中文，0 新 key。
-        .searchable(text: $czfSearchText, prompt: "搜索插件")
+        .searchable(text: $czfSearchText, prompt: "搜索模块")
         // 3.8.692（B2）：搜索后滚列表收键盘——源页/App 页 3.8.688
         // 已覆盖，插件页漏了；现成助手一行，iOS 15 下是 no-op。
         .czfScrollDismissesKeyboard()
@@ -350,14 +350,14 @@ struct LCTweakFolderView : View {
         // 3.8.588（L120）：同款——删除确认也挪叶子，与错误弹窗各占一条分支。
         .background(
             EmptyView()
-                .alert("删除插件？", isPresented: $showDeleteItemConfirm) {
+                .alert("删除模块？", isPresented: $showDeleteItemConfirm) {
                     Button("lc.common.delete".loc, role: .destructive) {
                         if let item = pendingDeleteItem { deleteTweakItem(tweakItem: item) }
                         pendingDeleteItem = nil
                     }
                     Button("lc.common.cancel".loc, role: .cancel) { pendingDeleteItem = nil }
                 } message: {
-                    Text("删除后无法恢复")
+                    Text("删除后不可恢复")
                 }
         )
         .sheet(isPresented: $showExportSheet) {
@@ -973,7 +973,7 @@ struct LCTweakFolderView : View {
         await MainActor.run {
             isTweakInstalling = false
             if !failedNames.isEmpty {
-                var text = "已导入 \(urls.count - failedNames.count) 个插件，以下 \(failedNames.count) 个导入失败：\(failedNames.joined(separator: "、"))"
+                var text = "已导入 \(urls.count - failedNames.count) 个模块，以下 \(failedNames.count) 个导入失败：\(failedNames.joined(separator: "、"))"
                 if let firstError {
                     text += "（\(firstError)）"
                 }

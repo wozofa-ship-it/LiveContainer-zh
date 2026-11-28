@@ -71,7 +71,7 @@ struct CZFVPNSettingsView: View {
     @State var vpnSingleRejectedLinks: Set<String> = []
     @State var vpnPingDone = 0
     @State var vpnPingTotal = 0
-    @State var vpnPingPhase = "测速"
+    @State var vpnPingPhase = "测延迟"
     @State var vpnPrewarmSuppressed = false
     @State private var showVPNHelp = false
     // O-7：查看核心日志（只读展示尾部，脱敏后显示）
@@ -266,7 +266,7 @@ struct CZFVPNSettingsView: View {
             .font(.footnote)
             .buttonStyle(.plain)
             if showVPNHelp {
-                Text("点节点行切换（核心在跑时立即生效），左滑删除；订阅导入会整体替换节点列表，更新后重导一次。\n测延迟是真实请求往返毫秒数，不切换核心，通的节点先显示；测延迟会在核心在跑时先停核心、测完重启原来那条；核心没在跑时直接测、不启动。\n给 App 开 VPN：去该 App 设置页打开「VPN 打开（内置节点）」；标记的 App 打开时核心自启，全部关掉后按上面分钟数自停，期间重开会取消这次自停。\n经典模式启动的 App 不走 VPN：核心只活在宿主进程里，经典交接成功即杀掉宿主，客进程从不建核；要 VPN 请用多任务模式启动。\n预热开着进 App 就先热好核心；源和下载走节点只对境外源有用。\n最小化不算关，核心继续跑。\n节点行会显示协议（vless/vmess/trojan/ss/socks/hysteria2/tuic 等）；转换器只认这几类，未列出的链接会标“不支持”——不是网络不通，“清理不通”不会删它们。\n绕法：可以把出站写成原始 Xray JSON 当节点粘贴（转换器会保留其 outbounds），名字会显示成“节点”；测速与启动都走同一转换，JSON 节点同样能测。\n节点自动轮换开着时，核心在跑的 App 连续失败就自动按列表顺序换下一个支持的节点并重启核心，一圈都不通就停下来等手动处理。")
+                Text("点节点行切换（核心在跑时立即生效），左滑删除；订阅导入会整体替换节点列表，更新后重导一次。\n测延迟是真实请求往返毫秒数，不切换核心，通的节点先显示；测延迟会在核心在跑时先停核心、测完重启原来那条；核心没在跑时直接测、不启动。\n给 App 开 VPN：去该 App 设置页打开「VPN 打开（内置节点）」；标记的 App 打开时核心自启，全部关掉后按上面分钟数自停，期间重开会取消这次自停。\n经典模式启动的 App 不走 VPN：核心只活在宿主进程里，经典交接成功即杀掉宿主，客进程从不建核；要 VPN 请用多任务模式启动。\n预热开着进 App 就先热好核心；源和下载走节点只对境外源有用。\n最小化不算关，核心继续跑。\n节点行会显示协议（vless/vmess/trojan/ss/socks/hysteria2/tuic 等）；转换器只认这几类，未列出的链接会标「不支持」——不是网络不通，「清理不通」不会删它们。\n绕法：可以把出站写成原始 Xray JSON 当节点粘贴（转换器会保留其 outbounds），名字会显示成「节点」；测延迟与启动都走同一转换，JSON 节点同样能测。\n节点自动轮换开着时，核心在跑的 App 连续失败就自动按列表顺序换下一个支持的节点并重启核心，一圈都不通就停下来等手动处理。")
             }
         }
         }
@@ -439,7 +439,7 @@ struct CZFVPNSettingsView: View {
                 Button {
                     startSinglePing(index)
                 } label: {
-                    Label("测速", systemImage: "speedometer")
+                    Label("测延迟", systemImage: "speedometer")
                 }
                 .tint(.blue)
                 .disabled(vpnPinging || vpnSinglePinging)
@@ -506,7 +506,7 @@ struct CZFVPNSettingsView: View {
                 }
                 .buttonStyle(.borderless)
                 Spacer()
-                Button("删除选中 (\(vpnSelectedNodeLinks.count))") {
+                Button("删除选中（\(vpnSelectedNodeLinks.count)）") {
                     deleteSelectedVPNNodeLinks()
                 }
                 .disabled(vpnSelectedNodeLinks.isEmpty)
@@ -554,7 +554,7 @@ struct CZFVPNSettingsView: View {
             // 测完再点。
             .disabled(vpnPinging || vpnSinglePinging)
             .buttonStyle(.borderless)
-            Button(vpnPinging ? (vpnPingTotal > 0 ? "\(vpnPingPhase) \(vpnPingDone)/\(vpnPingTotal)" : "测速中…") : "测延迟") {
+            Button(vpnPinging ? (vpnPingTotal > 0 ? "\(vpnPingPhase) \(vpnPingDone)/\(vpnPingTotal)" : "测延迟中…") : "测延迟") {
                 startVPNPing()
             }
             .disabled(vpnPinging || vpnSinglePinging || vpnNodes.isEmpty)
@@ -692,7 +692,7 @@ struct CZFVPNSettingsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将删除 \(pendingClearFailedCount) 个测速不通的节点（在用节点与不支持的节点不会删），此操作不可恢复")
+            Text("将删除 \(pendingClearFailedCount) 个测延迟不通的节点（在用节点与不支持的节点不会删），此操作不可恢复")
         }
         }
         // 被拒提示独立一行：原来它和一串按钮挤在同一行，
@@ -700,7 +700,7 @@ struct CZFVPNSettingsView: View {
         // 按钮放下面一行，不再抢宽度。
         if vpnPingRejected && !vpnPinging {
             VStack(alignment: .leading, spacing: LCTheme.Spacing.xs) {
-                Text("上次测速被在跑的核心占用，结果没更新：先停核心再测更准，清理/排序按上次真测结果")
+                Text("上次测延迟被在跑的核心占用，结果没更新：先停核心再测更准，清理/排序按上次测延迟结果")
                     .font(.footnote)
                     .foregroundStyle(.orange)
                 // startVPNPing 已包办停核心→测速→重启，
@@ -731,7 +731,7 @@ struct CZFVPNSettingsView: View {
         // 预热其实被压着不工作，以前界面上看不出，
         // 用户只会以为预热坏了；现在把状态说出来。
         if vpnPrewarmSuppressed && vpnPrewarm && !vpnCoreRunning {
-            Text("测速后预热已暂停：拨一次预热开关可恢复")
+            Text("测延迟后预热已暂停：拨一次预热开关可恢复")
                 .font(.footnote)
                 .foregroundStyle(.orange)
         }
@@ -878,7 +878,7 @@ struct CZFVPNSettingsView: View {
         vpnPingRejected = false
         vpnPingDone = 0
         vpnPingTotal = vpnNodes.count
-        vpnPingPhase = "测速"
+        vpnPingPhase = "测延迟"
         // 3.8.518（L43）：测速量的是调用时的节点列表；测速中途
         // 订阅替换确认框可能弹出并换掉整个列表（导入请求在测速
         // 前已发出、回包恰撞上测速窗口，确认框按钮没禁测速中），
@@ -1166,11 +1166,11 @@ private struct CZFVPNNodeLabel: View {
                         .font(.caption)
                         .foregroundStyle(.green)
                 } else if (pinging || isSinglePingTarget) && ping == nil {
-                    Text("测速中")
+                    Text("测延迟中")
                         .font(.caption)
                         .foregroundStyle(.gray)
                 } else if isSinglePingTarget {
-                    Text("测速中")
+                    Text("测延迟中")
                         .font(.caption)
                         .foregroundStyle(.gray)
                 } else if isRejected {

@@ -872,7 +872,7 @@ struct CZFInlineIpaFolderSection: View {
                                 }
                                 Button("取消", role: .cancel) { }
                             } message: {
-                                Text("发现 \(czfDupExtraGroups.count) 组重复包，共 \(czfDupExtraCount) 个旧包将被删除，每组保留修改时间最新的一份，此操作无法撤销。")
+                                Text("发现 \(czfDupExtraGroups.count) 组重复包，共 \(czfDupExtraCount) 个旧包将被删除，每组保留修改时间最新的一份，此操作不可恢复。")
                             }
                         }
                         Button("清除文件夹", role: .destructive) {
@@ -1249,11 +1249,11 @@ struct CZFInlineIpaFolderGrid: View {
                     // small，纯样式，不动布局与逻辑。
                     if czfBatchMode {
                         HStack(spacing: 12) {
-                            Button("分享 (\(czfSelectedItems.count))") {
+                            Button("分享（\(czfSelectedItems.count)）") {
                                 czfBatchShareURLs = czfSelectedItems.map(\.url)
                             }
                             .disabled(czfSelectedItems.isEmpty)
-                            Button("删除 (\(czfSelectedItems.count))", role: .destructive) {
+                            Button("删除（\(czfSelectedItems.count)）", role: .destructive) {
                                 czfShowBatchDeleteConfirm = true
                             }
                             .disabled(czfSelectedItems.isEmpty)
@@ -1263,7 +1263,7 @@ struct CZFInlineIpaFolderGrid: View {
                             // 全复用现有安装队列，不新造队列；装完退出批量态
                             // 并清选中。快照当场取，别事后按 id 回查——安装
                             // 前一次 scan() 就能丢项。
-                            Button("安装 (\(czfSelectedItems.count))") {
+                            Button("安装（\(czfSelectedItems.count)）") {
                                 let urls = czfSelectedItems.map(\.url)
                                 czfBatchMode = false
                                 czfSelectedIDs.removeAll()
@@ -1378,9 +1378,9 @@ struct CZFInlineIpaFolderGrid: View {
             }
         } message: {
             if czfShowBatchDeleteConfirm {
-                Text("将删除选中的 \(czfSelectedItems.count) 个 IPA，文件会从文件夹中移除，此操作无法撤销。")
+                Text("将删除选中的 \(czfSelectedItems.count) 个 IPA，文件会从文件夹中移除，此操作不可恢复。")
             } else {
-                Text("将删除“\(czfDeleteItem?.fileName ?? "")”，文件会从文件夹中移除，此操作无法撤销。")
+                Text("将删除「\(czfDeleteItem?.fileName ?? "")」，文件会从文件夹中移除，此操作不可恢复。")
             }
         }
     }

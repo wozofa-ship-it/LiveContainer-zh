@@ -889,7 +889,7 @@ struct CZFAppGridCell: View {
         // 1. Containers：多容器时才出现；三个一起改（选中、默认
         // 文件夹、dataUUID），与 banner 注释同款，免得重载丢选。
         if app.uiContainers.count > 1 {
-            Menu("Containers") {
+            Menu("容器") {
                 ForEach(app.uiContainers, id: \.self) { container in
                     Button {
                         app.uiSelectedContainer = container

@@ -5140,7 +5140,7 @@ struct SourcesPanelView: View {
         if vpnPingResultNodes == links, let r = vpnPingResults[idx] {
             return r.success ? "当前节点：\(name) · \(r.delay)ms" : "当前节点：\(name) · 失败"
         }
-        return "当前节点：\(name) · 未测速"
+        return "当前节点：\(name) · 未测延迟"
     }
 
     // 3.8.309：节点子菜单（与 App 页 vpnNodeSubmenu 同款）。
@@ -5172,7 +5172,7 @@ struct SourcesPanelView: View {
             Button(vpnCoreRunning ? "停止核心" : "启动核心") {
                 togglePanelVPNCore()
             }
-            Button(vpnPinging ? "测速中…" : "测延迟") {
+            Button(vpnPinging ? "测延迟中…" : "测延迟") {
                 panelToolbarPingNodes()
             }
             .disabled(vpnPinging || CZFVPNManager.shared.nodeLinks.isEmpty)
@@ -6293,7 +6293,7 @@ private struct SourcePanelRow: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(model.appInfo.displayName())
                                 .font(.system(size: 15)).bold()
-                            Text("容器 \(model.uiSelectedContainer?.name ?? model.uiSelectedContainer?.folderName ?? "") • 版本 \(model.appInfo.version())")
+                            Text("容器 \(model.uiSelectedContainer?.name ?? model.uiSelectedContainer?.folderName ?? "") · 版本 \(model.appInfo.version())")
                                 .font(.system(size: 11))
                                 .foregroundColor(.secondary)
                         }
@@ -7105,7 +7105,7 @@ enum CZFSettingsPage: String, CaseIterable, Identifiable {
         case .backupall: return "备份全部"
         case .schedulebackup: return "定时备份"
         case .backupScope: return "备份"
-        case .tweaks: return "插件管理"
+        case .tweaks: return "模块管理"
         case .sources: return "源管理"
         case .apps: return "应用管理"
         case .keepalive: return "后台保活"

@@ -358,7 +358,7 @@ struct LCSettingsView: View {
                             nukeSideStoreAlert.close(result: false)
                         }
                     } message: {
-                        Text("将删除 SideStore 的 Database 与 Apps 目录，此操作不可撤销，要继续吗？")
+                        Text("将删除 SideStore 的 Database 与 Apps 目录，此操作不可恢复，要继续吗？")
                     }
             )
             // 3.8.589（L121）：同款——也挪 background 叶子。
@@ -1322,11 +1322,11 @@ struct LCSettingsView: View {
                 print("Successfully copied embedded.mobileprovision to Documents.")
             } catch {
                 print("Error copying embedded.mobileprovision: \(error)")
-                failures.append("embedded.mobileprovision 复制失败：\(error.localizedDescription)")
+                failures.append("签名描述文件复制失败：\(error.localizedDescription)")
             }
         } else {
             print("embedded.mobileprovision not found in the main bundle.")
-            failures.append("embedded.mobileprovision 未找到")
+            failures.append("没找到签名描述文件（embedded.mobileprovision）")
         }
 
         // 2. Read "certData" from UserDefaults and save to cert.p12 in Documents
@@ -1337,7 +1337,7 @@ struct LCSettingsView: View {
                 print("Successfully wrote certData to cert.p12 in Documents.")
             } catch {
                 print("Error writing certData to cert.p12: \(error)")
-                failures.append("cert.p12 写入失败：\(error.localizedDescription)")
+                failures.append("证书文件（cert.p12）写入失败：\(error.localizedDescription)")
             }
         } else {
             print("certData not found in UserDefaults.")
@@ -1352,7 +1352,7 @@ struct LCSettingsView: View {
                 print("Successfully wrote certPassword to pass.txt in Documents.")
             } catch {
                 print("Error writing certPassword to pass.txt: \(error)")
-                failures.append("pass.txt 写入失败：\(error.localizedDescription)")
+                failures.append("密码文件（pass.txt）写入失败：\(error.localizedDescription)")
             }
         } else {
             print("certPassword not found in UserDefaults.")
@@ -1360,7 +1360,7 @@ struct LCSettingsView: View {
         }
 
         if failures.isEmpty {
-            successInfo = "证书已导出到 Documents"
+            successInfo = "证书已导出到文稿（Documents）"
             successShow = true
         } else {
             errorInfo = failures.joined(separator: "\n")
@@ -1380,7 +1380,7 @@ struct LCSettingsView: View {
             }
             try fileManager.copyItem(at: url, to: destinationURL)
             print("Successfully copied main bundle to Documents.")
-            successInfo = "主包已导出到 Documents"
+            successInfo = "主包已导出到文稿（Documents）"
             successShow = true
         } catch {
             print("Error copying main bundle \(error)")
@@ -1634,7 +1634,7 @@ struct LCSettingsView: View {
             }
             try fileManager.copyItem(at: url, to: destinationURL)
             print("Successfully copied dyld to Documents.")
-            successInfo = "dyld 已导出到 Documents"
+            successInfo = "dyld 已导出到文稿（Documents）"
             successShow = true
         } catch {
             print("Error copying dyld \(error)")

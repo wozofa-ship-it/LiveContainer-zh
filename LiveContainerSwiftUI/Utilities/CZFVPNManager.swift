@@ -937,7 +937,7 @@ public final class CZFVPNManager {
         // CZFSingBoxRouting.showsInsecureMark：tuic 出站一定
         // 写 tls 块，insecure 参数真实生效才标）。
         if CZFSingBoxRouting.showsInsecureMark(for: link) {
-            detail = detail.isEmpty ? "不验证书" : "\(detail) · 不验证书"
+            detail = detail.isEmpty ? "不验证证书" : "\(detail) · 不验证证书"
         }
         // 自定义别名优先：用户亲手起的名字盖过链接备注/地址，
         // 详情行（协议·地址）不动，行上仍能认出是哪个节点。
@@ -1435,7 +1435,7 @@ public final class CZFVPNManager {
         if isRunning,
            let owner = coreOwnerBundleId,
            czfBid != owner {
-            lastError = "核心正被另一个已钉死节点的 App 占用，暂不切换（手动在设置里切节点可强制切换）"
+            lastError = "核心正被另一个已固定节点的 App 占用，暂不切换（手动在设置里切节点可强制切换）"
             return
         }
         // 3.8.900（L569-2）：记下起核前的代次，传给 startFallback——
@@ -1828,7 +1828,7 @@ public final class CZFVPNManager {
         // ensureRunningForHost），不受影响；restartCoreAfterPing 走
         // ensureRunning → start(withLink:)，不走这里。
         guard !isPinging else {
-            lastError = "测速进行中，稍后再试"
+            lastError = "测延迟进行中，稍后再试"
             return false
         }
         // 3.8.523（L51）：手动起核心是新的明确意图，之前排好的
@@ -1914,12 +1914,12 @@ public final class CZFVPNManager {
         // 已清后才跑，不受影响；轮换/就地切的每轮重查（L571-1）
         // 仍在，起核被拒后各自收手，不死循环。
         guard !isPinging else {
-            lastError = "测速进行中，稍后再试"
+            lastError = "测延迟进行中，稍后再试"
             return false
         }
         // 锁下再认归属：已被别的 App 钉死占住时拒绝，不停它的核心。
         if isRunning, let owner = coreOwnerBundleId, let bid = ownerBid, bid != owner {
-            lastError = "核心正被另一个已钉死节点的 App 占用，暂不切换（手动在设置里切节点可强制切换）"
+            lastError = "核心正被另一个已固定节点的 App 占用，暂不切换（手动在设置里切节点可强制切换）"
             return false
         }
         // B1（重启不丢恢复意图）：下面的 stop() 会把 coreWasRunning
@@ -1934,7 +1934,7 @@ public final class CZFVPNManager {
         // 后 flag 仍为真只可能是探针（stop 成败都清 flag），
         // 所以这句报错只会在测速进行中出现。
         if CZFSingBoxCore.isServiceRunning {
-            lastError = "测速进行中，稍后再试"
+            lastError = "测延迟进行中，稍后再试"
             return false
         }
 
@@ -2753,7 +2753,7 @@ public final class CZFVPNManager {
     // MARK: - 测速结果持久化（R-3：两页共用同一份 CZFVPNPingCache）
     // 以前这套读写只在 VPN 页（CZFVPNSettingsView 私有方法），
     // App 页测速结果只存内存：VPN 页刚测完的毫秒数，切到 App 页
-    // 盾牌菜单里仍显示"未测速"。现在抽到 manager 当静态方法，
+    // 盾牌菜单里仍显示"未测延迟"。现在抽到 manager 当静态方法，
     // 两页共用同一缓存、同一编解码；按节点链接内容存，增删别的
     // 节点不影响已有结果，重排后按内容对回新下标。
     // 编码：≥0 = 通的延迟 ms；-1 = 不通；-2 = 超时；-3 = 不支持
@@ -3014,7 +3014,7 @@ public final class CZFVPNManager {
             self.vpnCoreLock.unlock()
             var conversionCache: [String: String] = [:]
             var singBoxOutboundCache: [String: [String: Any]] = [:]  // 3.8.603（O-11）：sing-box 出站解析缓存，与 conversionCache 同款轮内复用
-            var outcome = self.runPingBatches(links: links, url: "https://cp.cloudflare.com/", phase: "测速", onProgress: onProgress, conversionCache: &conversionCache, singBoxOutboundCache: &singBoxOutboundCache)
+            var outcome = self.runPingBatches(links: links, url: "https://cp.cloudflare.com/", phase: "测延迟", onProgress: onProgress, conversionCache: &conversionCache, singBoxOutboundCache: &singBoxOutboundCache)
             // 核心在跑且整批被拒 = 核心占用测速，不是节点不通：
             // 测速只读，不停车重测、不重试（重试同样会被拒，
             // 只会白白拖时间），直接把被拒结果交给界面提示。
@@ -3185,7 +3185,7 @@ public final class CZFVPNManager {
             self.vpnCoreLock.unlock()
             var conversionCache: [String: String] = [:]
             var singBoxOutboundCache: [String: [String: Any]] = [:]  // 3.8.603（O-11）：sing-box 出站解析缓存，与 conversionCache 同款轮内复用
-            var outcome = self.runPingBatches(links: [link], url: "https://cp.cloudflare.com/", phase: "测速", onProgress: nil, conversionCache: &conversionCache, singBoxOutboundCache: &singBoxOutboundCache)
+            var outcome = self.runPingBatches(links: [link], url: "https://cp.cloudflare.com/", phase: "测延迟", onProgress: nil, conversionCache: &conversionCache, singBoxOutboundCache: &singBoxOutboundCache)
             let pingRejected = coreRunningAtStart && outcome.batchRejected
             if !pingRejected {
                 var failed = outcome.items.first?.success == true ? [] : [0]
@@ -3893,7 +3893,7 @@ public final class CZFVPNManager {
     public static func proxyStatsText(for appInfo: LCAppInfo) -> String? {
         guard let dict = proxyStatsDict(for: appInfo) else { return nil }
         guard let load = dict["load"] else { return nil }
-        return "插件统计（加载 \(load) · 自检 \(dict["selftest"] ?? "?")）：解析共 \(dict["gaiPass"] ?? "0") 次（假IP \(dict["gaiFake"] ?? "0")）· 代理连接 \(dict["proxied"] ?? "0") · 失败 \(dict["failed"] ?? "0") · 直连 \(dict["direct"] ?? "0") · 放行 \(dict["pass"] ?? "0") · connectx \(dict["connectx"] ?? "0")（代理 \(dict["connectxProxied"] ?? "0")）· 会话改写 \(dict["swizzled"] ?? "0") · 配置改写 \(dict["cfg"] ?? "0") · 拦QUIC \(dict["quic"] ?? "0") · QUIC代理 \(dict["quicProxied"] ?? "0")"
+        return "模块统计（加载 \(load) · 自检 \(dict["selftest"] ?? "?")）：解析共 \(dict["gaiPass"] ?? "0") 次（假IP \(dict["gaiFake"] ?? "0")）· 代理连接 \(dict["proxied"] ?? "0") · 失败 \(dict["failed"] ?? "0") · 直连 \(dict["direct"] ?? "0") · 放行 \(dict["pass"] ?? "0") · connectx \(dict["connectx"] ?? "0")（代理 \(dict["connectxProxied"] ?? "0")）· 会话改写 \(dict["swizzled"] ?? "0") · 配置改写 \(dict["cfg"] ?? "0") · 拦QUIC \(dict["quic"] ?? "0") · QUIC代理 \(dict["quicProxied"] ?? "0")"
     }
 
     // MARK: - 核心日志（O-7：日志落盘 + VPN 页查看）

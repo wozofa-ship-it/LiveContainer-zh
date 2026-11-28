@@ -2238,7 +2238,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "初始化AppInfo失败!"
+            "value": "初始化AppInfo失败。"
           }
         },
         "zh-Hant": {
@@ -2339,7 +2339,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未找到App!"
+            "value": "未找到App。"
           }
         },
         "zh-Hant": {
@@ -6670,7 +6670,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "包文件名"
+            "value": "包名"
           }
         },
         "zh-Hant": {
@@ -7631,7 +7631,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "如果App启动时的报错包含“Invalid Signature”，则可以尝试强制重新签名。如果仍然报错，则可能需要刷新免JIT证书。"
+            "value": "如果App启动时的报错包含「Invalid Signature」，则可以尝试强制重新签名。如果仍然报错，则可能需要刷新免JIT证书。"
           }
         },
         "zh-Hant": {
@@ -9015,7 +9015,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "输入备注..."
+            "value": "输入备注…"
           }
         },
         "zh-Hant": {
@@ -9566,7 +9566,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将App此转换为私有App允许您在文件App中访问其数据和模块，但它不能由其他LiveContainers运行。"
+            "value": "将此App转换为私有App后，你可以在文件App中访问其数据和模块，但它不能由其他LiveContainer运行。"
           }
         },
         "zh-Hant": {
@@ -13612,7 +13612,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在解析容器书签..."
+            "value": "正在解析容器书签…"
           }
         },
         "zh-Hant": {
@@ -20855,7 +20855,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "LiveContainer的包名，“%@”与权限中application-identifier期望的包名“%@”不符。一些功能可能无法正常使用使用。"
+            "value": "LiveContainer的包名，「%@」与权限中application-identifier期望的包名「%@」不符。一些功能可能无法正常使用。"
           }
         },
         "zh-Hant": {
@@ -21664,7 +21664,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "某些App的账户不能在LiveContainer间同步的原因可能是其Keychain还存储在本地。清理Keychain可能能解决此问题，但可能会导致你登出某些账户。要继续吗？"
+            "value": "某些App的账户不能在LiveContainer间同步的原因可能是其钥匙串还存储在本地。清理钥匙串可能能解决此问题，但可能会导致你登出某些账户。要继续吗？"
           }
         },
         "zh-Hant": {
@@ -30795,7 +30795,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "源的文件无效。"
+            "value": "源文件无效。"
           }
         },
         "zh-Hant": {
@@ -31080,7 +31080,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "加载中..."
+            "value": "加载中…"
           }
         },
         "zh-Hant": {
@@ -31708,7 +31708,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确认要将“%@”从你的源中删除吗？"
+            "value": "确认要将「%@」从你的源中删除吗？"
           }
         },
         "zh-Hant": {
@@ -32919,7 +32919,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tweaks"
+            "value": "模块"
           }
         }
       }
@@ -35010,7 +35010,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此页面可以在“%@”中打开，要继续吗？"
+            "value": "此页面可以在「%@」中打开，要继续吗？"
           }
         },
         "zh-Hant": {

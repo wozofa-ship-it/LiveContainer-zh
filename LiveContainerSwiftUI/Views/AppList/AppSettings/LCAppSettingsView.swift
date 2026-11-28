@@ -671,7 +671,7 @@ struct LCAppSettingsView: View {
                 .disabled(model.uiIs32bit)
                 // 第三批低 #42：32 位 App 时上面两开关置灰，加一句原因。
                 if model.uiIs32bit {
-                    Text("32 位 App 不支持助手进程与 JIT 启动。")
+                    Text("32 位 App 不支持辅助进程与 JIT 启动。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -891,9 +891,9 @@ struct LCAppSettingsView: View {
                     }
                 }
             } header: {
-                Text("单App VPN（验证版）")
+                Text("单App VPN")
             } footer: {
-                Text("开启后这个 App 的流量走内置节点出网（节点链接在「模块 → VPN」里填）。没有专属插件目录时会自动建一个名为 CZFVPN 的目录。改完需重开该 App 生效。")
+                Text("开启后这个 App 的流量走内置节点出网（节点链接在「模块 → VPN」里填）。没有专属模块目录时会自动建一个名为 CZFVPN 的目录。改完需重开该 App 生效。")
             }
 
             Section {
