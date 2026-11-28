@@ -1038,7 +1038,7 @@ struct CZFUpdatableAppsSheet: View {
                     HStack(spacing: 12) {
                         SourceIconView(url: app.iconURL)
                             .frame(width: 44, height: 44)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 44), style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(app.name)
                                 .lineLimit(1)
@@ -1452,7 +1452,7 @@ struct LCSourcesView: View {
                                 }
                                 .padding(10)
                                 .background(Color(.secondarySystemBackground))
-                                .clipShape(RoundedRectangle(cornerRadius: 22))
+                                .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.xl))
                             }
                             .buttonStyle(.plain)
                             .padding(.horizontal)
@@ -2421,7 +2421,7 @@ struct LCSourcesView: View {
                 }
                 .padding(10)
                 .background(Color(.secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.xl))
             }
             .buttonStyle(.plain)
             .padding(.horizontal)
@@ -3383,7 +3383,7 @@ private struct ManageSourcesSheet: View {
                             HStack(alignment: .top, spacing: 12) {
                                 SourceIconView(url: resolvedIconURL(for: item))
                                     .frame(width: 36, height: 36)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 36), style: .continuous))
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(item.displayName)
                                         .bold()
@@ -3829,7 +3829,7 @@ private struct AltStoreSourceSectionView: View {
                             .foregroundStyle(.secondary)
                         SourceIconView(url: item.primaryIconURL)
                             .frame(width: 36, height: 36)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 36), style: .continuous))
                         Text(item.source?.name ?? item.displayName)
                             .font(.system(.title2).bold())
                             // 3.8.718（F-1）：源名加 lineLimit(1)——
@@ -4208,8 +4208,10 @@ struct LCSourceAppBanner: View {
             HStack(alignment: .center, spacing: 12) {
                 SourceIconView(url: app.iconURL)
                     .frame(width: 60, height: 60)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                    // 图标圆角（UI 换新第一版）：原写死 14，同尺寸
+                    // 在 App 页横幅是 16；改走 LCTheme 统一比例。
+                    .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 60), style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 60), style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text(app.name)
@@ -4662,8 +4664,8 @@ struct LCSourceAppDetailView: View {
                     HStack(spacing: 12) {
                         SourceIconView(url: app.iconURL)
                             .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 64), style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 64), style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(app.name)
                                 .font(.headline)

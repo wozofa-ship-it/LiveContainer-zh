@@ -63,7 +63,7 @@ final class LCAppBannerRootView: UIView {
     private func setupView() {
         isOpaque = false
         backgroundColor = .clear
-        layer.cornerRadius = 22
+        layer.cornerRadius = LCTheme.Radius.xl
         layer.cornerCurve = .continuous
         clipsToBounds = true
 
@@ -73,7 +73,7 @@ final class LCAppBannerRootView: UIView {
 
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         iconImageView.contentMode = .scaleAspectFit
-        iconImageView.layer.cornerRadius = 16
+        iconImageView.layer.cornerRadius = LCTheme.appIconRadius(forSide: LCTheme.IconSize.listApp)
         iconImageView.layer.cornerCurve = .continuous
         iconImageView.clipsToBounds = true
         iconImageView.isAccessibilityElement = false
@@ -92,7 +92,7 @@ final class LCAppBannerRootView: UIView {
         nameStack.translatesAutoresizingMaskIntoConstraints = false
         nameStack.axis = .horizontal
         nameStack.alignment = .center
-        nameStack.spacing = 8
+        nameStack.spacing = LCTheme.Spacing.s
         nameStack.addArrangedSubview(nameLabel)
         nameStack.addArrangedSubview(sharedBadge)
         nameStack.addArrangedSubview(jitBadge)

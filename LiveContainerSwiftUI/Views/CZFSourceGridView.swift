@@ -317,7 +317,7 @@ struct CZFSourceGridGroupHeaderView: View {
                         // 组头瘦身（3.8.419，建议第 4 条）：图标 36→28、
                         // 标题 title2→title3（小一号），组头少占地方。
                         .frame(width: 28, height: 28)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 28), style: .continuous))
                     Text(item.source?.name ?? item.displayName)
                         .font(.system(.title3).bold())
                         // 低 #64：源名加 lineLimit(1)，超长源名截断、
@@ -510,7 +510,7 @@ struct CZFSourceGridErrorView: View {
         }
         .padding()
         .background(
-            RoundedRectangle(cornerRadius: 18)
+            RoundedRectangle(cornerRadius: LCTheme.Radius.card)
                 .fill(Color(uiColor: UIColor.secondarySystemBackground))
         )
     }
@@ -804,7 +804,9 @@ struct CZFSourceAppGridCell: View {
                 let side = min(max(geo.size.width * iconFactor, 44), geo.size.width)
                 SourceIconView(url: app.iconURL)
                     .frame(width: side, height: side)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    // 图标圆角（UI 换新第一版）：原写死 14，改走
+                    // LCTheme 统一比例，与 App 页三态同口径。
+                    .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: side), style: .continuous))
                     // 图标淡底影（3.8.422，建议第 2 条）：很淡的一层黑影
                     // （opacity 0.15），只把图标从亮背景（天空/云）上托
                     // 出来一点；不是 418 撤掉的那种卡片底，别回去了。
@@ -983,7 +985,7 @@ struct CZFSourceDetailView: View {
         HStack(alignment: .center, spacing: 12) {
             SourceIconView(url: item.primaryIconURL)
                 .frame(width: 36, height: 36)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: 36), style: .continuous))
             Text(item.source?.name ?? item.displayName)
                 .font(.system(.title2).bold())
             // 3.8.658（F2）：停用后补“已暂停”小字。
@@ -1077,7 +1079,7 @@ struct CZFSourceDetailView: View {
             }
             .padding()
             .background(
-                RoundedRectangle(cornerRadius: 18)
+                RoundedRectangle(cornerRadius: LCTheme.Radius.card)
                     .fill(Color(uiColor: UIColor.secondarySystemBackground))
             )
         } else if item.isLoading {

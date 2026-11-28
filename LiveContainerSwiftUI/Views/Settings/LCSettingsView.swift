@@ -45,7 +45,7 @@ struct LCSettingsIcon: View {
             // 与原来一致），跟随动态类型；框仍 30×30。
             .font(.subheadline.weight(.semibold))
             .foregroundColor(.white)
-            .frame(width: 30, height: 30)
+            .frame(width: LCTheme.IconSize.settings, height: LCTheme.IconSize.settings)
             .background(color)
             .clipShape(Circle())
     }

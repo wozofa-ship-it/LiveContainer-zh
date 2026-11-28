@@ -46,20 +46,12 @@ extension View {
         self.modifier(DocModifier(isPresented: isPresented, types: types, multiple: multiple, callback: callback, onDismiss: onDismiss))
     }
 
-    // 顶栏实底（3.8.424 修 424 红字）：.toolbarBackground 是
-    // iOS 16+ 才有的 API，部署目标 15.0 下直接调编不过
-    // （'toolbarBackground' is only available in iOS 16.0
-    // or newer）。包一层 #available，iOS 16+ 走实底，15
-    // 走默认玻璃顶栏。
-    @ViewBuilder
-    func czfSolidToolbarBackground() -> some View {
-        if #available(iOS 16.0, *) {
-            self.toolbarBackground(.visible, for: .navigationBar)
-                .toolbarBackground(Color(.systemBackground), for: .navigationBar)
-        } else {
-            self
-        }
-    }
+    // 顶栏处理已收敛为唯一一份 czfWallpaperToolbarBackground
+    // （UI 换新第一版）：原 czfSolidToolbarBackground（实底版，
+    // 3.8.424 立）全仓已无调用点——App/源两页早改走下面的
+    // 材质版，其余页走 App 启动时设的 UIKit 外观代理——本版
+    // 删掉这份死函数，顶栏口径只剩材质版一处定义。App 启动
+    // 里的 UIKit 不透明导航栏外观是真机验证过的兜底，不动。
 
     // 壁纸页顶栏（3.8.453）：App/源两页顶栏要透出壁纸、且两页一致。
     // 之前 czfSolidToolbarBackground 用实底 systemBackground，
@@ -542,7 +534,7 @@ struct IconImageView: View {
             Image(uiImage: icon)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: g.size.width*0.2667))
+                .clipShape(RoundedRectangle(cornerRadius: g.size.width * LCTheme.appIconCornerRatio))
         }
     }
 }

@@ -671,7 +671,11 @@ struct CZFAppGridCell: View {
                    icon.size.width > 0, icon.size.height > 0 {
                     IconImageView(icon: icon)
                         .frame(width: side, height: side)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        // 图标圆角（UI 换新第一版）：原写死 14 与
+                        // IconImageView 自身的 0.2667 比例对不上
+                        // （边长 >52.5 时外层 14 反而更方），改走
+                        // LCTheme 统一比例，与横幅/列表同口径。
+                        .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: side), style: .continuous))
                         // 图标淡底影（3.8.422，建议第 2 条）：与源格子同款，
                         // 很淡的一层黑影（opacity 0.15），只把图标从亮背景
                         // 上托出来一点；不是 418 撤掉的那种卡片底。
@@ -687,7 +691,7 @@ struct CZFAppGridCell: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(width: side, height: side)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: side), style: .continuous))
                     .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
@@ -1310,7 +1314,7 @@ struct CZFAppGridSettingsView: View {
                             .resizable()
                             .scaledToFill()
                             .frame(height: 120)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.m))
                     }
                     Button("选择背景图片") {
                         showBackgroundPicker = true

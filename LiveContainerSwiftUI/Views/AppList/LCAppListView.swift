@@ -1684,7 +1684,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
+        .background(RoundedRectangle(cornerRadius: LCTheme.Radius.m).fill(Color(.secondarySystemBackground)))
         .padding(.horizontal, 12)
         .padding(.top, 8)
     }
@@ -2857,7 +2857,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     }
                     .padding(10)
                     .background(Color(.secondarySystemBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 22))
+                    .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.xl))
                 }
                 .buttonStyle(.plain)
             }
@@ -2895,7 +2895,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     }
                     .padding(10)
                     .background(Color(.secondarySystemBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 22))
+                    .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.xl))
                 }
                 .buttonStyle(.plain)
             }
@@ -2915,7 +2915,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
                 .padding(10)
                 .background(Color(.secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.xl))
             }
             .buttonStyle(.plain)
         }
@@ -3195,7 +3195,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
             .padding(10)
             .background(Color(.secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.m))
             .padding(.horizontal)
         }
     }
@@ -3237,7 +3237,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
             .padding(10)
             .background(Color(.secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.m))
             .padding(.horizontal)
         }
     }
