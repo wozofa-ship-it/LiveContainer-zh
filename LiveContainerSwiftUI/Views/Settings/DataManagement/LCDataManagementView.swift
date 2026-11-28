@@ -703,6 +703,9 @@ struct LCDataManagementView : View {
                                             Image(systemName: "lock.fill")
                                                 .font(.caption)
                                                 .foregroundColor(.orange)
+                                                // 无障碍：纯图标状态徽标补标签，
+                                                // 文案沿用本页正文的“已锁定”说法。
+                                                .accessibilityLabel("已锁定")
                                         }
                                     }
                                     Text("\(backupDateText(for: folderURL)) · \(backupSizeLabel(for: folderURL))\(Self.backupScopeBadge(folderURL))\(Self.czfBackupUUIDSuffix(for: folderURL))")
@@ -2990,6 +2993,9 @@ struct LCDataManagementView : View {
                         Image(systemName: "lock.fill")
                             .font(.caption)
                             .foregroundColor(.orange)
+                            // 无障碍：纯图标状态徽标补标签，文案沿用
+                            // 本页正文的“已锁定”说法。
+                            .accessibilityLabel("已锁定")
                     }
                     // 3.8.306：钥匙串健康色——绿=有令牌、橙=快照为空、
                     // 红=无快照；iCloud 未下载时不显示
@@ -3055,6 +3061,9 @@ struct LCDataManagementView : View {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
+            // 无障碍：纯图标按钮补标签，文案与同动作的左滑
+            // 菜单项逐字一致（锁定时“解锁”、未锁定时“锁定”）。
+            .accessibilityLabel(lockedBackupNames.contains(folderURL.lastPathComponent) ? "解锁" : "锁定")
             .buttonStyle(.plain)
             Button {
                 // 3.8.404：范围选择独立成页——置位后由行尾隐藏

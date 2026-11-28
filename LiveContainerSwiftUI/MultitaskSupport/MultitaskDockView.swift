@@ -4124,6 +4124,9 @@ struct CollapseButtonView: View {
                 .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
         }
         .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.adaptiveIconSize)
+        // 无障碍：纯图标钮补标签，文案与面板运行条同款按钮
+        //（fixedButton 的“收起”）逐字一致。
+        .accessibilityLabel("收起")
     }
 }
 
@@ -4143,6 +4146,9 @@ struct MinimizeAllButtonView: View {
                 .foregroundColor(CZFDockButtonStyle.glyph)
                 .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
         }
+        // 无障碍：纯图标钮补标签，文案与面板运行条同款按钮
+        //（fixedButton 的“最小化”）逐字一致。
+        .accessibilityLabel("最小化")
     }
 }
 
@@ -4194,6 +4200,9 @@ struct CloseAllButtonView: View {
                 .foregroundColor(.red)
                 .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
         }
+        // 无障碍：纯图标钮补标签，文案与面板运行条同款按钮
+        //（fixedButton 的“关闭全部”）逐字一致。
+        .accessibilityLabel("关闭全部")
     }
 }
 
@@ -4498,6 +4507,16 @@ struct PinnedAppsStripView: View {
     // 中的取消一侧）；已装项调 toggle、源项调 toggleSourcePin，
     // 存储就在同一作用域（pinnedStore）。抽独立 helper，body 只挂
     // 一行（3.8.688 体检查超时教训）。
+    // 无障碍：固定区只有图标、不要名字（用户定），VoiceOver
+    // 读名字靠这份映射——已装项用 App 显示名、源项用源里的名字，
+    // 都是模型自带字段，不另编文案。
+    private func pinnedAccessibilityName(for item: PinnedStripItem) -> String {
+        switch item {
+        case .installed(let app): return app.displayName
+        case .source(let app): return app.name
+        }
+    }
+
     @ViewBuilder
     private func pinnedItemContextMenu(for item: PinnedStripItem) -> some View {
         switch item {
@@ -4549,6 +4568,7 @@ struct PinnedAppsStripView: View {
                             )
                                 .shadow(color: .black.opacity(0.10), radius: 2, x: 0, y: 1)
                                 .contentShape(Rectangle())
+                                .accessibilityLabel(pinnedAccessibilityName(for: item))
                                 .onTapGesture {
                                     switch item {
                                     case .installed(let app):
@@ -4730,6 +4750,9 @@ struct AllAppsListView: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundColor(.secondary)
                     }
+                    // 无障碍：纯图标清除按钮补标签（与本地 IPA 页
+                    // 同款搜索清除按钮同名）。
+                    .accessibilityLabel("清除")
                 }
             }
             .padding(.horizontal, 12)
@@ -5197,6 +5220,9 @@ struct SourcesPanelView: View {
                 .frame(width: 40, height: 40)
                 .background(Color(UIColor.secondarySystemBackground))
                 .clipShape(Circle())
+                // 无障碍：纯图标菜单钮补标签，文案与 App 页同款
+                // 盾牌菜单的 Label 标题“VPN”一致。
+                .accessibilityLabel("VPN")
         } primaryAction: {
             togglePanelVPNCore()
         }
@@ -5579,6 +5605,9 @@ struct SourcesPanelView: View {
                                     .background(Color(UIColor.secondarySystemBackground))
                                     .clipShape(Circle())
                             }
+                            // 无障碍：纯图标快捷钮补标签，文案即该页在
+                            // 选页单里显示的标题（CZFSettingsPage.title）。
+                            .accessibilityLabel(page.title)
                             .contextMenu {
                                 Button("移除此快捷方式", role: .destructive) {
                                     CZFPanelCustomShortcuts.remove(item)
@@ -5736,6 +5765,9 @@ struct SourcesPanelView: View {
                             .background(Color(UIColor.secondarySystemBackground))
                             .clipShape(Circle())
                     }
+                    // 无障碍：纯图标按钮补标签，文案与点开的选页单
+                    // 标题“添加快捷方式”一致。
+                    .accessibilityLabel("添加快捷方式")
                 }
                 // 内缩 10：与固定区 HStack 的内缩同数，外 16 +
                 // 内 10 = 首图标左缘 26，与固定区第一图标同线。
@@ -6185,6 +6217,9 @@ private struct SourcePanelRow: View {
                     .frame(width: 25, height: 25)
             }
             .buttonStyle(BasicButtonStyle())
+            // 无障碍：纯图标按钮补标签，文案与源页格子菜单同
+            // 动作的“复制下载链接”逐字一致。
+            .accessibilityLabel("复制下载链接")
         }
         Button {
             onDownload()
@@ -6552,6 +6587,9 @@ private struct RunningAppsStripView: View {
                 }
                 .shadow(color: .black.opacity(0.2), radius: 2, x: 0, y: 1)
                 .contentShape(Circle())
+                // 无障碍：纯图标关闭钮补标签，文案与坞里 App
+                // 长按菜单同动作的“关闭 App”逐字一致。
+                .accessibilityLabel("关闭 App")
                 .highPriorityGesture(TapGesture().onEnded {
                     dockManager.closeAppWindow(uuid: runningApp.appUUID)
                 })
@@ -6961,8 +6999,11 @@ struct AppIconView: View {
             }
         )
         .contentShape(Rectangle())
+        // 无障碍：坞里只有图标、没有文字，补 App 名作标签
+        //（与 App 页网格格子 label 用 App 名同款）。
+        .accessibilityLabel(app.appName)
     }
-    
+
     private func loadAppIcon() {
         // 3.8.571（L102）：缓存键要带深浅变体——原来只用名字_UUID，
         // 解出来的深色/浅色共用一个槽：先解了浅色进缓存，切深色

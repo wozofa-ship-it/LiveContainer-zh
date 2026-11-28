@@ -879,6 +879,9 @@ struct CZFSourceAppGridCell: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                // 无障碍：纯图标按钮补标签，文案沿用列表行同款
+                // 动作的按钮标题“更新”。
+                .accessibilityLabel("更新")
                 .offset(x: 18, y: -18)
             } else if isInstalled {
                 // 已安装标记（用户 12:03 令）：绿勾打在图标右上角，
@@ -889,6 +892,9 @@ struct CZFSourceAppGridCell: View {
                     .foregroundColor(.green)
                     .background(Color(.systemBackground).opacity(0.85), in: Circle())
                     .offset(x: 6, y: -6)
+                    // 无障碍：纯图标状态徽标补标签，文案沿用列表行
+                    // 的“已安装”绿字（格子没有那行字，靠徽标传达）。
+                    .accessibilityLabel("已安装")
             }
         }
         .contextMenu { czfGridContextMenu }

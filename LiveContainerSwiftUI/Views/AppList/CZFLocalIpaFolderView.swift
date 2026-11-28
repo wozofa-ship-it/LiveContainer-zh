@@ -1201,6 +1201,9 @@ struct CZFInlineIpaFolderGrid: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+                            // 无障碍：纯图标清除按钮补标签（本文件
+                            // 注释对该按钮的称呼即“清除按钮”）。
+                            .accessibilityLabel("清除")
                         }
                     }
                     .padding(8)
@@ -1530,12 +1533,18 @@ struct CZFLocalIpaGridCell: View {
                         .foregroundColor(.red)
                         .background(Color(.systemBackground).opacity(0.85), in: Circle())
                         .offset(x: 6, y: -6)
+                        // 无障碍：纯图标状态徽标补标签，文案沿用本页
+                        // 筛选开关的“有新版”说法。
+                        .accessibilityLabel("有新版")
                 } else if czfIsInstalled {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.title3)
                         .foregroundColor(.green)
                         .background(Color(.systemBackground).opacity(0.85), in: Circle())
                         .offset(x: 6, y: -6)
+                        // 无障碍：纯图标状态徽标补标签，文案沿用源页
+                        // 列表行的“已安装”绿字。
+                        .accessibilityLabel("已安装")
                 }
             }
             .overlay(alignment: .topLeading) {
