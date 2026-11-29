@@ -6,6 +6,7 @@
 // 留在 Section 顶部当状态行，其余内容原样。
 
 import SwiftUI
+import LiveContainerShared
 
 struct CZFVPNSettingsView: View {
     @EnvironmentObject private var sharedModel: SharedModel
@@ -86,6 +87,13 @@ struct CZFVPNSettingsView: View {
         vpnPingResults.contains(where: { $0.value.success && $0.key != CZFVPNManager.shared.activeNodeIndex })
             || vpnPingResults.contains(where: { !$0.value.success && !$0.value.conversionFailed && $0.key != CZFVPNManager.shared.activeNodeIndex })
             || vpnPingResults.count > 1
+    }
+
+    // 分流规则入口的状态文案：读 manager 现值，不存镜像。
+    private var routeRulesSummary: String {
+        guard CZFVPNManager.routeRulesEnabled else { return "关" }
+        let count = CZFVPNManager.storedRouteRules().count
+        return count == 0 ? "开 · 还没规则" : "开 · \(count) 条"
     }
 
     // 已开 VPN 的 App 汇总（可见 + 隐藏）：按 CZFVPNManager
@@ -264,7 +272,7 @@ struct CZFVPNSettingsView: View {
             .font(.footnote)
             .buttonStyle(.plain)
             if showVPNHelp {
-                Text("点节点行切换（核心在跑时立即生效），左滑删除；订阅导入会整体替换节点列表，更新后重导一次。\n测延迟是真实请求往返毫秒数，不切换核心，通的节点先显示；测延迟会在核心在跑时先停核心、测完重启原来那条；核心没在跑时直接测、不启动。\n给 App 开 VPN：去该 App 设置页打开「VPN 打开（内置节点）」；标记的 App 打开时核心自启，全部关掉后按上面分钟数自停，期间重开会取消这次自停。\n经典模式启动的 App 不走 VPN：核心只活在宿主进程里，经典交接成功即杀掉宿主，客进程从不建核；要 VPN 请用多任务模式启动。\n源和下载走节点只对境外源有用。\n最小化不算关，核心继续跑。\n节点行会显示协议（vless/vmess/trojan/ss/socks/hysteria2/tuic 等）；转换器只认这几类，未列出的链接会标「不支持」——不是网络不通，「清理不通」不会删它们。\n绕法：可以把出站写成原始 Xray JSON 当节点粘贴（转换器会保留其 outbounds），名字会显示成「节点」；测延迟与启动都走同一转换，JSON 节点同样能测。\n节点自动轮换开着时，核心在跑的 App 连续失败就自动按列表顺序换下一个支持的节点并重启核心，一圈都不通就停下来等手动处理。")
+                Text("点节点行切换（核心在跑时立即生效），左滑删除；订阅导入会整体替换节点列表，更新后重导一次。\n测延迟是真实请求往返毫秒数，不切换核心，通的节点先显示；测延迟会在核心在跑时先停核心、测完重启原来那条；核心没在跑时直接测、不启动。\n给 App 开 VPN：去该 App 设置页打开「VPN 打开（内置节点）」；标记的 App 打开时核心自启，全部关掉后按上面分钟数自停，期间重开会取消这次自停。\n经典模式启动的 App 不走 VPN：核心只活在宿主进程里，经典交接成功即杀掉宿主，客进程从不建核；要 VPN 请用多任务模式启动。\n源和下载走节点只对境外源有用。\n最小化不算关，核心继续跑。\n节点行会显示协议（vless/vmess/trojan/ss/socks/hysteria2/tuic 等）；转换器只认这几类，未列出的链接会标「不支持」——不是网络不通，「清理不通」不会删它们。\n绕法：可以把出站写成原始 Xray JSON 当节点粘贴（转换器会保留其 outbounds），名字会显示成「节点」；测延迟与启动都走同一转换，JSON 节点同样能测。\n节点自动轮换开着时，核心在跑的 App 连续失败就自动按列表顺序换下一个支持的节点并重启核心，一圈都不通就停下来等手动处理。\n分流规则（本页「分流规则」）：自己定哪些域名直连、拦截或走节点；目前只对 tuic、hysteria2 节点生效（其他协议走 Xray，第二阶段再接）；规则在核心启动时读取，改完把核心停掉再开一次才生效。")
             }
         }
         }
@@ -781,6 +789,20 @@ struct CZFVPNSettingsView: View {
                 Text("核心关闭后自动停")
             }
         }
+        // 分流规则入口（功能③第一阶段）：状态文案读现值（开关 +
+        // 条数），进规则页改完回来本页 onAppear 会刷新一次。
+        NavigationLink {
+            CZFVPNRouteRulesView()
+        } label: {
+            HStack {
+                LCSettingsIcon(systemName: "arrow.triangle.branch", color: .blue.opacity(0.85))
+                Text("分流规则")
+                Spacer()
+                Text(routeRulesSummary)
+                    .font(.footnote)
+                    .foregroundStyle(.gray)
+            }
+        }
     }
     func applySubscriptionLinks(_ links: [String]) {
         // 订阅自身含重复链接时先去重（保序），否则替换后出两行
@@ -1190,5 +1212,186 @@ private struct CZFVPNNodeLabel: View {
                         .foregroundStyle(LCThemeColor.accent)
                 }
         }
+    }
+}
+
+// MARK: - 分流规则（功能③第一阶段）
+
+/// 分流规则页：全局一套规则，总开关默认关（@State 镜像 +
+/// onChange 写回 manager，与本页宿主代理开关同款）。规则只拼进
+/// sing-box 配置——目前只对 tuic、hysteria2（hy2）节点生效，
+/// 其他协议走 Xray、第二阶段再接（页脚与 VPN 说明都如实写明）。
+/// 核心在启动时读规则，改完要重启核心才生效，页脚有说明。
+struct CZFVPNRouteRulesView: View {
+    @State private var rules: [CZFUserRouteRule] = CZFVPNManager.storedRouteRules()
+    @State private var rulesEnabled = CZFVPNManager.routeRulesEnabled
+    @State private var editingIndex: Int? = nil
+    @State private var showEditor = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("启用分流规则", isOn: $rulesEnabled)
+                    .onChange(of: rulesEnabled) { newValue in
+                        CZFVPNManager.routeRulesEnabled = newValue
+                    }
+                if rulesEnabled && CZFVPNManager.routeRulesStartFellBack {
+                    Text("上次启动核心时规则没能生效，已先按全部走节点启动。改动任意一条规则、把核心停掉再开一次，会重新试一次。")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            } footer: {
+                Text("开启后，命中的域名按规则走；没命中的照旧走当前节点。规则目前只对 tuic、hysteria2（hy2）节点生效，其他协议的节点第二阶段再接。规则在核心启动时读取：改完把核心停掉再打开一次才生效。")
+            }
+            Section {
+                if rules.isEmpty {
+                    Text("还没有规则。点下面「加一条规则」，比如把某个域名设成直连，就不用绕节点了。")
+                        .font(.footnote)
+                        .foregroundStyle(.gray)
+                }
+                ForEach(rules.indices, id: \.self) { i in
+                    Button {
+                        editingIndex = i
+                        showEditor = true
+                    } label: {
+                        ruleRow(rules[i])
+                    }
+                    .buttonStyle(.plain)
+                }
+                .onDelete { offsets in
+                    rules.remove(atOffsets: offsets)
+                    CZFVPNManager.saveRouteRules(rules)
+                }
+                .onMove { from, to in
+                    rules.move(fromOffsets: from, toOffset: to)
+                    CZFVPNManager.saveRouteRules(rules)
+                }
+                Button("加一条规则") {
+                    editingIndex = nil
+                    showEditor = true
+                }
+            } header: {
+                Text("规则（从上往下匹配，先命中先算）")
+            }
+        }
+        .navigationTitle("分流规则")
+        .toolbar {
+            EditButton()
+        }
+        .sheet(isPresented: $showEditor) {
+            CZFVPNRouteRuleEditorView(initial: editingIndex.map { rules[$0] }) { saved in
+                if let idx = editingIndex, rules.indices.contains(idx) {
+                    rules[idx] = saved
+                } else {
+                    rules.append(saved)
+                }
+                CZFVPNManager.saveRouteRules(rules)
+            }
+        }
+    }
+
+    private func ruleRow(_ rule: CZFUserRouteRule) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(rule.domain)
+                    .foregroundStyle(.primary)
+                Text(rule.match == .suffix ? "这个域名和它的子域名" : "仅这个域名")
+                    .font(.footnote)
+                    .foregroundStyle(.gray)
+            }
+            Spacer()
+            Text(actionText(rule.action))
+                .font(.footnote)
+                .foregroundStyle(actionColor(rule.action))
+        }
+    }
+
+    private func actionText(_ action: CZFUserRouteRule.Action) -> String {
+        switch action {
+        case .proxy: return "走节点"
+        case .direct: return "直连"
+        case .block: return "拦截"
+        }
+    }
+
+    private func actionColor(_ action: CZFUserRouteRule.Action) -> Color {
+        switch action {
+        case .proxy: return .blue
+        case .direct: return .green
+        case .block: return .red
+        }
+    }
+}
+
+/// 单条规则编辑器：域名（保存时走 CZFRouteRuleSupport 清洗，
+/// 粘完整链接也会自动削掉多余部分；清洗不过当场红字提示、不
+/// 保存）+ 匹配方式 + 动作。新增与改现有共用，initial 为 nil
+/// 是新增。
+struct CZFVPNRouteRuleEditorView: View {
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var domain: String
+    @State private var match: CZFUserRouteRule.Match
+    @State private var action: CZFUserRouteRule.Action
+    @State private var showInvalid = false
+    private let isNew: Bool
+    private let onSave: (CZFUserRouteRule) -> Void
+
+    init(initial: CZFUserRouteRule?, onSave: @escaping (CZFUserRouteRule) -> Void) {
+        _domain = State(initialValue: initial?.domain ?? "")
+        _match = State(initialValue: initial?.match ?? .suffix)
+        _action = State(initialValue: initial?.action ?? .direct)
+        isNew = initial == nil
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    TextField("域名，如 example.com", text: $domain)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                    if showInvalid {
+                        Text("域名格式不对：只填域名本身（粘完整链接也行，会自动削掉多余部分），不要填 IP 地址。")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                } footer: {
+                    Text("「仅这个域名」只认它本身；「含子域名」连它的子域名一起算，比如填 example.com 会算上 www.example.com。")
+                }
+                Section {
+                    Picker("匹配方式", selection: $match) {
+                        Text("仅这个域名").tag(CZFUserRouteRule.Match.exact)
+                        Text("含子域名").tag(CZFUserRouteRule.Match.suffix)
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("动作", selection: $action) {
+                        Text("走节点").tag(CZFUserRouteRule.Action.proxy)
+                        Text("直连").tag(CZFUserRouteRule.Action.direct)
+                        Text("拦截").tag(CZFUserRouteRule.Action.block)
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            .navigationTitle(isNew ? "加一条规则" : "改这条规则")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        presentationMode.wrappedValue.dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        if let cleaned = CZFRouteRuleSupport.sanitizedDomain(domain) {
+                            onSave(CZFUserRouteRule(domain: cleaned, match: match, action: action))
+                            presentationMode.wrappedValue.dismiss()
+                        } else {
+                            showInvalid = true
+                        }
+                    }
+                }
+            }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
     }
 }

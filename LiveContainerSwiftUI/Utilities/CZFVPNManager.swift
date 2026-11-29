@@ -53,8 +53,12 @@ public final class CZFVPNManager {
     // 读写：startSingBox 的调用方 start(withLink:) 已持锁，
     // 不另加锁。stop() 不清它——测速停/启、自动停、手动开关
     // 的停→启正是要复用的场景；链接变了 key 对不上自然重建。
+    // 功能③第一阶段起多一个输入：用户分流规则——缓存键加上
+    // 规则指纹（cachedSingBoxRulesKey），规则变了指纹对不上、
+    // 照样重建；无规则时指纹为空串，与从前行为一致。
     private var cachedSingBoxLink: String?
     private var cachedSingBoxConfig: String?
+    private var cachedSingBoxRulesKey = ""
     // 当前在跑的是哪个核心（nil = 没在跑）：TUIC-only 单活切换
     // 的唯一事实来源——start 成功时记、stop 时清；测速分流
     // 与停核心都读它，绝不凭 isRunning 猜核心种类。
@@ -805,6 +809,62 @@ public final class CZFVPNManager {
         // L143-1：配置变了就刷设置备份（见 refreshSettingsBackup）。
         shared.refreshSettingsBackup()
     }
+
+    // 分流规则（功能③第一阶段）：全局一套，UserDefaults 存储，
+    // 与节点/别名同惯例。规则只拼进 sing-box 配置（tuic /
+    // hysteria2 节点），Xray 一核第二阶段再接。
+    public static let routeRulesEnabledKey = "CZFVPNRouteRulesEnabled"
+    private static let routeRulesKey = "CZFVPNRouteRules"
+
+    /// 分流规则总开关（默认关；关时生成的 sing-box 配置与从前
+    /// 逐字相同）。setter 与别名同款：配置变了刷设置备份。
+    public static var routeRulesEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: routeRulesEnabledKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: routeRulesEnabledKey)
+            shared.refreshSettingsBackup()
+        }
+    }
+
+    /// 存储里的规则（设置页编辑用）：落盘是 [[String: String]]
+    /// （字段 domain/match/action，值是模型枚举的 rawValue）；
+    /// 读时逐条转模型，字段缺失或枚举值不认的条目跳过，不让
+    /// 一条坏数据毁掉整表。这里不清洗域名——清洗口径只在
+    /// CZFRouteRuleSupport 一处，生成配置时统一过。
+    public static func storedRouteRules() -> [CZFUserRouteRule] {
+        let raw = UserDefaults.standard.array(forKey: routeRulesKey) as? [[String: String]] ?? []
+        return raw.compactMap { dict in
+            guard let domain = dict["domain"], !domain.isEmpty,
+                  let match = CZFUserRouteRule.Match(rawValue: dict["match"] ?? ""),
+                  let action = CZFUserRouteRule.Action(rawValue: dict["action"] ?? "")
+            else { return nil }
+            return CZFUserRouteRule(domain: domain, match: match, action: action)
+        }
+    }
+
+    public static func saveRouteRules(_ rules: [CZFUserRouteRule]) {
+        let raw: [[String: String]] = rules.map {
+            ["domain": $0.domain, "match": $0.match.rawValue, "action": $0.action.rawValue]
+        }
+        UserDefaults.standard.set(raw, forKey: routeRulesKey)
+        // 配置变了就刷设置备份（与别名同款）。
+        shared.refreshSettingsBackup()
+    }
+
+    /// 生成配置实际用的规则：总开关关 → 空；开 → 存储规则逐条
+    /// 清洗，清洗不过的丢弃、域名换成清洗后的值。startSingBox
+    /// 与缓存指纹共用这一份口径，全仓只此一处。
+    public static func routeRulesForConfig() -> [CZFUserRouteRule] {
+        guard routeRulesEnabled else { return [] }
+        return storedRouteRules().compactMap { rule in
+            guard let domain = CZFRouteRuleSupport.sanitizedDomain(rule.domain) else { return nil }
+            return CZFUserRouteRule(domain: domain, match: rule.match, action: rule.action)
+        }
+    }
+
+    /// 上次带规则启动失败、已回落到不带规则配置的标记（只存
+    /// 进程内，设置页提示用）：带规则启动成功时清掉。
+    public private(set) static var routeRulesStartFellBack = false
 
     // 改一条节点的链接（长按菜单“编辑链接”用）：只换列表
     // 不碰核心；改的正是在用节点时活动下标跟到新链接，
@@ -2072,14 +2132,20 @@ public final class CZFVPNManager {
         // 配置 JSON 并跳过 CheckConfig（同一份 JSON 校验结果
         // 确定，重复生成 + 全量校验是纯浪费）；链接变了或无
         // 缓存才重新生成并全量校验。失败不写缓存。
+        // 功能③第一阶段：用户分流规则（总开关开且有清洗后规则时
+        // 才拼进配置）。指纹 = 清洗后规则的序列化，进缓存键：
+        // 规则变了指纹对不上、重走生成 + 全量校验；关或无规则
+        // 时指纹为空串、配置与从前逐字相同，缓存行为不变。
+        let userRules = Self.routeRulesForConfig()
+        let rulesKey = userRules.map { "\($0.domain)|\($0.match.rawValue)|\($0.action.rawValue)" }.joined(separator: ";")
         let config: String
         let skipCheck: Bool
-        if link == cachedSingBoxLink, let cached = cachedSingBoxConfig {
+        if link == cachedSingBoxLink, rulesKey == cachedSingBoxRulesKey, let cached = cachedSingBoxConfig {
             config = cached
             skipCheck = true
         } else {
             do {
-                config = try CZFSingBoxConfig.configJSON(for: link, socksPort: Self.socksPort, httpPort: 10828)
+                config = try CZFSingBoxConfig.configJSON(for: link, socksPort: Self.socksPort, httpPort: 10828, userRules: userRules)
             } catch {
                 lastError = "节点配置生成失败：\(error.localizedDescription)"
                 return false
@@ -2089,11 +2155,36 @@ public final class CZFVPNManager {
         do {
             try CZFSingBoxCore.start(configJSON: config, skipCheck: skipCheck)
         } catch {
+            // 红线回落：带规则的配置起不来（校验不过等）时，用不带
+            // 规则的现状配置再起一次——规则再坏也绝不让 VPN 起不
+            // 来。回落成功不写缓存：下次启动重新试规则版（用户
+            // 可能已改规则）；并记一笔进程内标记，设置页据此提示
+            // “规则没能生效”。不带规则时维持原失败口径一字不动。
+            if !userRules.isEmpty {
+                do {
+                    let plain = try CZFSingBoxConfig.configJSON(for: link, socksPort: Self.socksPort, httpPort: 10828)
+                    try CZFSingBoxCore.start(configJSON: plain, skipCheck: false)
+                } catch {
+                    lastError = "sing-box 启动失败：\(error.localizedDescription)"
+                    return false
+                }
+                Self.routeRulesStartFellBack = true
+                cachedSingBoxLink = nil
+                cachedSingBoxConfig = nil
+                cachedSingBoxRulesKey = ""
+                isRunning = true
+                runningLink = link
+                runningCore = .singBox
+                lastError = nil
+                return true
+            }
             lastError = "sing-box 启动失败：\(error.localizedDescription)"
             return false
         }
+        if !userRules.isEmpty { Self.routeRulesStartFellBack = false }
         cachedSingBoxLink = link
         cachedSingBoxConfig = config
+        cachedSingBoxRulesKey = rulesKey
         isRunning = true
         runningLink = link
         runningCore = .singBox

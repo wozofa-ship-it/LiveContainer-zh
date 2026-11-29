@@ -141,6 +141,65 @@ public enum CZFSingBoxRouting {
     }
 }
 
+// MARK: - 用户分流规则（功能③第一阶段）
+
+/// 用户自定义分流规则一条：域名 + 匹配方式 + 动作。存储与编辑在
+/// 宿主侧（CZFVPNManager 落 UserDefaults、设置页编辑），本文件只
+/// 负责清洗与拼进 sing-box 配置——保持本文件纯函数口径：不读
+/// UserDefaults、不碰文件、不联网。
+public struct CZFUserRouteRule: Equatable {
+    public enum Match: String {
+        case exact   // 只匹配这个域名本身 → sing-box domain
+        case suffix  // 匹配这个域名及其子域名 → sing-box domain_suffix
+    }
+    public enum Action: String {
+        case proxy   // 走节点（出站 node-out）
+        case direct  // 直连（出站 direct，生成配置时按需补）
+        case block   // 拦截（路由规则 action=reject，见 singBoxRouteRules 说明）
+    }
+    public var domain: String
+    public var match: Match
+    public var action: Action
+    public init(domain: String, match: Match, action: Action) {
+        self.domain = domain
+        self.match = match
+        self.action = action
+    }
+}
+
+public enum CZFRouteRuleSupport {
+
+    /// 域名清洗：把用户随手粘的写法削回纯域名再逐段校验，不合法
+    /// 返回 nil。削法：去首尾空白、转小写、带 :// 时只取其后部分、
+    /// 砍掉第一个 / 后的路径、砍掉 : 后的端口、剥 *. 前缀与首尾点。
+    /// 校验：总长 ≤253；每段 1...63 字符、只许 ASCII 字母/数字/
+    /// 连字符（punycode 的 xn-- 天然在集内）、不以连字符开头结尾；
+    /// 全段皆数字的 IPv4 写法拒绝——本阶段只做域名规则，IP 拼进
+    /// sing-box 的 domain 字段永远命不中，只会误导用户。
+    public static func sanitizedDomain(_ raw: String) -> String? {
+        var d = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let r = d.range(of: "://") { d = String(d[r.upperBound...]) }
+        if let i = d.firstIndex(of: "/") { d = String(d[..<i]) }
+        if let i = d.firstIndex(of: ":") { d = String(d[..<i]) }
+        if d.hasPrefix("*.") { d = String(d.dropFirst(2)) }
+        while d.hasPrefix(".") { d.removeFirst() }
+        while d.hasSuffix(".") { d.removeLast() }
+        guard !d.isEmpty, d.count <= 253 else { return nil }
+        let labels = d.split(separator: ".", omittingEmptySubsequences: false)
+        guard !labels.isEmpty else { return nil }
+        var allNumeric = true
+        for label in labels {
+            guard (1...63).contains(label.count),
+                  !label.hasPrefix("-"), !label.hasSuffix("-"),
+                  label.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+            else { return nil }
+            if !label.allSatisfy({ $0.isNumber }) { allNumeric = false }
+        }
+        if allNumeric { return nil }
+        return d
+    }
+}
+
 // MARK: - 配置生成
 
 public enum CZFSingBoxConfig {
@@ -358,6 +417,42 @@ public enum CZFSingBoxConfig {
         return docs.appendingPathComponent("singbox/sing-box.log").path
     }
 
+    /// 把用户分流规则拼成 sing-box 路由规则（数组顺序即优先级，
+    /// sing-box 从上往下先命中先算，与设置页列表同序）。逐条再
+    /// 清洗一次（防御纵深：存储侧漏进来的脏条目在这里丢弃，绝不
+    /// 进配置）；清洗后一条不剩时 rules 为空，调用方据此生成与
+    /// 现状逐字相同的配置。needsDirect = 有直连规则，调用方要补
+    /// 一个 direct 出站。三态映射的实证：本仓 sing-box 侧原本只有
+    /// 节点出站 node-out，没有 direct/block 出站（Xray 侧的
+    /// direct=freedom / block=blackhole 是 Xray 协议名，sing-box
+    /// 不认）；direct 出站是 sing-box 原生 type，tag 沿用 Xray 侧
+    /// 同名 "direct"；拦截用路由规则 action=reject——捆绑的
+    /// sing-box v1.14.4 已移除 block 出站，reject 是唯一写法
+    /// （1.11 起支持）。代理规则也要显式拼：final 虽然就是
+    /// node-out，但规则是先命中先算，代理规则排在更宽的拦截/
+    /// 直连规则上面时是给特定域名留的例外口子，不能省。
+    static func singBoxRouteRules(from userRules: [CZFUserRouteRule]) -> (rules: [[String: Any]], needsDirect: Bool) {
+        var rules: [[String: Any]] = []
+        var needsDirect = false
+        for rule in userRules {
+            guard let domain = CZFRouteRuleSupport.sanitizedDomain(rule.domain) else { continue }
+            var dict: [String: Any] = [:]
+            switch rule.match {
+            case .exact: dict["domain"] = [domain]
+            case .suffix: dict["domain_suffix"] = [domain]
+            }
+            switch rule.action {
+            case .proxy: dict["outbound"] = CZFSingBoxRouting.nodeTag
+            case .direct:
+                dict["outbound"] = "direct"
+                needsDirect = true
+            case .block: dict["action"] = "reject"
+            }
+            rules.append(dict)
+        }
+        return (rules, needsDirect)
+    }
+
     /// 生成完整 sing-box 配置 JSON（JSONSerialization，sortedKeys）。
     /// 固定骨架：log.level=warning + log.output 落盘到
     /// Documents/singbox/sing-box.log（O-7；原来是 warning 且
@@ -375,7 +470,11 @@ public enum CZFSingBoxConfig {
     /// coreKind 分流，只在 sing-box 时调用）。
     /// 主用例：socksPort=10827、httpPort=10828；测速临时实例：
     /// socksPort=10927、httpPort=nil（不建 http 入站）。
-    public static func configJSON(for link: String, socksPort: Int, httpPort: Int?) throws -> String {
+    /// userRules（功能③第一阶段）：用户分流规则，默认空——测速等
+    /// 老调用方不传，生成的配置与从前逐字相同；主核心启动传清洗
+    /// 后的规则，拼进 route.rules，有直连规则时再补 direct 出站。
+    /// 规则为空（或全被清洗掉）时 route/outbounds 与从前逐字相同。
+    public static func configJSON(for link: String, socksPort: Int, httpPort: Int?, userRules: [CZFUserRouteRule] = []) throws -> String {
         guard (1...65535).contains(socksPort) else {
             throw CZFSingBoxConfigError.invalidValue("socksPort")
         }
@@ -401,6 +500,10 @@ public enum CZFSingBoxConfig {
             ])
         }
 
+        let built = singBoxRouteRules(from: userRules)
+        var route: [String: Any] = ["final": CZFSingBoxRouting.nodeTag]
+        if !built.rules.isEmpty { route["rules"] = built.rules }
+
         var root: [String: Any] = [
             "log": ["level": "warning", "output": singBoxLogPath],
             "dns": [
@@ -408,11 +511,15 @@ public enum CZFSingBoxConfig {
                 "final": "local",
             ],
             "inbounds": inbounds,
-            "route": ["final": CZFSingBoxRouting.nodeTag],
+            "route": route,
         ]
         // 注意：不能把 Optional 直接塞进 JSON（JSONSerialization
         // 不认 Optional，必抛错），这里先解包再放进数组。
-        root["outbounds"] = [outbound]
+        var outbounds: [[String: Any]] = [outbound]
+        if built.needsDirect {
+            outbounds.append(["type": "direct", "tag": "direct"])
+        }
+        root["outbounds"] = outbounds
 
         let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
         guard let json = String(data: data, encoding: .utf8) else {
