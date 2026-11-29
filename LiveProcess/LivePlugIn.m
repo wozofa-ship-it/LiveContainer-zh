@@ -53,7 +53,7 @@ static xpc_connection_t hostConnection;
     kern_return_t status = bootstrap_look_up(bootstrap_port, service.UTF8String, &port);
     if (status != KERN_SUCCESS || !MACH_PORT_VALID(port)) {
         if (MACH_PORT_VALID(port)) mach_port_deallocate(mach_task_self(), port);
-        return @"bootstrap_look_up failed";
+        return @"bootstrap_look_up 失败";
     }
     xpc_object_t pipe = xpc_pipe_create_from_port(port, 0);
     // The pipe retains its own send reference.
@@ -82,7 +82,7 @@ static xpc_connection_t hostConnection;
         dispatch_semaphore_signal(connected);
     } });
     if (dispatch_semaphore_wait(connected, deadline) != 0 || !listenerEndpoint) {
-        return @"Unable to connect to the LiveProcess bootstrap service";
+        return @"无法连接到 LiveProcess 引导服务";
     }
     xpc_connection_t connection = xpc_connection_create_from_endpoint(listenerEndpoint);
 
@@ -140,12 +140,12 @@ static xpc_connection_t hostConnection;
             xpc_connection_cancel(connection);
         });
         hostConnection = nil;
-        return @"Timed out retrieving LiveProcess launch parameters";
+        return @"获取 LiveProcess 启动参数超时";
     }
     if (!configuration) {
         xpc_connection_cancel(connection);
         hostConnection = nil;
-        return @"LivePlugIn configuration failed";
+        return @"LivePlugIn 配置失败";
     }
 
     retrievedAppInfo = configuration;

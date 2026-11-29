@@ -394,7 +394,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     
     // something went wrong with app group
     if(!appGroupFolder && sharedDataFoldersToMove.count > 0) {
-        [lcUserDefaults setObject:@"LiveContainer was unable to move the data of shared app back because LiveContainer cannot access app group. Please check JITLess diagnose page in LiveContainer settings for more information." forKey:@"error"];
+        [lcUserDefaults setObject:@"LiveContainer 无法访问 App 分组，没能把共享 App 的数据移回去。更多信息请看 LiveContainer 设置里的「免JIT模式诊断」页。" forKey:@"error"];
         return;
     }
     

@@ -340,7 +340,7 @@ NSString *LCRunGuestExtensionWithArgs(NSDictionary *request, int argc, char *arg
         BOOL stale = NO;
         NSURL *url = [NSURL URLByResolvingBookmarkData:bookmark options:0 relativeToURL:nil bookmarkDataIsStale:&stale error:&error];
         if (!url || ![url startAccessingSecurityScopedResource]) {
-            return error.localizedDescription ?: @"Unable to access the guest extension or its container";
+            return error.localizedDescription ?: @"无法访问客 App 扩展或其容器";
         }
         [accessedURLs addObject:url];
     }
@@ -383,13 +383,13 @@ NSString *LCRunGuestExtensionWithArgs(NSDictionary *request, int argc, char *arg
     }
     if (!handle) {
         const char *error = dlerror();
-        return error ? @(error) : @"Unable to load the guest extension";
+        return error ? @(error) : @"无法加载客 App 扩展";
     }
     appExecutableHandle = handle;
 
     appMain = getAppEntryPoint(handle);
     if (!appMain) {
-        return @"Could not find the main entry point";
+        return @"找不到主入口点";
     }
     appMain(argc, argv, envp);
 
@@ -407,7 +407,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             usleep(1000*100);
         }
         if (!checkJITEnabled()) {
-            appError = @"JIT was not enabled. If you want to use LiveContainer without JIT, setup JITLess mode in settings.";
+            appError = @"JIT 未启用。如果想不用 JIT 使用 LiveContainer，请先在设置里配置免JIT模式。";
             return appError;
         }
     }
@@ -439,7 +439,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     
     if(!guestAppInfo) {
-        return @"App bundle not found! Unable to read LCAppInfo.plist.";
+        return @"找不到 App 包！无法读取 LCAppInfo.plist。";
     }
     
     if([guestAppInfo[@"doUseLCBundleId"] boolValue] ) {
@@ -468,7 +468,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     NSBundle *appBundle = [[NSBundle alloc] initWithPathForMainBundle:bundlePath];
     
     if(!appBundle) {
-        return @"App not found";
+        return @"找不到 App";
     }
     
     // find container in Info.plist
@@ -478,7 +478,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
 
     if(dataUUID == nil) {
-        return @"Container not found!";
+        return @"找不到容器！";
     }
     
     if(isLiveProcess && !isSideStore) {
@@ -548,7 +548,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
                 NSData* bookmarkData = container[@"bookmarkData"];
                 if(bookmarkData && [bookmarkData isKindOfClass:NSData.class]) {
                     // we will be killed by watchdog before timedout, so we set this error beforehand.
-                    [lcUserDefaults setObject:@"Bookmark resolution timed out. Is the data storage offline?" forKey:@"error"];
+                    [lcUserDefaults setObject:@"解析数据存储书签超时，数据存储可能不在线。" forKey:@"error"];
                     NSError* err = nil;
                     BOOL isStale = false;
                     bookmarkURL = [NSURL URLByResolvingBookmarkData:bookmarkData options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&err];
@@ -556,7 +556,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
                     if(!bookmarkURL || !access) {
                         // stringByAppendingString 会把 "%@" 原样留在报错文案里（它本是 format 占位），且书签解出但 startAccessing 失败时 err 是 nil，append nil 会抛 NSInvalidArgumentException、进程直接死掉而不是报这句错。
                         NSString *detail = err.localizedDescription ?: @"";
-                        return [NSString stringWithFormat:@"Bookmark resolution failed or unable to access the container. You might need to readd the data storage. %@", detail];
+                        return [NSString stringWithFormat:@"书签解析失败或无法访问容器。你可能需要重新添加数据存储。%@", detail];
                     }
                     [lcUserDefaults removeObjectForKey:@"error"];
                 }
@@ -651,7 +651,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
 
     // Overwrite executable info
     if(!appBundle.executablePath) {
-        return @"App's executable path not found. Please try force re-signing or reinstalling this app.";
+        return @"找不到 App 的可执行文件。请尝试强制重签或重新安装这个 App。";
     }
 
     NSMutableArray<NSString *> *objcArgv = NSProcessInfo.processInfo.arguments.mutableCopy;
@@ -764,12 +764,12 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         // 同一套；同一函数往下读模拟器选择时用的就是 lcSharedDefaults。
         [lcSharedDefaults removeObjectForKey:@"LC32BitTranslationLayerLogFile"];
         if (!isJitEnabled) {
-            return @"JIT is required to run 32-bit apps.";
+            return @"运行 32 位 App 需要 JIT。";
         }
         
         NSString *selected32BitLayer = guestAppInfo[@"selected32BitEmulator"] ?: [lcSharedDefaults stringForKey:@"LCSelected32BitEmulator"];
         if(selected32BitLayer.length == 0) {
-            appError = @"No 32-bit emulator selected";
+            appError = @"还没选 32 位模拟器";
             NSLog(@"[LCBootstrap] %@", appError);
             *path = oldPath;
             return appError;
@@ -779,7 +779,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             selected32bitLayerBundle = [NSBundle bundleWithPath:[NSString stringWithFormat:@"%@/Applications/%@", appGroupFolder.path, selected32BitLayer]];
         }
         if(!selected32bitLayerBundle) {
-            appError = @"The specified 32-bit emulator app is not found";
+            appError = @"找不到指定的 32 位模拟器 App";
             NSLog(@"[LCBootstrap] %@", appError);
             *path = oldPath;
             return appError;
@@ -824,7 +824,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         if (dlerr) {
             appError = @(dlerr);
         } else {
-            appError = @"dlopen: an unknown error occurred";
+            appError = @"dlopen：发生未知错误";
         }
         NSLog(@"[LCBootstrap] %@", appError);
         *path = oldPath;
@@ -868,7 +868,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // Find main()
     appMain = getAppEntryPoint(appHandle);
     if (!appMain) {
-        appError = @"Could not find the main entry point";
+        appError = @"找不到主入口点";
         NSLog(@"[LCBootstrap] %@", appError);
         *path = oldPath;
         return appError;
@@ -893,11 +893,11 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         char *argv32[] = {(char*)appExecPath, (char*)*path, NULL};
         ret = appMain(sizeof(argv32)/sizeof(*argv32) - 1, argv32, environ);
     }
-    return [NSString stringWithFormat:@"App returned from its main function with code %d.", ret];
+    return [NSString stringWithFormat:@"App 的主函数已返回，退出码为 %d。", ret];
 }
 
 static void exceptionHandler(NSException *exception) {
-    NSString *error = [NSString stringWithFormat:@"%@\nCall stack: %@", exception.reason, exception.callStackSymbols];
+    NSString *error = [NSString stringWithFormat:@"%@\n调用栈：%@", exception.reason, exception.callStackSymbols];
     if(isLiveProcess) {
         NSExtensionContext *context = [NSClassFromString(@"LiveProcessHandler") extensionContext];
         [context cancelRequestWithError:[NSError errorWithDomain:@"LiveProcess" code:1 userInfo:@{NSLocalizedDescriptionKey: error}]];

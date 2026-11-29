@@ -94,7 +94,7 @@ static NSError *LCProcessError(NSString *description) {
         }
         xpc_connection_set_event_handler(listener, ^(xpc_object_t peer) {
             if (xpc_get_type(peer) != XPC_TYPE_CONNECTION) {
-                listenerError = LCProcessError(@"The LivePlugIn XPC listener was invalidated");
+                listenerError = LCProcessError(@"LivePlugIn 的 XPC 监听已失效");
                 if (bootstrapSource) dispatch_source_cancel(bootstrapSource);
                 for (xpc_connection_t connection in pendingConnections.allValues) xpc_connection_cancel(connection);
                 [pendingConnections removeAllObjects];
@@ -134,7 +134,7 @@ static NSError *LCProcessError(NSString *description) {
                     const char *message = xpc_dictionary_get_string(event, "error");
                     xpc_object_t reply = xpc_dictionary_create_reply(event);
                     if (reply) xpc_connection_send_message(peer, reply);
-                    [process failWithError:LCProcessError(message ? @(message) : @"LivePlugIn failed to launch")];
+                    [process failWithError:LCProcessError(message ? @(message) : @"LivePlugIn 启动失败")];
                 } else {
                     xpc_connection_cancel(peer);
                 }
@@ -204,7 +204,7 @@ static NSError *LCProcessError(NSString *description) {
     }
     xpc_object_t reply = xpc_dictionary_create_reply(self.configurationRequest);
     if (!reply) {
-        [self failWithError:LCProcessError(@"Invalid LivePlugIn launch request")];
+        [self failWithError:LCProcessError(@"LivePlugIn 启动请求无效")];
         return;
     }
     xpc_dictionary_set_data(reply, "payload", self.configurationData.bytes, self.configurationData.length);
@@ -215,7 +215,7 @@ static NSError *LCProcessError(NSString *description) {
 }
 
 - (void)failWithError:(NSError *)error {
-    [NSUserDefaults.lcUserDefaults setObject:[NSString stringWithFormat:@"LivePlugIn encountered an error: %@", error.localizedDescription] forKey:@"error"];
+    [NSUserDefaults.lcUserDefaults setObject:[NSString stringWithFormat:@"LivePlugIn 出错：%@", error.localizedDescription] forKey:@"error"];
 }
 
 @end
