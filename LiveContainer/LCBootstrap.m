@@ -753,7 +753,25 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         spoofedTimeZoneName = czfValidatedPlistValue(spoofedTimeZoneName, NSString.class);
         DeviceFingerprintHookInit(spoofedIDFA, spoofedName, spoofedVersion, spoofedMachine, spoofedRegion, spoofedProxyHost, spoofedProxyPort, spoofedScreenWidth, spoofedScreenHeight, spoofedScreenScale, spoofedLocaleID, spoofedLanguage, spoofedTimeZoneName);
     }
-    
+
+    // 虚拟定位（3.8.754，功能⑤第一阶段）：独立开关，与指纹
+    // 伪装互不依赖；值同样在 LCContainerInfo.plist。经纬度
+    // 两个都合法（纬度 -90...90、经度 -180...180；NaN 的范
+    // 围比较恒 false 会被自然拒掉）才调 LocationSpoofHookInit
+    // 装钩，缺/非法一律不装——客端读真实定位，与没有这个
+    // 功能时逐字一致。
+    if([guestContainerInfo[@"spoofLocation"] boolValue]) {
+        NSNumber *spoofedLatitude = czfValidatedPlistValue(guestContainerInfo[@"spoofedLatitude"], NSNumber.class);
+        NSNumber *spoofedLongitude = czfValidatedPlistValue(guestContainerInfo[@"spoofedLongitude"], NSNumber.class);
+        if (spoofedLatitude != nil && spoofedLongitude != nil) {
+            double czfLatitude = spoofedLatitude.doubleValue;
+            double czfLongitude = spoofedLongitude.doubleValue;
+            if (czfLatitude >= -90.0 && czfLatitude <= 90.0 && czfLongitude >= -180.0 && czfLongitude <= 180.0) {
+                LocationSpoofHookInit(czfLatitude, czfLongitude);
+            }
+        }
+    }
+
     bool is32bit = [guestAppInfo[@"is32bit"] boolValue];
     if(is32bit) {
         // 3.8.900（L563-3）：32 位崩溃日志键清除与读取不在同一套 defaults——

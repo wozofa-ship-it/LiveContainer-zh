@@ -109,6 +109,15 @@ class LCContainer : ObservableObject, Hashable {
     public var spoofedProxyHost: String?
     public var spoofedProxyPort: Int = 0
 
+    // 每容器虚拟定位（3.8.754，功能⑤第一阶段）：独立开关，与
+    // 指纹伪装互不依赖（不开指纹也能单开定位）。经纬度用户手
+    // 填（设置页有城市预设），不是自动生成的；随 plist 下发，
+    // 客端启动时 LCBootstrap 读到开关开且经纬度都合法才装
+    // CoreLocation 钩子，缺/非法一律不装、透传真实定位。
+    @Published var spoofLocation : Bool
+    public var spoofedLatitude: Double?
+    public var spoofedLongitude: Double?
+
     static func czfRandomRegion() -> String {
         ["US", "JP", "GB", "DE", "FR", "KR", "AU", "CA"].randomElement() ?? "US"
     }
@@ -246,13 +255,14 @@ class LCContainer : ObservableObject, Hashable {
         }
     }
     
-    init(folderName: String, name: String, isShared : Bool, isolateAppGroup: Bool = false, spoofIdentifierForVendor: Bool = false, spoofDeviceFingerprint: Bool = false, bookmarkData: Data? = nil, resolvedContainerURL: URL? = nil) {
+    init(folderName: String, name: String, isShared : Bool, isolateAppGroup: Bool = false, spoofIdentifierForVendor: Bool = false, spoofDeviceFingerprint: Bool = false, spoofLocation: Bool = false, bookmarkData: Data? = nil, resolvedContainerURL: URL? = nil) {
         self.folderName = folderName
         self.name = name
         self.isShared = isShared
         self.isolateAppGroup = isolateAppGroup
         self.spoofIdentifierForVendor = spoofIdentifierForVendor
         self.spoofDeviceFingerprint = spoofDeviceFingerprint
+        self.spoofLocation = spoofLocation
         self.storageBookMark = bookmarkData
         self.resolvedContainerURL = resolvedContainerURL
     }
@@ -352,6 +362,9 @@ class LCContainer : ObservableObject, Hashable {
         spoofedTimeZoneName = plistInfo["spoofedTimeZoneName"] as? String
         spoofedProxyHost = plistInfo["spoofedProxyHost"] as? String
         spoofedProxyPort = plistInfo["spoofedProxyPort"] as? Int ?? 0
+        spoofedLatitude = plistInfo["spoofedLatitude"] as? Double
+        spoofedLongitude = plistInfo["spoofedLongitude"] as? Double
+        spoofLocation = plistInfo["spoofLocation"] as? Bool ?? false
         // 3.8.572（L103）：开旗必须在读值之后——原来上面先开
         // spoofIdentifierForVendor 再读 spoofedIdentifier，didSet
         // 开旗时刚生成的 UUID 会被下一行 nil（plist 里没这个键
@@ -398,7 +411,8 @@ class LCContainer : ObservableObject, Hashable {
             "keychainGroupId" : keychainGroupId,
             "isolateAppGroup" : isolateAppGroup,
             "spoofIdentifierForVendor": spoofIdentifierForVendor,
-            "spoofDeviceFingerprint": spoofDeviceFingerprint
+            "spoofDeviceFingerprint": spoofDeviceFingerprint,
+            "spoofLocation": spoofLocation
         ]
         if let spoofedIdentifier {
             infoDict!["spoofedIdentifierForVendor"] = spoofedIdentifier
@@ -441,6 +455,12 @@ class LCContainer : ObservableObject, Hashable {
         }
         if spoofedProxyPort > 0 {
             infoDict!["spoofedProxyPort"] = spoofedProxyPort
+        }
+        if let spoofedLatitude {
+            infoDict!["spoofedLatitude"] = spoofedLatitude
+        }
+        if let spoofedLongitude {
+            infoDict!["spoofedLongitude"] = spoofedLongitude
         }
         
         // 3.8.900（L573-5）：与 L573-4 同根的写侧——外置容器写

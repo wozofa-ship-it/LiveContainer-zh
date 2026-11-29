@@ -40,6 +40,8 @@ struct LCContainerView : View {
     @State private var typingIDFV: String = ""
     @State private var typingProxyHost: String = ""
     @State private var typingProxyPort: String = ""
+    @State private var typingLatitude: String = ""
+    @State private var typingLongitude: String = ""
     @State private var inUse = false
     @State private var runningLC : String? = nil
     
@@ -240,6 +242,70 @@ struct LCContainerView : View {
                                     saveProxy()
                                 }
                         }
+                    }
+                }
+
+                // 3.8.754（功能⑤第一阶段）：每容器虚拟定位——独立
+                // 开关，与指纹伪装互不依赖；经纬度手填或点城市
+                // 预设，存进容器 plist，下次启动这个容器的 App
+                // 时客端钩子才读（不做运行中热切换）。标题硬编
+                // 码中文（复制容器/浏览文件同款先例，0 新 key）。
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { container.spoofLocation },
+                        set: { newValue in
+                            // 同指纹开关：在用时拒存，开关拨回旧值。
+                            let oldValue = container.spoofLocation
+                            container.spoofLocation = newValue
+                            if !saveContainer() {
+                                container.spoofLocation = oldValue
+                            }
+                        }
+                    )) {
+                        Text("虚拟定位")
+                    }
+
+                    if container.spoofLocation {
+                        HStack {
+                            Text("纬度")
+                            Spacer()
+                            TextField("如 39.9042", text: $typingLatitude)
+                                .multilineTextAlignment(.trailing)
+                                .keyboardType(.numbersAndPunctuation)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                                .onSubmit {
+                                    saveLocation()
+                                }
+                        }
+                        HStack {
+                            Text("经度")
+                            Spacer()
+                            TextField("如 116.4074", text: $typingLongitude)
+                                .multilineTextAlignment(.trailing)
+                                .keyboardType(.numbersAndPunctuation)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                                .onSubmit {
+                                    saveLocation()
+                                }
+                        }
+                        // 常用城市预设：一键填入标准坐标并保存。
+                        HStack {
+                            Text("常用城市")
+                            Spacer()
+                            Button("北京") { applyLocationPreset(lat: 39.9042, lon: 116.4074) }
+                                .buttonStyle(.borderless)
+                            Button("上海") { applyLocationPreset(lat: 31.2304, lon: 121.4737) }
+                                .buttonStyle(.borderless)
+                            Button("纽约") { applyLocationPreset(lat: 40.7128, lon: -74.0060) }
+                                .buttonStyle(.borderless)
+                            Button("东京") { applyLocationPreset(lat: 35.6762, lon: 139.6503) }
+                                .buttonStyle(.borderless)
+                        }
+                        Text("开启后，这个容器里的 App 读到的定位就是上面这组坐标。改完下次打开那个 App 时生效。经纬度没填对时不会生效，App 读到的还是真实定位。")
+                            .font(.footnote)
+                            .foregroundStyle(.gray)
                     }
                 }
 
@@ -448,6 +514,8 @@ struct LCContainerView : View {
             }
             typingProxyHost = container.spoofedProxyHost ?? ""
             typingProxyPort = container.spoofedProxyPort > 0 ? "\(container.spoofedProxyPort)" : ""
+            typingLatitude = container.spoofedLatitude.map { "\($0)" } ?? ""
+            typingLongitude = container.spoofedLongitude.map { "\($0)" } ?? ""
             settingsBundle = delegate.getSettingsBundle()
             runningLC = LCSharedUtils.getContainerUsingLCScheme(withFolderName: container.folderName)
             inUse = runningLC != nil
@@ -477,6 +545,9 @@ struct LCContainerView : View {
             }
             if typingProxyHost != (container.spoofedProxyHost ?? "") || typingProxyPort != (container.spoofedProxyPort > 0 ? "\(container.spoofedProxyPort)" : "") {
                 saveProxy(silent: true)
+            }
+            if typingLatitude != (container.spoofedLatitude.map { "\($0)" } ?? "") || typingLongitude != (container.spoofedLongitude.map { "\($0)" } ?? "") {
+                saveLocation(silent: true)
             }
         }
         
@@ -541,6 +612,41 @@ struct LCContainerView : View {
             typingProxyHost = oldHost ?? ""
             typingProxyPort = oldPort > 0 ? "\(oldPort)" : ""
         }
+    }
+
+    func saveLocation(silent: Bool = false) {
+        // 3.8.754（功能⑤第一阶段）：纬度 -90...90、经度
+        // -180...180，两个都合法才存（Double("nan") 解析得出
+        // NaN，范围 contains 对 NaN 恒 false，会被这里拒掉；
+        // 客端装钩前还有一遍同样的校验）。提交路（onSubmit/
+        // 预设）非法时报错、保留输入框内容供修正；离页路静默
+        // 丢弃，与 saveProxy 同款。拒存时内存值与输入框还原。
+        let latText = typingLatitude.trimmingCharacters(in: .whitespaces)
+        let lonText = typingLongitude.trimmingCharacters(in: .whitespaces)
+        guard let lat = Double(latText), let lon = Double(lonText),
+              (-90.0...90.0).contains(lat), (-180.0...180.0).contains(lon) else {
+            if !silent {
+                errorInfo = "经纬度不对：纬度要在 -90 到 90 之间、经度要在 -180 到 180 之间"
+                errorShow = true
+            }
+            return
+        }
+        let oldLat = container.spoofedLatitude
+        let oldLon = container.spoofedLongitude
+        container.spoofedLatitude = lat
+        container.spoofedLongitude = lon
+        if !saveContainer(showError: !silent) {
+            container.spoofedLatitude = oldLat
+            container.spoofedLongitude = oldLon
+            typingLatitude = oldLat.map { "\($0)" } ?? ""
+            typingLongitude = oldLon.map { "\($0)" } ?? ""
+        }
+    }
+
+    func applyLocationPreset(lat: Double, lon: Double) {
+        typingLatitude = "\(lat)"
+        typingLongitude = "\(lon)"
+        saveLocation()
     }
 
     // 3.8.566（L97）：拒存时返回 false——名字先改内存再调保存，
@@ -817,6 +923,9 @@ struct LCContainerView : View {
         let spoofedTimeZoneName: String?
         let spoofedProxyHost: String?
         let spoofedProxyPort: Int
+        let spoofLocation: Bool
+        let spoofedLatitude: Double?
+        let spoofedLongitude: Double?
     }
 
     func duplicateContainer() async {
@@ -880,7 +989,10 @@ struct LCContainerView : View {
                 spoofedLanguage: container.spoofedLanguage,
                 spoofedTimeZoneName: container.spoofedTimeZoneName,
                 spoofedProxyHost: container.spoofedProxyHost,
-                spoofedProxyPort: container.spoofedProxyPort
+                spoofedProxyPort: container.spoofedProxyPort,
+                spoofLocation: container.spoofLocation,
+                spoofedLatitude: container.spoofedLatitude,
+                spoofedLongitude: container.spoofedLongitude
             )
         }
         // 后台整拷文件夹到同根新 UUID 夹（FileManager.copyItem）；
@@ -934,6 +1046,13 @@ struct LCContainerView : View {
             }
             c.spoofedProxyHost = src.spoofedProxyHost
             c.spoofedProxyPort = src.spoofedProxyPort
+            // 3.8.754（功能⑤）：虚拟定位是用户自填配置、不是
+            // 设备身份（与代理同款），两种身份选择都照抄；
+            // 不抄的话 makeLCContainerInfoPlist 重写 plist 时
+            // 会把拷过来的定位配置静默丢掉。
+            c.spoofLocation = src.spoofLocation
+            c.spoofedLatitude = src.spoofedLatitude
+            c.spoofedLongitude = src.spoofedLongitude
             c.isolateAppGroup = src.isolateAppGroup
             c.spoofIdentifierForVendor = czfNewIdentity ? true : src.spoofIdentifierForVendor
             c.spoofDeviceFingerprint = czfNewIdentity ? true : src.spoofDeviceFingerprint

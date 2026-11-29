@@ -17,6 +17,7 @@ void NSURLSCGuestHooksInit(void);
 void initDead10ccFix(void);
 void IDFVHookInit(NSUUID* uuid);
 void DeviceFingerprintHookInit(NSString *advertisingIdentifier, NSString *deviceName, NSString *systemVersion, NSString *machine, NSString *region, NSString *proxyHost, NSInteger proxyPort, NSNumber *screenWidth, NSNumber *screenHeight, NSNumber *screenScale, NSString *localeIdentifier, NSString *language, NSString *timeZoneName);
+void LocationSpoofHookInit(double latitude, double longitude);
 
 // D9：NSURLSession 代理字典键名（DeviceFingerprint.m 的 czfApplyProxy
 // 与 CZFProxy.m 的 CZFProxyDict 共用）：kCFNetworkProxies* 常量要链
