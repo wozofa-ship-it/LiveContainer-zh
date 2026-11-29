@@ -460,7 +460,7 @@ struct LCSettingsView: View {
             && !czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification")
             && !czfSettingsSectionMatches("存储管理 数据管理 存储 数据 备份 恢复 定时备份 选择备份 backup storage")
             && !czfSettingsSectionMatches("后台保活 保活 白名单")
-            && !czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接")
+            && !czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接 错误 对照 排查 报错")
             && !czfSettingsSectionMatches("开发者模式 注入 JIT 调试器 证书 导出")
     }
 
@@ -478,7 +478,7 @@ struct LCSettingsView: View {
         if czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification") { notificationSection }
         if czfSettingsSectionMatches("存储管理 数据管理 存储 数据 备份 恢复 定时备份 选择备份 backup storage") { storageSection }
         if czfSettingsSectionMatches("后台保活 保活 白名单") { keepAliveSection }
-        if czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接") { aboutSection }
+        if czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接 错误 对照 排查 报错") { aboutSection }
         if czfSettingsSectionMatches("开发者模式 注入 JIT 调试器 证书 导出") { developerSection }
         // 3.8.694（B1）：12 区全不匹配时补空态文案，只加显示，
         // 不动各区内容与过滤门；保活区尤其只显隐（H-1 不动）。
@@ -991,6 +991,17 @@ struct LCSettingsView: View {
                     .foregroundStyle(.secondary)
                 // 3.8.450：三条作者链接搬到版本页脚——点“解剖自我 🅥
                 // LiveContainer 版本号”弹出作者 sheet，不再藏在更新里。
+            }
+            // 第十二版：关于分组末尾追加一行「错误对照与自助排查」
+            // 入口（内置离线页 LCErrorGuideView）。只追加，不动
+            // 上面任何现有行的顺序与构成。
+            NavigationLink {
+                LCErrorGuideView()
+            } label: {
+                HStack {
+                    LCSettingsIcon(systemName: "cross.case", color: .accentColor)
+                    Text("错误对照与自助排查")
+                }
             }
         } header: {
             Text("lc.settings.about".loc)
