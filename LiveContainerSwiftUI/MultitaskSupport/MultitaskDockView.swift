@@ -583,10 +583,38 @@ extension Notification.Name {
 
     }
 
+    // 快捷栏位置（CZF，第六十八版）：LCDockVerticalPosition 存的是
+    // 栏在可移动范围内的相对高度（0 最上、1 最下）。键不存在 =
+    // 没设过（返回 nil），calculateTargetY 走原逻辑一字不变（停在
+    // 当前中心、无帧时居中），老用户升级零变化。与 LCDockWidth
+    // 同放 App Group：设置页改动经 userDefaultsDidChange →
+    // updateDockFrame 即时生效，与宽度同口径。
+    static var czfDockVerticalPositionFraction: CGFloat? {
+        let defaults = LCUtils.appGroupUserDefault
+        guard defaults.object(forKey: "LCDockVerticalPosition") != nil else { return nil }
+        return CGFloat(min(1, max(0, defaults.double(forKey: "LCDockVerticalPosition"))))
+    }
+
+    // 拖栏落点回写：把落点 Y 换算成相对高度存回同一键，滑杆与
+    // 手拖从此同值，藏起/重开也停在拖到的位置（原来只记在帧里，
+    // 视图重建就回居中）。只在拖动收尾、帧已落定后调用（调用点
+    // 注释有因由）；范围退化（maxY <= minY）时不写。
+    func czfPersistDockVerticalPosition(targetY: CGFloat, minY: CGFloat, maxY: CGFloat) {
+        guard maxY > minY else { return }
+        let fraction = (targetY - minY) / (maxY - minY)
+        LCUtils.appGroupUserDefault.set(Double(min(1, max(0, fraction))), forKey: "LCDockVerticalPosition")
+    }
+
     private func calculateTargetY(for currentFrame: CGRect, dockHeight: CGFloat, screenHeight: CGFloat) -> CGFloat {
         let safeAreaMinY = self.safeAreaInsets.top + Constants.dockVerticalMargin
         let safeAreaMaxY = screenHeight - self.safeAreaInsets.bottom - dockHeight - Constants.dockVerticalMargin
-        
+
+        // 设过位置：按相对高度定 Y，不再看当前帧中心。
+        if let fraction = Self.czfDockVerticalPositionFraction {
+            let rawY = safeAreaMinY + fraction * (safeAreaMaxY - safeAreaMinY)
+            return max(safeAreaMinY, min(safeAreaMaxY, rawY))
+        }
+
         if currentFrame.height > 0 {
             let desiredY = currentFrame.midY - dockHeight / 2
             return max(safeAreaMinY, min(safeAreaMaxY, desiredY))
@@ -3982,7 +4010,11 @@ public struct MultitaskDockSwiftView: View {
                         // 0.3 秒内又拖一次时旧收尾跳过（见管理器注释）。
                         guard dockManager.czfDockDragGeneration == dragGeneration else { return }
                         dockManager.updateFrameAfterAnimation(finalOffset: newOffset)
-                        
+                        // 第六十八版：帧落定后才回写位置键——写键会触发
+                        // userDefaultsDidChange → updateDockFrame，若赶在
+                        // 本次 offset 落帧之前跑，会把同一段位移算两遍。
+                        dockManager.czfPersistDockVerticalPosition(targetY: targetY, minY: minY, maxY: maxY)
+
                         self.dragOffset = .zero
                         
                         self.isMoving = false
@@ -4032,7 +4064,9 @@ public struct MultitaskDockSwiftView: View {
                     // 0.3 秒内又拖一次时旧收尾跳过（见管理器注释）。
                     guard dockManager.czfDockDragGeneration == dragGeneration else { return }
                     dockManager.updateFrameAfterAnimation(finalOffset: newOffset)
-                    
+                    // 第六十八版：同上，帧落定后回写位置键。
+                    dockManager.czfPersistDockVerticalPosition(targetY: targetY, minY: minY, maxY: maxY)
+
                     self.dragOffset = .zero
                     
                     self.isMoving = false

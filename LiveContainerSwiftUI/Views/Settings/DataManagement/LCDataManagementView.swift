@@ -1911,7 +1911,7 @@ struct LCDataManagementView : View {
         "LCMultitaskMode", "LCMultitaskBottomWindowBar",
         "LCAutoEndPiP", "LCSkipTerminatedScreen",
         "LCRestartTerminatedApp", "LCMaxOneAppOnStage",
-        "LCDockWidth", "LCHideCollapsedDock", "LCHideDock",
+        "LCDockWidth", "LCDockVerticalPosition", "LCHideCollapsedDock", "LCHideDock",
         "LCRedirectURLToHost", "LCDontSignApp", "LCStrictHiding",
         "LCSideJITServerAddress", "LCSelected32BitEmulator", "LCJITEnablerType",
         "CZFMinPowerSavingEnabled", "CZFMinAutoCloseEnabled", "CZFMinAutoCloseMinutes",

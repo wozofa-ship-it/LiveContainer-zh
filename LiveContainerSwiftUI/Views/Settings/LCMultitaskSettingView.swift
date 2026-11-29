@@ -17,6 +17,10 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
+    // 快捷栏位置（CZF，第六十八版）：0...1 = 栏在可移动范围内的
+    // 相对高度（0 最上、1 最下）；-1 = 没设过（保持旧行为：首次
+    // 居中、之后停在拖到的位置）。拖栏落点也会回写这个键。
+    @AppStorage("LCDockVerticalPosition", store: LCUtils.appGroupUserDefault) var dockVerticalPosition: Double = -1
     @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
     // 隐藏快捷栏（CZF）：整条竖栏都不显示，有手势就够了；
     // 默认关（保持现有行为），开后快捷栏不再弹出
@@ -123,6 +127,25 @@ struct LCMultitaskSettingView: View {
                     }
                     Slider(value: $dockWidth, in: 20...120) {
                         Text("lc.settings.dockWidth".loc)
+                    }
+                    .tint(LCThemeColor.accent)
+                }
+                .padding(.vertical, 4)
+                VStack(alignment: .leading, spacing: LCTheme.Spacing.m) {
+                    HStack {
+                        LCSettingsIcon(systemName: "rectangle.expand.vertical", color: LCThemeColor.accent)
+                        Text("快捷栏位置")
+                            .foregroundColor(.primary)
+                        Spacer()
+                        Text(dockVerticalPosition < 0 ? "居中" : "\(Int(dockVerticalPosition * 100))%")
+                            .foregroundColor(.secondary)
+                            .font(.caption)
+                    }
+                    Slider(value: Binding(
+                        get: { dockVerticalPosition < 0 ? 0.5 : dockVerticalPosition },
+                        set: { dockVerticalPosition = $0 }
+                    ), in: 0...1, step: 0.01) {
+                        Text("快捷栏位置")
                     }
                     .tint(LCThemeColor.accent)
                 }
