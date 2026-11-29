@@ -3511,7 +3511,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         .safeAreaInset(edge: .bottom) {
             if batchMode {
                 HStack {
-                    Text("已选 \(batchSelectedIDs.count) 个")
+                    // 3.8.751：计数改实际匹配数——原来用 batchSelectedIDs
+                    // 原始 count，选区里有已卸载/改名的死 id 时数字虚高；
+                    // 与源页 czfDedupedSelectedCount、文件夹页
+                    // czfSelectedItems.count 同口径（只数还对得上的）。
+                    Text("已选 \(selectedBatchApps.count) 个")
                         .font(.subheadline)
                     Button(batchAllSelected ? "取消全选" : "全选") {
                         toggleBatchSelectAll()
@@ -3607,7 +3611,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         // 各挪一个 background 叶子、各占一条分支，宿主链上不再留弹窗类修饰符；触发点与按钮一字不动。
         .background(
             EmptyView()
-                .confirmationDialog("删除 \(batchSelectedIDs.count) 个 App", isPresented: $batchDeleteConfirm, titleVisibility: .visible) {
+                .confirmationDialog("删除 \(selectedBatchApps.count) 个 App", isPresented: $batchDeleteConfirm, titleVisibility: .visible) {
                     Button("删除 App（保留数据）", role: .destructive) {
                         Task { await batchDelete(removeDataFolders: false) }
                     }
@@ -3615,6 +3619,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Task { await batchDelete(removeDataFolders: true) }
                     }
                     Button("取消", role: .cancel) { }
+                } message: {
+                    // 3.8.751：补将被删的名单——选区跨筛选/搜索保留，
+                    // 屏幕上看不见的已选 App 也会被删，只报总数时用户
+                    // 无从核对；全列名单（与 batchDelete 实际删除同源
+                    // selectedBatchApps，名字同 czfAppDisplayName）。
+                    Text(selectedBatchApps.map { LCDataManagementView.czfAppDisplayName(for: $0) }.joined(separator: "、"))
                 }
         )
         // 3.8.302：批量备份范围单（与数据管理页“备份范围”单同款
