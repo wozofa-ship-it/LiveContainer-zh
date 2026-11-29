@@ -17,7 +17,7 @@ private struct LaunchAppExtensionError: LocalizedError {
 struct LaunchAppExtension: AppIntent {
     static var title: LocalizedStringResource { "启动 App" }
     static var description: IntentDescription { "此操作直接在 LiveContainer 中以普通模式启动一个 App。获取启动链接的方法：打开 LiveContainer，长按 App，点「添加到主屏幕」->「复制启动链接」" }
-    @Parameter(title: "Launch URL")
+    @Parameter(title: "启动链接")
     var launchURL: URL
     
     static var bookmarkResolved = false

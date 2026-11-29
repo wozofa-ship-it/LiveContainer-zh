@@ -40,19 +40,19 @@ public struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Pr
 {
     public static let intentClassName = "RefreshAllIntent"
     
-    public static var title: LocalizedStringResource = "Refresh All Apps"
-    public static var description = IntentDescription("Refreshes your sideloaded apps to prevent them from expiring.")
+    public static var title: LocalizedStringResource = "全部刷新"
+    public static var description = IntentDescription("刷新你侧载的 App，防止它们过期。")
     
     public init() {}
     
     public static var parameterSummary: some ParameterSummary {
-        Summary("Refresh All Apps")
+        Summary("全部刷新")
     }
     
     public static var predictionConfiguration: some IntentPredictionConfiguration {
         IntentPrediction {
             DisplayRepresentation(
-                title: "Refresh All Apps",
+                title: "全部刷新",
                 subtitle: ""
             )
         }
@@ -61,7 +61,7 @@ public struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Pr
     public func perform() async throws -> some IntentResult & ProvidesDialog
     {
         try await performIntentRefresh(identifier: "RefreshAllIntent", mangledTypeName: "9SideStore20RefreshAllAppsIntentV", intentProgress: progress)
-        return .result(dialog: "All apps have been refreshed.")
+        return .result(dialog: "全部 App 已刷新。")
     }
     
 }
