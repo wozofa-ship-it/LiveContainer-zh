@@ -247,8 +247,16 @@ struct LCContainerView : View {
                     if inUse {
                         Text("lc.container.inUse".loc)
                             .foregroundStyle(.gray)
-                        
+                        // 3.8.753（新功能④）：浏览文件是纯只读的，
+                        // 容器在用时也能看（与下面不在用分支同款入口）。
+                        czfBrowseFilesLink
                     } else {
+                        // 3.8.753（新功能④）：应用内浏览文件——与“打开
+                        // 数据文件夹”并列、不替换它；放在共享判断之外：
+                        // 共享容器没书签时原来连跳转按钮都没有，这里
+                        // 照样能进（共享数据夹在本 App 分组里、路径
+                        // 解析得到，浏览器内逐级看）。
+                        czfBrowseFilesLink
                         if !container.isShared || container.storageBookMark != nil {
                             Button {
                                 openDataFolder()
@@ -317,7 +325,18 @@ struct LCContainerView : View {
                     Text("lc.container.externalStorageUnavailable".loc)
 
                 }
-                
+
+                // 3.8.753（新功能④）：入口可见性——死书签容器也挂
+                // “浏览文件”，点了说明为什么看不了，不静默缺席。
+                Section {
+                    Button {
+                        errorInfo = "这个容器的数据放在外置文件夹里，但那个文件夹现在找不到了（可能被移动或删除），所以暂时看不了里面的文件。"
+                        errorShow = true
+                    } label: {
+                        Text("浏览文件")
+                    }
+                }
+
                 Section {
                     Button(role:.destructive) {
                         Task { await removeContainer() }
@@ -568,6 +587,40 @@ struct LCContainerView : View {
         return true
     }
     
+    // 3.8.753（新功能④）：浏览文件的根路径——与 openDataFolder 同一
+    // 路径来源：本地/共享容器用 containerURL（本地 = dataPath/<夹名>、
+    // 共享 = lcGroupDataPath/<夹名>）；外置容器只认书签解析出的
+    // resolvedContainerURL。书签已死时 containerURL 会回落到本地同名
+    // 路径——那不是真数据（convenience init 还会顺手建空壳目录），
+    // 绝不能拿来当浏览根，所以死书签返回 nil、入口改走死书签分支
+    // 的说明按钮。正常分支里外置容器恒有 resolvedContainerURL
+    //（本页 body 的顶层条件已挡），nil 只出现在死书签分支。
+    private var czfBrowseRootURL: URL? {
+        if container.storageBookMark != nil {
+            return container.bookmarkResolved ? container.resolvedContainerURL : nil
+        }
+        return container.containerURL
+    }
+
+    // 3.8.753（新功能④）：浏览入口（标题硬编码中文，与本页“复制
+    // 容器”同款先例，0 新本地化键）。外置容器浏览期间要持有安全
+    // 作用域访问权，needsScope 只对外置且已解析的容器为真（仓库
+    // 惯例：bookmarkResolved && startAccessing…，见 deleteData）。
+    @ViewBuilder
+    private var czfBrowseFilesLink: some View {
+        if let rootURL = czfBrowseRootURL {
+            NavigationLink {
+                CZFContainerFileBrowserView(
+                    rootURL: rootURL,
+                    needsScope: container.storageBookMark != nil && container.bookmarkResolved,
+                    title: container.name
+                )
+            } label: {
+                Text("浏览文件")
+            }
+        }
+    }
+
     func openDataFolder() {
         // 3.8.900（L572-5）：外置容器（storageBookMark != nil）的数据根本不在
         // dataPath 下，住在用户自选的外置位置（containerURL = 解析出的书签 URL）；
@@ -968,5 +1021,218 @@ struct LCContainerView : View {
                 }
             }
         }
+    }
+}
+
+// MARK: - 3.8.753（新功能④）：容器数据应用内文件浏览（只读）
+//
+// 从容器数据目录根逐级进文件夹看文件名/大小/修改时间，点文件走
+// 系统分享导出单个文件。纯只读：本节没有任何删除/移动/改名/写入
+// 入口；分享传原文件 URL 给系统 share sheet（仓里 ActivityView-
+// Controller 惯例），不拷副本、不改原文件。应用内预览（图片/文本）
+// 本版不做，登记在案。
+
+/// 安全作用域持有者：外置容器的根 URL 是书签解出的 security-scoped
+/// URL，浏览期间（含进子文件夹的整个过程）必须一直持有访问权——
+/// 进浏览器时 start、浏览器根视图销毁时 stop（CZFLocalIpaFolderModel
+/// 的 didStartAccessing + deinit 释放同款）。子目录 URL 在根的访问
+/// 域内，不逐层另起。本地/共享容器 needsScope 为 false、不调。
+final class CZFContainerBrowseAccessHolder: ObservableObject {
+    private let rootURL: URL
+    private let didAccess: Bool
+
+    init(rootURL: URL, needsScope: Bool) {
+        self.rootURL = rootURL
+        self.didAccess = needsScope && rootURL.startAccessingSecurityScopedResource()
+    }
+
+    deinit {
+        if didAccess {
+            rootURL.stopAccessingSecurityScopedResource()
+        }
+    }
+}
+
+struct CZFContainerFileEntry: Identifiable {
+    let url: URL
+    let name: String
+    let isDirectory: Bool
+    // 大小/时间读不到时为 nil，行上显示“—”，不许崩。
+    let size: Int64?
+    let modificationDate: Date?
+    var id: String { url.path }
+}
+
+struct CZFContainerShareItem: Identifiable {
+    let url: URL
+    var id: String { url.path }
+}
+
+/// 浏览器根：持有安全作用域（外置容器），里面就是第一层目录页。
+struct CZFContainerFileBrowserView: View {
+    @StateObject private var accessHolder: CZFContainerBrowseAccessHolder
+    private let rootURL: URL
+    private let title: String
+
+    init(rootURL: URL, needsScope: Bool, title: String) {
+        self.rootURL = rootURL
+        self.title = title
+        _accessHolder = StateObject(wrappedValue: CZFContainerBrowseAccessHolder(rootURL: rootURL, needsScope: needsScope))
+    }
+
+    var body: some View {
+        CZFContainerDirView(url: rootURL, title: title)
+    }
+}
+
+/// 单层目录页：文件夹一行点进下一层（同视图递归），文件一行点开
+/// 系统分享。列表用 SwiftUI List（懒加载行），只读一层目录项的
+/// 资源值、不预读任何文件内容；列目录在后台线程做完再回主线程刷。
+struct CZFContainerDirView: View {
+    let url: URL
+    let title: String
+
+    @State private var entries: [CZFContainerFileEntry] = []
+    @State private var loading = true
+    @State private var errorText: String?
+    @State private var shareItem: CZFContainerShareItem?
+    @State private var hasLoaded = false
+
+    var body: some View {
+        List {
+            if loading {
+                HStack {
+                    ProgressView()
+                    Text("正在读取…")
+                        .foregroundStyle(.gray)
+                }
+            } else if let errorText {
+                Text(errorText)
+                    .foregroundStyle(.orange)
+            } else if entries.isEmpty {
+                Text("这个文件夹是空的。")
+                    .foregroundStyle(.gray)
+            } else {
+                ForEach(entries) { entry in
+                    if entry.isDirectory {
+                        NavigationLink {
+                            CZFContainerDirView(url: entry.url, title: entry.name)
+                        } label: {
+                            czfRow(for: entry)
+                        }
+                    } else {
+                        Button {
+                            shareItem = CZFContainerShareItem(url: entry.url)
+                        } label: {
+                            czfRow(for: entry)
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $shareItem) { item in
+            ActivityViewController(activityItems: [item.url])
+        }
+        .onAppear {
+            // 只读一次：从子文件夹返回时不重扫，列表不闪、位置不跳。
+            guard !hasLoaded else { return }
+            hasLoaded = true
+            load()
+        }
+    }
+
+    private func czfRow(for entry: CZFContainerFileEntry) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: entry.isDirectory ? "folder" : "doc")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(czfSubtitle(for: entry))
+                    .font(.caption)
+                    .foregroundStyle(.gray)
+            }
+        }
+    }
+
+    private func czfSubtitle(for entry: CZFContainerFileEntry) -> String {
+        let dateText = entry.modificationDate.map { Self.czfDateFormatter.string(from: $0) } ?? "—"
+        if entry.isDirectory {
+            return dateText
+        }
+        let sizeText = entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+        return "\(sizeText) · \(dateText)"
+    }
+
+    private static let czfDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private func load() {
+        let dirURL = url
+        Task.detached(priority: .userInitiated) {
+            let result: Result<[CZFContainerFileEntry], NSError>
+            do {
+                result = .success(try Self.czfListEntries(in: dirURL))
+            } catch let error as NSError {
+                result = .failure(error)
+            }
+            await MainActor.run {
+                loading = false
+                switch result {
+                case .success(let list):
+                    entries = list
+                case .failure(let error):
+                    errorText = Self.czfMessage(for: error)
+                }
+            }
+        }
+    }
+
+    // 列一层：只要名字/类型/大小/修改时间四样资源值，不读文件内容。
+    // 符号链接按文件处理、不跟进（防链接环把浏览带进死循环，
+    // CZFLocalIpaFolderView 递归扫描同款口径）。排序：文件夹在前、
+    // 同类按名字 localizedStandardCompare（仓内列表排序同款）。
+    nonisolated private static func czfListEntries(in dir: URL) throws -> [CZFContainerFileEntry] {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
+        let urls = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [])
+        var result: [CZFContainerFileEntry] = []
+        result.reserveCapacity(urls.count)
+        for itemURL in urls {
+            let values = try? itemURL.resourceValues(forKeys: Set(keys))
+            let isSymlink = values?.isSymbolicLink ?? false
+            let isDirectory = !isSymlink && (values?.isDirectory ?? false)
+            result.append(CZFContainerFileEntry(
+                url: itemURL,
+                name: itemURL.lastPathComponent,
+                isDirectory: isDirectory,
+                size: values?.fileSize.map { Int64($0) },
+                modificationDate: values?.contentModificationDate
+            ))
+        }
+        return result.sorted {
+            if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    // 报错分原因说人话（CZFLocalIpaFolderView 扫文件夹同款判法）：
+    // 260 = 文件夹不存在（容器还没启动过、数据夹没建出来最常见）；
+    // 257 = 没权限；其余带系统原文。
+    nonisolated private static func czfMessage(for error: NSError) -> String {
+        if error.domain == NSCocoaErrorDomain && error.code == 260 {
+            return "这个文件夹还不存在（这个 App 可能还没启动过），或已被移动、删除。"
+        }
+        if error.domain == NSCocoaErrorDomain && error.code == 257 {
+            return "没有权限打开这个文件夹。"
+        }
+        return "读取文件夹失败：\(error.localizedDescription)"
     }
 }
