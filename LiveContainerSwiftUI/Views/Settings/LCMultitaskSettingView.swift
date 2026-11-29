@@ -62,7 +62,7 @@ struct LCMultitaskSettingView: View {
                 if multitaskMode == .virtualWindow {
                     Toggle(isOn: $launchMultitaskMaximized) {
                         HStack {
-                            LCSettingsIcon(systemName: "arrow.up.left.and.arrow.down.right", color: .accentColor)
+                            LCSettingsIcon(systemName: "arrow.up.left.and.arrow.down.right", color: LCThemeColor.accent)
                             Text("lc.settings.launchMultitaskMaximized".loc)
                         }
                     }
@@ -102,7 +102,7 @@ struct LCMultitaskSettingView: View {
                     }
                     Toggle(isOn: $redirectURLToHost) {
                         HStack {
-                            LCSettingsIcon(systemName: "link", color: .accentColor)
+                            LCSettingsIcon(systemName: "link", color: LCThemeColor.accent)
                             Text("lc.settings.redirectURLToHost".loc)
                         }
                     }
@@ -113,7 +113,7 @@ struct LCMultitaskSettingView: View {
             Section {
                 VStack(alignment: .leading, spacing: LCTheme.Spacing.m) {
                     HStack {
-                        LCSettingsIcon(systemName: "rectangle.expand.horizontal", color: .accentColor)
+                        LCSettingsIcon(systemName: "rectangle.expand.horizontal", color: LCThemeColor.accent)
                         Text("lc.settings.dockWidth".loc)
                             .foregroundColor(.primary)
                         Spacer()
@@ -124,7 +124,7 @@ struct LCMultitaskSettingView: View {
                     Slider(value: $dockWidth, in: 20...120) {
                         Text("lc.settings.dockWidth".loc)
                     }
-                    .tint(.accentColor)
+                    .tint(LCThemeColor.accent)
                 }
                 .padding(.vertical, 4)
                 Toggle(isOn: $hideCollapsedDock) {
@@ -184,7 +184,7 @@ struct LCMultitaskSettingView: View {
                 }
                 Toggle(isOn: $edgeGesturesEnabled) {
                     HStack {
-                        LCSettingsIcon(systemName: "hand.draw.fill", color: .accentColor)
+                        LCSettingsIcon(systemName: "hand.draw.fill", color: LCThemeColor.accent)
                         Text("边缘手势")
                     }
                 }

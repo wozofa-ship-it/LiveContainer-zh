@@ -321,9 +321,11 @@ final class LCAppBannerRootView: UIView {
         bit32Badge.isHidden = !model.uiIs32bit
         bit32Badge.backgroundColor = .systemGray
 
+        // 第十四版：非动态色时改走主题色派生横幅底（没自选
+        // 主题色时 LCThemeColor 内部返回 AppBannerBG 资产原值）。
         visualBackgroundView.backgroundColor = dynamicColors
             ? mainColor.withAlphaComponent(0.5)
-            : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
+            : LCThemeColor.bannerUIColor
         runControl.update(
             color: accentColor,
             isSigning: model.isSigningInProgress,

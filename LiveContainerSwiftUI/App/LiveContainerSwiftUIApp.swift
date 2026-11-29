@@ -202,7 +202,10 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
         if UIApplication.shared.supportsMultipleScenes, #available(iOS 16.1, *) {
             WindowGroup(id: "appView", for: String.self) { $id in
                 if let id {
+                    // 第十四版：多任务窗口同样注入主题色（动态色，
+                    // 窗口重绘时按当前存储解析）。
                     MultitaskAppWindow(id: id)
+                        .tint(LCThemeColor.accent)
                 }
             }
 

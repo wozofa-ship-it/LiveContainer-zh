@@ -52,7 +52,7 @@ struct LCAppSortSchemesView: View {
                                             .foregroundColor(.secondary)
                                         if name == manager.currentSchemeName {
                                             Image(systemName: "checkmark")
-                                                .foregroundColor(.accentColor)
+                                                .foregroundColor(LCThemeColor.accent)
                                         }
                                     }
                                 }

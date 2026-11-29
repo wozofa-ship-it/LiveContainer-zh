@@ -92,6 +92,9 @@ struct LCSettingsView: View {
     // .hostDownloadConfiguration 读同一键（标准 UserDefaults），
     // 新起的下载会话不走蜂窝；开关状态随 App 重开保留。
     @AppStorage("CZFDownloadWiFiOnly") var czfDownloadWiFiOnly = false
+    // 第十四版：主题色存储（外观 → 主题色一行展示当前色名用，
+    // 并让选色返回本页时该行立即刷新）。
+    @AppStorage("CZFThemeColorHex", store: LCUtils.appGroupUserDefault) var czfThemeColorHex = ""
     // 3.8.672（F-2）：下载完成后自动安装——默认关；源页
     // czfDownloadVersionTo 读同一键（标准 UserDefaults），
     // 开时下完直接进安装预览、不弹三选框；dylib 永远不自动安装。
@@ -454,7 +457,7 @@ struct LCSettingsView: View {
             && !czfSettingsSectionMatches("多LiveContainer 多开 分身 诊断")
             && !czfSettingsSectionMatches("JIT 启用工具 地址 UDID StikDebug SideJITServer")
             && !czfSettingsSectionMatches("模拟器 32位 emulator")
-            && !czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 dark mode appearance")
+            && !czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 主题色 颜色 色盘 dark mode appearance theme color")
             && !czfSettingsSectionMatches("下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download")
             && !czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App")
             && !czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification")
@@ -472,7 +475,7 @@ struct LCSettingsView: View {
         if czfSettingsSectionMatches("多LiveContainer 多开 分身 诊断") { multiLCSection }
         if czfSettingsSectionMatches("JIT 启用工具 地址 UDID StikDebug SideJITServer") { jitSection }
         if czfSettingsSectionMatches("模拟器 32位 emulator") { emulatorSection }
-        if czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 dark mode appearance") { interfaceSection }
+        if czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 主题色 颜色 色盘 dark mode appearance theme color") { interfaceSection }
         if czfSettingsSectionMatches("下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download") { downloadSection }
         if czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App") { miscSection }
         if czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification") { notificationSection }
@@ -499,7 +502,7 @@ struct LCSettingsView: View {
                         Task{ await importCertificate() }
                     } label: {
                         HStack {
-                            LCSettingsIcon(systemName: "square.and.arrow.down", color: .accentColor)
+                            LCSettingsIcon(systemName: "square.and.arrow.down", color: LCThemeColor.accent)
                             Text("lc.settings.importCertificate".loc)
                         }
                     }
@@ -518,7 +521,7 @@ struct LCSettingsView: View {
                         Task{ await importCertificateFromSideStore() }
                     } label: {
                         HStack {
-                            LCSettingsIcon(systemName: "arrow.clockwise", color: .accentColor)
+                            LCSettingsIcon(systemName: "arrow.clockwise", color: LCThemeColor.accent)
                             if certificateDataFound {
                                 Text("lc.settings.refreshCertificateFromStore %@".localizeWithFormat(storeName))
                             } else {
@@ -552,7 +555,7 @@ struct LCSettingsView: View {
                     LCMultiLCManagementView()
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "apps.iphone", color: .accentColor)
+                        LCSettingsIcon(systemName: "apps.iphone", color: LCThemeColor.accent)
                         if sharedModel.multiLCStatus == 0 {
                             Text("lc.settings.multiLC".loc)
                         } else if sharedModel.multiLCStatus == 2 {
@@ -582,7 +585,7 @@ struct LCSettingsView: View {
         Section {
             if JITEnabler == .SideJITServer || JITEnabler == .JITStreamerEBLegacy {
                 HStack {
-                    LCSettingsIcon(systemName: "globe", color: .accentColor)
+                    LCSettingsIcon(systemName: "globe", color: LCThemeColor.accent)
                     Text("lc.settings.JitAddress".loc)
                     Spacer()
                     TextField(JITEnabler == .SideJITServer ? "http://x.x.x.x:8080" : "http://[fd00::]:9172", text: $sideJITServerAddress)
@@ -641,6 +644,13 @@ struct LCSettingsView: View {
         }
     }
 
+    /// 第十四版：主题色一行右侧的当前色名（预置名 / 自选 / 默认）。
+    private var czfThemeColorDisplayName: String {
+        _ = czfThemeColorHex
+        if LCThemeColor.customHex() == nil { return "紫罗兰（默认）" }
+        return LCThemeColor.effectivePresetName() ?? "自选颜色"
+    }
+
     @ViewBuilder private var interfaceSection: some View {
         // 界面区：说明从 footer 挪到各行下面的小字，
         // 深色图标那行原来没有说明（footer 只讲动态颜色），
@@ -670,6 +680,22 @@ struct LCSettingsView: View {
                     }
                 }
             }
+            // 第十四版：外观组末尾追加「主题色」入口（色盘页
+            // LCThemeColorView）。只追加，不动上面现有两行。
+            NavigationLink {
+                LCThemeColorView()
+            } label: {
+                HStack {
+                    LCSettingsIcon(systemName: "paintbrush.fill", color: LCThemeColor.accent)
+                    Text("主题色")
+                    Spacer()
+                    Circle()
+                        .fill(LCThemeColor.accent)
+                        .frame(width: 22, height: 22)
+                    Text(czfThemeColorDisplayName)
+                        .foregroundStyle(.secondary)
+                }
+            }
         } header: {
             Text("lc.settings.interface".loc)
         }
@@ -684,7 +710,7 @@ struct LCSettingsView: View {
             Toggle(isOn: $czfDownloadWiFiOnly) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        LCSettingsIcon(systemName: "wifi", color: .accentColor)
+                        LCSettingsIcon(systemName: "wifi", color: LCThemeColor.accent)
                         Text("lc.settings.downloadWiFiOnly".loc)
                     }
                     Text("lc.settings.downloadWiFiOnly.desc".loc)
@@ -905,7 +931,7 @@ struct LCSettingsView: View {
                     LCStorageManagementView()
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "externaldrive.fill", color: .accentColor)
+                        LCSettingsIcon(systemName: "externaldrive.fill", color: LCThemeColor.accent)
                         Text("lc.settings.storageManagement".loc)
                     }
                 }
@@ -952,7 +978,7 @@ struct LCSettingsView: View {
                 startUpdateCheck()
             } label: {
                 HStack {
-                    LCSettingsIcon(systemName: "arrow.down.circle", color: .accentColor)
+                    LCSettingsIcon(systemName: "arrow.down.circle", color: LCThemeColor.accent)
                     Text("检查更新")
                     Spacer()
                     Text(updateStatusText)
@@ -982,7 +1008,7 @@ struct LCSettingsView: View {
                     copyInstallLink()
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "doc.on.doc", color: .accentColor)
+                        LCSettingsIcon(systemName: "doc.on.doc", color: LCThemeColor.accent)
                         Text("复制安装链接")
                     }
                 }
@@ -999,7 +1025,7 @@ struct LCSettingsView: View {
                 LCErrorGuideView()
             } label: {
                 HStack {
-                    LCSettingsIcon(systemName: "cross.case", color: .accentColor)
+                    LCSettingsIcon(systemName: "cross.case", color: LCThemeColor.accent)
                     Text("错误对照与自助排查")
                 }
             }
@@ -1125,7 +1151,7 @@ struct LCSettingsView: View {
                 }
                 Toggle(isOn: $keepSelectedWhenQuit) {
                     HStack {
-                        LCSettingsIcon(systemName: "pin.fill", color: .accentColor)
+                        LCSettingsIcon(systemName: "pin.fill", color: LCThemeColor.accent)
                         Text("lc.settings.keepSelectedAppOnQuit".loc)
                     }
                 }
@@ -1145,7 +1171,7 @@ struct LCSettingsView: View {
                     export()
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "key.fill", color: .accentColor)
+                        LCSettingsIcon(systemName: "key.fill", color: LCThemeColor.accent)
                         Text("lc.settings.exportCert".loc)
                     }
                 }
@@ -1169,7 +1195,7 @@ struct LCSettingsView: View {
                     exportMainBundle()
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "doc.on.doc", color: .accentColor)
+                        LCSettingsIcon(systemName: "doc.on.doc", color: LCThemeColor.accent)
                         Text("lc.settings.exportMainBundle".loc)
                     }
                 }

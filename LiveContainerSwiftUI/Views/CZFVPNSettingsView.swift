@@ -390,7 +390,7 @@ struct CZFVPNSettingsView: View {
                 HStack(spacing: LCTheme.Spacing.s) {
                     if vpnNodeSelecting {
                         Image(systemName: vpnSelectedNodeLinks.contains(link) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(vpnSelectedNodeLinks.contains(link) ? Color.accentColor : Color.secondary)
+                            .foregroundStyle(vpnSelectedNodeLinks.contains(link) ? LCThemeColor.accent : Color.secondary)
                     }
                     CZFVPNNodeLabel(
                         link: link,
@@ -449,7 +449,8 @@ struct CZFVPNSettingsView: View {
                 } label: {
                     Label("测延迟", systemImage: "speedometer")
                 }
-                .tint(.blue)
+                // 第十四版：原写死蓝改跟随主题色（与第十一版两处同款处理）。
+                .tint(LCThemeColor.accent)
                 .disabled(vpnPinging || vpnSinglePinging)
             }
             // 3.8.317：左滑删除改走 swipeActions 的删除钮——
@@ -745,7 +746,7 @@ struct CZFVPNSettingsView: View {
         }
         Toggle(isOn: $vpnAutoRotate) {
             HStack {
-                LCSettingsIcon(systemName: "arrow.triangle.2.circlepath", color: .accentColor.opacity(0.85))
+                LCSettingsIcon(systemName: "arrow.triangle.2.circlepath", color: LCThemeColor.accent.opacity(0.85))
                 Text("节点自动轮换")
             }
         }

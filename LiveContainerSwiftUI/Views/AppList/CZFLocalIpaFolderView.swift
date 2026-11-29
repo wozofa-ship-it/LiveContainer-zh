@@ -1605,7 +1605,7 @@ struct CZFLocalIpaGridCell: View {
                 if czfBatchMode {
                     Image(systemName: czfIsSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundColor(czfIsSelected ? .accentColor : .secondary)
+                        .foregroundColor(czfIsSelected ? LCThemeColor.accent : .secondary)
                         .background(Color(.systemBackground).opacity(0.85), in: Circle())
                         .offset(x: -6, y: -6)
                 }

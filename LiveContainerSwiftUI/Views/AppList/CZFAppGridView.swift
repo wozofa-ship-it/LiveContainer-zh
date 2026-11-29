@@ -760,7 +760,7 @@ struct CZFAppGridCell: View {
             if batchMode {
                 Image(systemName: actions.isBatchSelected(app) ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundColor(actions.isBatchSelected(app) ? .accentColor : .secondary)
+                    .foregroundColor(actions.isBatchSelected(app) ? LCThemeColor.accent : .secondary)
                     .background(Color(.systemBackground).opacity(0.85), in: Circle())
                     // 低 #55：勾选圈向外偏移，别压在图标一角。
                     .offset(x: 6, y: -6)
@@ -783,7 +783,7 @@ struct CZFAppGridCell: View {
             if CZFListPinnedStore.shared.isPinned(app) {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(LCThemeColor.accent)
                     .background(Color(.systemBackground).opacity(0.85), in: Circle())
                     .offset(x: -6, y: -6)
             }

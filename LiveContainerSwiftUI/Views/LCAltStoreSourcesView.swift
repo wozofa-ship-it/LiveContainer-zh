@@ -4123,7 +4123,8 @@ struct LCSourceAppBanner: View {
     }
     
     private var backgroundColor: Color {
-        dynamicColors ? primaryColor.opacity(0.5) : Color("AppBannerBG")
+        // 第十四版：改走主题色派生横幅底（没自选时为 AppBannerBG 资产原值）。
+        dynamicColors ? primaryColor.opacity(0.5) : LCThemeColor.bannerBackground
     }
     
     private var metadataText: String {
@@ -4294,7 +4295,7 @@ struct LCSourceAppBanner: View {
                     // 下载是可点的主操作：以前平灰和旁边绿/橙
                     // 状态钮同排，看着像被禁用了，改主色
                     // （第十一版：由写死蓝改跟随 AccentColor 主色）
-                    Capsule().fill(Color.accentColor)
+                    Capsule().fill(LCThemeColor.accent)
                 )
                 .clipShape(Capsule())
                 let isDylib = (app.latestVersion?.downloadURL.pathExtension.lowercased() == "dylib")

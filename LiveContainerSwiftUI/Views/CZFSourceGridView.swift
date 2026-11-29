@@ -861,7 +861,7 @@ struct CZFSourceAppGridCell: View {
             if isBatchMode {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundColor(isSelected ? .accentColor : .secondary)
+                    .foregroundColor(isSelected ? LCThemeColor.accent : .secondary)
                     .background(Color(.systemBackground).opacity(0.85), in: Circle())
                     // 低 #55：勾选圈向外偏移，别压在图标一角。
                     .offset(x: 6, y: -6)

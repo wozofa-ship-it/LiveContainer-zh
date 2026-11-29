@@ -21,6 +21,16 @@ struct LCTabView: View {
     @StateObject var downloadHelper = DownloadHelper()
     // 「源」标签的更新红点数字（源页算好写进来的）
     @AppStorage("CZFUpdatableAppCount") var updatableAppCount = 0
+    // 第十四版：主题色存储（设置 → 外观 → 主题色）。本页只读
+    // 它来让根部 tint 在选色后立即重算，色值解析走 LCThemeColor。
+    @AppStorage("CZFThemeColorHex", store: LCUtils.appGroupUserDefault) private var czfThemeColorHex = ""
+
+    /// 根部主色：读一次 czfThemeColorHex 建立依赖，选色后
+    /// 本页重渲染、新 tint 随环境传遍全 App 系统控件。
+    private var czfThemeTint: Color {
+        _ = czfThemeColorHex
+        return LCThemeColor.accent
+    }
     // 3.8.643（F2）：“App”标签的运行中数量角标（0 即不显示，
     // 与“源”标签的可更新红点同款行为）；初值在 onAppear 里算，
     // 坞表变了由 CZFRunningCountWatcher 回调重算。
@@ -60,6 +70,9 @@ struct LCTabView: View {
                 }
                 .tag(LCTabIdentifier.settings)
         }
+        // 第十四版：根部统一注入主题色（开关、标签栏、按钮等
+        // 系统控件跟随；显式主色引用点走 LCThemeColor.accent）。
+        .tint(czfThemeTint)
         .overlay(
             VStack {
                 Spacer()

@@ -907,7 +907,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     czfRunningOnly.toggle()
                 } label: {
                     Label("仅运行中", systemImage: czfRunningOnly ? "play.circle.fill" : "play.circle")
-                        .foregroundStyle(czfRunningOnly ? Color.accentColor : .secondary)
+                        .foregroundStyle(czfRunningOnly ? LCThemeColor.accent : .secondary)
                 }
             }
         }
@@ -923,7 +923,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     czfUpdatableOnly.toggle()
                 } label: {
                     Label("仅可更新", systemImage: czfUpdatableOnly ? "arrow.down.circle.fill" : "arrow.down.circle")
-                        .foregroundStyle(czfUpdatableOnly ? Color.accentColor : .secondary)
+                        .foregroundStyle(czfUpdatableOnly ? LCThemeColor.accent : .secondary)
                 }
             }
         }
@@ -956,7 +956,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     czfNoBackupOnly.toggle()
                 } label: {
                     Label("仅无备份", systemImage: "externaldrive.badge.questionmark")
-                        .foregroundStyle(czfNoBackupOnly ? Color.accentColor : .secondary)
+                        .foregroundStyle(czfNoBackupOnly ? LCThemeColor.accent : .secondary)
                 }
             }
         }
@@ -989,7 +989,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     czfExpiringOnly.toggle()
                 } label: {
                     Label("仅快过期", systemImage: "clock.badge.exclamationmark")
-                        .foregroundStyle(czfExpiringOnly ? Color.accentColor : .secondary)
+                        .foregroundStyle(czfExpiringOnly ? LCThemeColor.accent : .secondary)
                 }
             }
         }
@@ -1005,7 +1005,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     czfDuplicateOnly.toggle()
                 } label: {
                     Label("仅分身", systemImage: "doc.on.doc")
-                        .foregroundStyle(czfDuplicateOnly ? Color.accentColor : .secondary)
+                        .foregroundStyle(czfDuplicateOnly ? LCThemeColor.accent : .secondary)
                 }
             }
         }
@@ -1021,7 +1021,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     czfLockedOnly.toggle()
                 } label: {
                     Label("仅锁定", systemImage: "lock")
-                        .foregroundStyle(czfLockedOnly ? Color.accentColor : .secondary)
+                        .foregroundStyle(czfLockedOnly ? LCThemeColor.accent : .secondary)
                 }
             }
         }
@@ -1039,7 +1039,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     czfNeverLaunchedOnly.toggle()
                 } label: {
                     Label("仅从未启动过", systemImage: "play.slash")
-                        .foregroundStyle(czfNeverLaunchedOnly ? Color.accentColor : .secondary)
+                        .foregroundStyle(czfNeverLaunchedOnly ? LCThemeColor.accent : .secondary)
                 }
             }
         }
@@ -1055,7 +1055,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     czfSharedOnly.toggle()
                 } label: {
                     Label("仅共享", systemImage: "person.2")
-                        .foregroundStyle(czfSharedOnly ? Color.accentColor : .secondary)
+                        .foregroundStyle(czfSharedOnly ? LCThemeColor.accent : .secondary)
                 }
             }
         }
@@ -1414,7 +1414,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Spacer()
                         if czfRunningOnly {
                             Image(systemName: "checkmark")
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(LCThemeColor.accent)
                         }
                     }
                 }
@@ -1432,7 +1432,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Spacer()
                         if czfUpdatableOnly {
                             Image(systemName: "checkmark")
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(LCThemeColor.accent)
                         }
                     }
                 }
@@ -1470,7 +1470,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Spacer()
                     if czfNoBackupOnly {
                         Image(systemName: "checkmark")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(LCThemeColor.accent)
                     }
                 }
             }
@@ -1508,7 +1508,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Spacer()
                     if czfExpiringOnly {
                         Image(systemName: "checkmark")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(LCThemeColor.accent)
                     }
                 }
             }
@@ -1525,7 +1525,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Spacer()
                     if czfDuplicateOnly {
                         Image(systemName: "checkmark")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(LCThemeColor.accent)
                     }
                 }
             }
@@ -1542,7 +1542,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Spacer()
                     if czfLockedOnly {
                         Image(systemName: "checkmark")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(LCThemeColor.accent)
                     }
                 }
             }
@@ -1559,7 +1559,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Spacer()
                     if czfNeverLaunchedOnly {
                         Image(systemName: "checkmark")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(LCThemeColor.accent)
                     }
                 }
             }
@@ -1576,7 +1576,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Spacer()
                     if czfSharedOnly {
                         Image(systemName: "checkmark")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(LCThemeColor.accent)
                     }
                 }
             }
@@ -1619,7 +1619,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Spacer()
                     if batchMode {
                         Image(systemName: "checkmark")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(LCThemeColor.accent)
                     }
                 }
             }
@@ -1819,7 +1819,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Spacer()
                         if sharedAppSortManager.appSortType == sortType {
                             Image(systemName: "checkmark")
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(LCThemeColor.accent)
                         }
                     }
                 }
@@ -1851,7 +1851,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Spacer()
                         if sharedAppSortManager.currentSchemeName == name {
                             Image(systemName: "checkmark")
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(LCThemeColor.accent)
                         }
                     }
                 }
@@ -2194,7 +2194,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     Button { toggleBatchSelection(app) } label: {
                         Image(systemName: isBatchSelected(app) ? "checkmark.circle.fill" : "circle")
                             .font(.title2)
-                            .foregroundColor(isBatchSelected(app) ? .accentColor : .secondary)
+                            .foregroundColor(isBatchSelected(app) ? LCThemeColor.accent : .secondary)
                     }
                     .buttonStyle(.plain)
                     // 3.8.684（B1）：批量态下行到横幅——长按菜单与长按

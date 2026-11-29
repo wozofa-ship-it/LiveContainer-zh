@@ -990,8 +990,8 @@ struct DownloadAlert : View {
                         .font(.subheadline.weight(.medium))
                         .padding(.horizontal, 22)
                         .padding(.vertical, 8)
-                        .background(Color.accentColor.opacity(0.12), in: Capsule())
-                        .foregroundColor(.accentColor)
+                        .background(LCThemeColor.accent.opacity(0.12), in: Capsule())
+                        .foregroundColor(LCThemeColor.accent)
                 }
                 // 3.8.664（F2）：暂停/继续——suspend/resume，不走
                 // cancel 路，不断开、不丢 resumeData。
@@ -1000,8 +1000,8 @@ struct DownloadAlert : View {
                         .font(.subheadline.weight(.medium))
                         .padding(.horizontal, 22)
                         .padding(.vertical, 8)
-                        .background(Color.accentColor.opacity(0.12), in: Capsule())
-                        .foregroundColor(.accentColor)
+                        .background(LCThemeColor.accent.opacity(0.12), in: Capsule())
+                        .foregroundColor(LCThemeColor.accent)
                 }
                 Button(action: cancelDownload) {
                     Text("lc.common.cancel".loc)

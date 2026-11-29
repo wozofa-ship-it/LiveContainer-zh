@@ -282,7 +282,7 @@ struct LCAppSettingsView: View {
             }
         } label: {
             HStack {
-                LCSettingsIcon(systemName: "server.rack", color: .accentColor)
+                LCSettingsIcon(systemName: "server.rack", color: LCThemeColor.accent)
                 Text("使用节点")
                 Spacer()
                 Text(current.map { CZFVPNManager.nodeDisplay(for: $0).name } ?? "跟随全局")
@@ -509,7 +509,7 @@ struct LCAppSettingsView: View {
                         }
                     } label: {
                         HStack {
-                            LCSettingsIcon(systemName: "folder.fill", color: .accentColor)
+                            LCSettingsIcon(systemName: "folder.fill", color: LCThemeColor.accent)
                             Text("lc.appSettings.tweakFolder".loc)
                                 .foregroundColor(.primary)
                             Spacer()
@@ -536,7 +536,7 @@ struct LCAppSettingsView: View {
                             Task { await moveToAppGroup()}
                         } label: {
                             HStack {
-                                LCSettingsIcon(systemName: "person.2.fill", color: .accentColor)
+                                LCSettingsIcon(systemName: "person.2.fill", color: LCThemeColor.accent)
                                 Text("lc.appSettings.toSharedApp".loc)
                             }
                         }
@@ -618,7 +618,7 @@ struct LCAppSettingsView: View {
                     Task{ await createFolder() }
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "folder.badge.plus", color: .accentColor)
+                        LCSettingsIcon(systemName: "folder.badge.plus", color: LCThemeColor.accent)
                         Text("lc.appSettings.newDataFolder".loc)
                     }
                 }
@@ -849,7 +849,7 @@ struct LCAppSettingsView: View {
                     }
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "globe", color: .accentColor)
+                        LCSettingsIcon(systemName: "globe", color: LCThemeColor.accent)
                         Text("lc.common.language".loc)
                         Spacer()
                         if model.uiSelectedLanguage == "" {
@@ -947,7 +947,7 @@ struct LCAppSettingsView: View {
                 DisclosureGroup(isExpanded: $fixesExpanded) {
                     Toggle(isOn: $model.uiFixFilePickerNew) {
                         HStack {
-                            LCSettingsIcon(systemName: "folder.fill", color: .accentColor)
+                            LCSettingsIcon(systemName: "folder.fill", color: LCThemeColor.accent)
                             Text("lc.appSettings.fixFilePickerNew".loc)
                         }
                     }
@@ -964,7 +964,7 @@ struct LCAppSettingsView: View {
                     }
                     Toggle(isOn: $model.uiUseLCBundleId) {
                         HStack {
-                            LCSettingsIcon(systemName: "app.badge", color: .accentColor)
+                            LCSettingsIcon(systemName: "app.badge", color: LCThemeColor.accent)
                             Text("lc.appSettings.useLCBundleId".loc)
                         }
                     }
@@ -1059,7 +1059,7 @@ struct LCAppSettingsView: View {
             Section {
                 Toggle(isOn: $model.uiDoSymlinkInbox) {
                     HStack {
-                        LCSettingsIcon(systemName: "link", color: .accentColor)
+                        LCSettingsIcon(systemName: "link", color: LCThemeColor.accent)
                         Text("lc.appSettings.fixFilePicker".loc)
                     }
                 }
@@ -1075,7 +1075,7 @@ struct LCAppSettingsView: View {
                     Task { await forceResign() }
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "signature", color: .accentColor)
+                        LCSettingsIcon(systemName: "signature", color: LCThemeColor.accent)
                         Text("lc.appSettings.forceSign".loc)
                     }
                 }
