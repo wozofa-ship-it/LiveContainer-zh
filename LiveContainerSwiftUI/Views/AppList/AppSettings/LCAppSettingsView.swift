@@ -711,7 +711,7 @@ struct LCAppSettingsView: View {
                             }
                             .buttonStyle(BorderlessButtonStyle())
                         } else {
-                            Text("No file selected")
+                            Text("未选择文件")
                                 .foregroundColor(.gray)
                         }
                         Button(action: {
@@ -724,7 +724,7 @@ struct LCAppSettingsView: View {
                                     // Store the Base64-encoded string of the file content
                                     model.jitLaunchScriptJs = data.base64EncodedString()
                                 } catch {
-                                    errorInfo = "Failed to read file: \(error.localizedDescription)"
+                                    errorInfo = "读取文件失败：\(error.localizedDescription)"
                                     errorShow = true
                                 }
                             }
@@ -1305,7 +1305,7 @@ struct LCAppSettingsView: View {
                 // 调来、不在主 actor 上（L40-1 同款），errorInfo/
                 // errorShow 是 @State，回主线程再写。
                 await MainActor.run {
-                    errorInfo = "unable to access directory, startAccessingSecurityScopedResource returns false"
+                    errorInfo = "无法访问所选目录"
                     errorShow = true
                 }
                 return
@@ -1329,7 +1329,7 @@ struct LCAppSettingsView: View {
             
             guard let bookmark = LCUtils.bookmark(for: url) else {
                 await MainActor.run {
-                    errorInfo = "Unable to generate a bookmark for the selected URL!"
+                    errorInfo = "无法为所选目录生成书签"
                     errorShow = true
                 }
                 return

@@ -1287,7 +1287,7 @@ class LCAppModel: ObservableObject, Hashable {
                     if let url = launchURLComp.url {
                         await UIApplication.shared.open(url)
                     } else {
-                        throw "Unable to build URL from launchURLComp???"
+                        throw "启动链接生成失败"
                     }
                     return
                 }

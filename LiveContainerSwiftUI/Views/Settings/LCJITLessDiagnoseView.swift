@@ -361,7 +361,7 @@ struct LCJITLessDiagnoseView : View {
         
         let task = SecTaskCreateFromSelf(nil)
         guard let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.team-identifier" as CFString, nil), let teamId = value.takeRetainedValue() as? String else {
-            errorInfo = "Failed to read com.apple.developer.team-identifier"
+            errorInfo = "读取 com.apple.developer.team-identifier 失败"
             errorShow = true
             return
         }

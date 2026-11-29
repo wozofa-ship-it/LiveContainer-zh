@@ -144,7 +144,7 @@
                 [self setUpAppPresenter];
             });
         } else {
-            NSError* error = [NSError errorWithDomain:@"LiveProcess" code:2 userInfo:@{NSLocalizedDescriptionKey: @"Failed to start app. Child process has unexpectedly crashed"}];
+            NSError* error = [NSError errorWithDomain:@"LiveProcess" code:2 userInfo:@{NSLocalizedDescriptionKey: @"App 启动失败，子进程意外崩溃"}];
             [delegate appSceneVC:self didInitializeWithError:error];
         }
     }];

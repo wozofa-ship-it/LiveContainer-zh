@@ -1598,7 +1598,7 @@ struct LCSettingsView: View {
                         }
                     } else {
                         await MainActor.run {
-                            errorInfo = "Keychain read error: \(status)"
+                            errorInfo = "读取钥匙串失败：\(status)"
                             errorShow = true
                         }
                     }
@@ -1607,7 +1607,7 @@ struct LCSettingsView: View {
                 
                 guard let data = item as? Data else {
                     await MainActor.run {
-                        errorInfo = "Failed to decode certificate data"
+                        errorInfo = "证书数据解码失败"
                         errorShow = true
                     }
                     return
@@ -1650,7 +1650,7 @@ struct LCSettingsView: View {
             // 个 URL 是常量、实际走不到这支，顺手与同函数其余
             // 路口径一致。
             await MainActor.run {
-                errorInfo = "Failed to initialize certificate import URL."
+                errorInfo = "证书导入链接生成失败"
                 errorShow = true
             }
             return

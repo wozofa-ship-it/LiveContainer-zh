@@ -45,7 +45,7 @@ public enum CZFSingBoxCore {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var error: NSError?
         guard LibboxSetup(docs.path, dir.path, dir.path, &error) else {
-            throw error ?? NSError(domain: "CZFSingBoxCore", code: -1, userInfo: [NSLocalizedDescriptionKey: "libbox setup failed"])
+            throw error ?? NSError(domain: "CZFSingBoxCore", code: -1, userInfo: [NSLocalizedDescriptionKey: "初始化失败"])
         }
         setupDone = true
     }
@@ -68,11 +68,11 @@ public enum CZFSingBoxCore {
         var error: NSError?
         if !skipCheck {
             guard LibboxCheckConfig(configJSON, &error) else {
-                throw error ?? NSError(domain: "CZFSingBoxCore", code: -1, userInfo: [NSLocalizedDescriptionKey: "config check failed"])
+                throw error ?? NSError(domain: "CZFSingBoxCore", code: -1, userInfo: [NSLocalizedDescriptionKey: "配置校验失败"])
             }
         }
         guard LibboxStartService(configJSON, &error) else {
-            throw error ?? NSError(domain: "CZFSingBoxCore", code: -1, userInfo: [NSLocalizedDescriptionKey: "service start failed"])
+            throw error ?? NSError(domain: "CZFSingBoxCore", code: -1, userInfo: [NSLocalizedDescriptionKey: "服务启动失败"])
         }
         isServiceRunning = true
     }
@@ -84,7 +84,7 @@ public enum CZFSingBoxCore {
         var error: NSError?
         guard LibboxStopService(&error) else {
             isServiceRunning = false
-            throw error ?? NSError(domain: "CZFSingBoxCore", code: -1, userInfo: [NSLocalizedDescriptionKey: "service stop failed"])
+            throw error ?? NSError(domain: "CZFSingBoxCore", code: -1, userInfo: [NSLocalizedDescriptionKey: "服务停止失败"])
         }
         isServiceRunning = false
     }

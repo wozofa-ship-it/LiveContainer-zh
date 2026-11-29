@@ -6940,11 +6940,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             if var url = URL(string: "stosdebug://enableJIT?bundleId=\(Bundle.main.bundleIdentifier!)&appName=\(encodedAppName)&pid=\(pid)&relaunchApp=false&forcePID=true\(encoded)") {
                                 Task { await openWebView(urlString: url.absoluteString) }
                             } else {
-                                errorInfo = "Failed to build JIT URL."
+                                errorInfo = "生成 JIT 链接失败，请重试"
                                 errorShow = true
                             }
                         } else {
-                            errorInfo = "StosDebug is not found. Please install it first and switch it to shared app."
+                            errorInfo = "没找到 StosDebug，请先安装并把它设为共享 App"
                             errorShow = true
                             return
                         }
@@ -6965,7 +6965,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                 }
                             }
                         } else {
-                            errorInfo = "Failed to build JIT URL."
+                            errorInfo = "生成 JIT 链接失败，请重试"
                             errorShow = true
                         }
                     }
@@ -6990,7 +6990,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }) {
                             Task { await openWebView(urlString: url.absoluteString) }
                         } else {
-                            errorInfo = "StikDebug is not found. Please install it first and switch it to shared app."
+                            errorInfo = "没找到 StikDebug，请先安装并把它设为共享 App"
                             errorShow = true
                             return
                         }
@@ -7011,7 +7011,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                     }
                 } else {
-                    errorInfo = "Failed to build JIT URL."
+                    errorInfo = "生成 JIT 链接失败，请重试"
                     errorShow = true
                 }
             }
