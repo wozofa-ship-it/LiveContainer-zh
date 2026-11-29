@@ -72,6 +72,9 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 - (UIImage *)czfCustomIcon;
 - (BOOL)czfSetCustomIconWithImage:(UIImage *)image;
 - (void)czfRemoveCustomIcon;
+// 第六十七版：删 App 专用——只删新位置（宿主数据区 CZFCustomIcons）
+// 的那张孤儿图，静默失败；旧位置在 .app 包内随删 App 一并消失。
+- (void)czfDeleteStoredCustomIconFile;
 + (void)czfClearSharedIconCache;
 - (NSString*)displayName;
 - (NSString*)bundlePath;

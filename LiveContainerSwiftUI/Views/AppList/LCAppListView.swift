@@ -6696,6 +6696,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             CZFVPNManager.shared.cancelDeferredEnsure(for: app.appInfo)
             // 3.8.900（L585-A2）：删 App 也清它的三枚 VPN 键（开关/钉死/跟随）——不清除掉的钉死 override 会让已删 App 的节点永远判钉死，被动跟随再也不敢挪走核心。
             CZFVPNManager.clearVPNSettings(for: app.appInfo)
+            // 第六十七版：删 App 也清它存在宿主数据区的那张自定义图标（第六十二版迁存储后 .app 包外唯一的残留），不留孤儿图。
+            app.appInfo.czfDeleteStoredCustomIconFile()
             // 3.8.643（B1）：删 App 也清它的证书到期提醒——排期只按
             // 当前列表里的 items 清前缀（CZFSignatureExpiry），已删
             // App 的 bundlePath 不再出现在 items 里，不清的话三档

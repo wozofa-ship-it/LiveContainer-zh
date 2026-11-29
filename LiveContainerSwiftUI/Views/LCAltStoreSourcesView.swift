@@ -3027,6 +3027,8 @@ struct LCSourcesView: View {
                     sharedModel.arm32EmuApps.removeAll { $0 == model }
                     CZFVPNManager.shared.cancelDeferredEnsure(for: model.appInfo)
                     CZFVPNManager.clearVPNSettings(for: model.appInfo)
+                    // 第六十七版：同列表页删 App 口径，清宿主数据区里这个 App 的自定义图标孤儿图。
+                    model.appInfo.czfDeleteStoredCustomIconFile()
                     if #available(iOS 16.0, *) {
                         MultitaskDockManager.refreshAfterAppChanged()
                     }

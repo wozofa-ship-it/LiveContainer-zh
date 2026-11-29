@@ -458,6 +458,19 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
     [self clearIconCache];
 }
 
+- (void)czfDeleteStoredCustomIconFile {
+    // 第六十七版：删 App 时收口第六十二版登记的孤儿图——自定义
+    // 图标迁到宿主数据区后，删 App 只删 .app 包，新位置的那张
+    // PNG 没人清，会一直留着。只按既有店根推导算出这一个文件
+    // 删掉（不存在即无操作，删失败静默，不许拖累删 App 主流
+    // 程）；不扫目录、不动别的 App 的图；缓存与旧位置都不碰
+    // （旧位置在包内随删自灭，实例本身也随即释放）。
+    NSString *czfStorage = [self czfCustomIconStoragePath];
+    if (czfStorage) {
+        [NSFileManager.defaultManager removeItemAtPath:czfStorage error:nil];
+    }
+}
+
 - (UIImage *)generateLiveContainerWrappedIconWithStyle:(GeneratedIconStyle)style {
     // 第五十五版：加主屏幕/保存图标也用自定义图标打底，
     // 与各列表面同图；没设时原样走包内生成。
