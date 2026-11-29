@@ -1437,14 +1437,48 @@ enum CZFLocationCoordConvert {
     }
 }
 
+// 选点页地名搜索：MKLocalSearchCompleter 出候选，点中一条
+// 再用 MKLocalSearch 取坐标。坐标口径：苹果地图在中国的底图
+// 与地名数据同出一个服务（中国大陆数据按 GCJ-02 发布），搜
+// 索结果坐标与地图显示同系——苹果自家地图搜完直接把结果扎
+// 在图上不换算就是证据；境外两边同为 WGS-84。所以搜到的坐
+// 标直接设为地图中心即可，仍按 GCJ-02 对待，确认时既有的
+// GCJ→WGS 换算照常兜底，不需要为搜索另加换算。
+final class CZFLocationSearchHelper: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+    @Published var completions: [MKLocalSearchCompletion] = []
+    @Published var failureMessage: String?
+    let completer = MKLocalSearchCompleter()
+
+    override init() {
+        super.init()
+        completer.delegate = self
+        completer.resultTypes = [.address, .pointOfInterest, .query]
+    }
+
+    func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        completions = completer.results
+        failureMessage = nil
+    }
+
+    func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        completions = []
+        failureMessage = "搜索失败了，检查一下网络再试试。"
+    }
+}
+
 // 选点页：拖动地图，屏幕中心十字准星指着的就是要选的点
 // （iOS 15 的 Map 只有 region 绑定，准星方案读 region.center
 // 即可，无手势坐标换算，最稳）。底部实时显示换算后将要保存
 // 的 WGS-84 经纬度，点「用这个位置」回填容器页并走原保存
-// 入口；直接返回则什么都不改。搜索地名本版不做（登记）。
+// 入口；直接返回则什么都不改。顶部可搜地名，点中候选地图
+// 直接跳过去，其余流程与拖图选点完全一致。
 struct CZFLocationMapPickerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var region: MKCoordinateRegion
+    @StateObject private var searchHelper = CZFLocationSearchHelper()
+    @State private var searchText = ""
+    @State private var searchMessage: String?
+    @FocusState private var searchFocused: Bool
     private let onPick: (Double, Double) -> Void
 
     init(initialLat: Double?, initialLon: Double?, onPick: @escaping (Double, Double) -> Void) {
@@ -1466,8 +1500,100 @@ struct CZFLocationMapPickerView: View {
         CZFLocationCoordConvert.gcjToWgs(lat: region.center.latitude, lon: region.center.longitude)
     }
 
+    // 点中一条候选：取它的坐标当新地图中心（口径见上方
+    // CZFLocationSearchHelper 注释），然后清空搜索回地图态。
+    private func pickCompletion(_ completion: MKLocalSearchCompletion) {
+        let request = MKLocalSearch.Request(completion: completion)
+        MKLocalSearch(request: request).start { response, _ in
+            if let coord = response?.mapItems.first?.placemark.coordinate {
+                region = MKCoordinateRegion(
+                    center: coord,
+                    span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)
+                )
+                searchText = ""
+                searchMessage = nil
+                searchFocused = false
+            } else {
+                searchMessage = "没找到这个地方，换个名字再试试。"
+            }
+        }
+    }
+
+    private var showingSearchResults: Bool {
+        !searchText.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private var searchStatusText: String? {
+        if let message = searchMessage { return message }
+        if let failure = searchHelper.failureMessage { return failure }
+        if showingSearchResults && searchHelper.completions.isEmpty {
+            return "没找到这个地方，换个名字再试试。"
+        }
+        return nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.gray)
+                TextField("搜地名，比如：天安门", text: $searchText)
+                    .focused($searchFocused)
+                    .autocorrectionDisabled(true)
+                    .submitLabel(.search)
+                if showingSearchResults {
+                    Button {
+                        searchText = ""
+                        searchMessage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.gray)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color(.secondarySystemBackground))
+            .cornerRadius(10)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .onChange(of: searchText) { newValue in
+                searchMessage = nil
+                searchHelper.completer.region = region
+                searchHelper.completer.queryFragment = newValue
+            }
+            if showingSearchResults {
+                if searchHelper.completions.isEmpty {
+                    if let status = searchStatusText {
+                        Text(status)
+                            .font(.footnote)
+                            .foregroundStyle(.gray)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal)
+                            .padding(.bottom, 8)
+                    }
+                } else {
+                    List(searchHelper.completions, id: \.self) { completion in
+                        Button {
+                            pickCompletion(completion)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(completion.title)
+                                    .foregroundStyle(.primary)
+                                if !completion.subtitle.isEmpty {
+                                    Text(completion.subtitle)
+                                        .font(.footnote)
+                                        .foregroundStyle(.gray)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .listStyle(.plain)
+                    .frame(maxHeight: 260)
+                }
+            }
             ZStack {
                 Map(coordinateRegion: $region, interactionModes: .all)
                 // 中心十字准星：不挡手势，地图拖到哪它指到哪。
@@ -1481,7 +1607,7 @@ struct CZFLocationMapPickerView: View {
                 Text("纬度 \(String(format: "%.6f", pickedWgs.lat))　经度 \(String(format: "%.6f", pickedWgs.lon))")
                     .font(.callout)
                     .monospacedDigit()
-                Text("拖动地图，让中间的红十字对准想定位的地方。地图在中国有几百米偏移，这个页面已经自动换算过，App 读到的就是你指的位置。选好后下次打开那个 App 生效。")
+                Text("拖动地图，让中间的红十字对准想定位的地方，也可以在上方搜地名，点一下就跳过去。地图在中国有几百米偏移，这个页面已经自动换算过，App 读到的就是你指的位置。选好后下次打开那个 App 生效。")
                     .font(.footnote)
                     .foregroundStyle(.gray)
                 Button {
