@@ -4822,6 +4822,34 @@ struct AllAppsListView: View {
                                 }
                         }
                     }
+                    // 空态：两组过滤后都为空时原来列表区整片空白、
+                    // 没任何提示。只补呈现，过滤/点击/打开逻辑不动。
+                    // 搜索无结果照源面板搜索空态同款句式（带查询词 +
+                    // “清除搜索”，清的动作与搜索框自带清除钮同款）；
+                    // 搜索词为空且本来一个 App 都没有时照「暂无X」
+                    // 同款句式（模块页“暂无模块”先例）。隐藏未解锁
+                    // 时上面那行透明占位（长按解锁面）照旧保留，
+                    // 空态排在它下面不冲突。
+                    if filteredPanelApps.isEmpty && (!sharedModel.isHiddenAppUnlocked || filteredHiddenApps.isEmpty) {
+                        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            VStack(spacing: 8) {
+                                Text("没有找到与「\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))」匹配的 App")
+                                    .foregroundStyle(.gray)
+                                    .multilineTextAlignment(.center)
+                                Button("清除搜索") {
+                                    searchText = ""
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 160, alignment: .center)
+                        } else if sortManager.sortedApps.isEmpty && sharedModel.hiddenApps.isEmpty {
+                            Text("暂无 App")
+                                .foregroundStyle(.gray)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 160, alignment: .center)
+                        }
+                    }
                 }
                 // 列表外边距显式写死 16：与固定区、运行条外边距
                 // 同线；顶部不留白，运行条底 10 就是段间距
