@@ -681,6 +681,21 @@ struct LCSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            } else {
+                // 第三十二版（兼容性）：低系统上这一行原来整行
+                // 消失，用户以为深色图标功能丢了；同位置改显说明
+                // 行（与本段其他行同款式：图标 + 标题 + 行下小
+                // 字，图标转灰），系统版本取本机真实值动态拼、
+                // 不写死。只加呈现，18.0 门控与功能判定一字不动。
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        LCSettingsIcon(systemName: "moon.fill", color: .gray)
+                        Text("lc.settings.darkModeIcon".loc)
+                    }
+                    Text("深色图标需要 iOS 18 及以上系统，当前系统为 iOS \(UIDevice.current.systemVersion)，本机暂不可用")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
             // 第十四版：外观组末尾追加「主题色」入口（色盘页
             // LCThemeColorView）。只追加，不动上面现有两行。
