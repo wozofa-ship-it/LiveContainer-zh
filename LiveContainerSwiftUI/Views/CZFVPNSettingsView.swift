@@ -1214,7 +1214,7 @@ private struct CZFVPNNodeLabel: View {
                 }
                 if isActive {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(LCThemeColor.accent)
                 }
         }
     }

@@ -3218,7 +3218,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "doc.badge.arrow.down")
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(LCThemeColor.accent)
                         Text("安装剪贴板链接：\(czfClipboardIpaFileName(link))")
                             .font(.footnote)
                             .lineLimit(1)

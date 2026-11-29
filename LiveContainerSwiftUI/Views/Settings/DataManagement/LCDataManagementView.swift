@@ -715,7 +715,7 @@ struct LCDataManagementView : View {
                                 }
                                 Spacer()
                                 Image(systemName: selectedBackupFolderURLs.contains(folderURL) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(.blue)
+                                    .foregroundColor(LCThemeColor.accent)
                             }
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -1374,7 +1374,7 @@ struct LCDataManagementView : View {
                         Text(app.appInfo.displayName() ?? app.appInfo.bundleIdentifier() ?? "Unknown")
                         Spacer()
                         Image(systemName: backupSelectedIDs.contains(Self.instanceKey(for: app)) ? "checkmark.circle.fill" : "circle")
-                            .foregroundColor(.blue)
+                            .foregroundColor(LCThemeColor.accent)
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -1494,7 +1494,7 @@ struct LCDataManagementView : View {
                                 Spacer()
                                 let key = Self.instanceKey(for: app)
                                 Image(systemName: scheduleSelectedIDs.contains(key) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(.blue)
+                                    .foregroundColor(LCThemeColor.accent)
                             }
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -3077,7 +3077,7 @@ struct LCDataManagementView : View {
                     Image(systemName: "arrow.clockwise.circle")
                     Text("恢复")
                 }
-                .foregroundColor(.blue)
+                .foregroundColor(LCThemeColor.accent)
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
@@ -3088,7 +3088,7 @@ struct LCDataManagementView : View {
                     Image(systemName: "square.and.arrow.up")
                     Text("导出")
                 }
-                .foregroundColor(.blue)
+                .foregroundColor(LCThemeColor.accent)
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)

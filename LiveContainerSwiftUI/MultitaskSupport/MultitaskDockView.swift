@@ -4059,7 +4059,7 @@ struct CollapsedDockView: View {
             // 蓝色渐变改平实心蓝：与面板主按钮同语言（渐变是旧
             // 糖果皮的一部分）；隐藏态靠透明度压暗的语义不变
             RoundedRectangle(cornerRadius: 12)
-                .fill(Color.blue.opacity(isHidden ? 0.5 : 0.9))
+                .fill(LCThemeColor.accent.opacity(isHidden ? 0.5 : 0.9))
                 .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
             
             Group {
@@ -4168,7 +4168,7 @@ struct AllAppsButtonView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.blue.opacity(0.8))
+                    .fill(LCThemeColor.accent.opacity(0.8))
                     .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
 
                 Image(systemName: "apps.iphone")
@@ -5600,7 +5600,7 @@ struct SourcesPanelView: View {
                             } label: {
                                 Image(systemName: page.icon)
                                     .font(.system(size: 22))
-                                    .foregroundStyle(page == .keepalive ? (keepAliveEnabled ? Color.green : Color.gray) : Color.blue)
+                                    .foregroundStyle(page == .keepalive ? (keepAliveEnabled ? Color.green : Color.gray) : LCThemeColor.accent)
                                     .frame(width: 40, height: 40)
                                     .background(Color(UIColor.secondarySystemBackground))
                                     .clipShape(Circle())
@@ -5720,7 +5720,7 @@ struct SourcesPanelView: View {
                                         .frame(width: 40, height: 40)
                                         .clipShape(Circle())
                                     Circle()
-                                        .fill(.blue)
+                                        .fill(LCThemeColor.accent)
                                         .frame(width: 20, height: 20)
                                         .overlay(
                                             Image(systemName: "archivebox.fill")
@@ -5760,7 +5760,7 @@ struct SourcesPanelView: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 22))
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(LCThemeColor.accent)
                             .frame(width: 40, height: 40)
                             .background(Color(UIColor.secondarySystemBackground))
                             .clipShape(Circle())
@@ -6297,7 +6297,7 @@ private struct SourcePanelRow: View {
                     .padding(.horizontal, 10)
             }
             .buttonStyle(BasicButtonStyle())
-            .background(Capsule().fill(Color.blue))
+            .background(Capsule().fill(LCThemeColor.accent))
             .clipShape(Capsule())
         }
     }
@@ -6866,7 +6866,7 @@ struct AppCardRow: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 7)
-                    .background(Color.blue)
+                    .background(LCThemeColor.accent)
                     .clipShape(Capsule())
             }
         }
@@ -7470,12 +7470,12 @@ private struct CZFPanelCustomSettingsPicker: View {
                         } label: {
                             HStack {
                                 Image(systemName: page.icon)
-                                    .foregroundColor(.blue)
+                                    .foregroundColor(LCThemeColor.accent)
                                 Text(page.title)
                                 Spacer()
                                 if CZFPanelCustomShortcuts.contains(item) {
                                     Image(systemName: "checkmark")
-                                        .foregroundColor(.blue)
+                                        .foregroundColor(LCThemeColor.accent)
                                 }
                             }
                         }
@@ -7531,12 +7531,12 @@ private struct CZFPanelAppSettingListView: View {
                 } label: {
                     HStack {
                         Image(systemName: "archivebox.fill")
-                            .foregroundColor(.blue)
+                            .foregroundColor(LCThemeColor.accent)
                         Text("备份此 App")
                         Spacer()
                         if CZFPanelCustomShortcuts.contains(item) {
                             Image(systemName: "checkmark")
-                                .foregroundColor(.blue)
+                                .foregroundColor(LCThemeColor.accent)
                         }
                     }
                 }
@@ -7549,12 +7549,12 @@ private struct CZFPanelAppSettingListView: View {
                     } label: {
                         HStack {
                             Image(systemName: setting.icon)
-                                .foregroundColor(.blue)
+                                .foregroundColor(LCThemeColor.accent)
                             Text(setting.title)
                             Spacer()
                             if CZFPanelCustomShortcuts.contains(item) {
                                 Image(systemName: "checkmark")
-                                    .foregroundColor(.blue)
+                                    .foregroundColor(LCThemeColor.accent)
                             }
                         }
                     }
@@ -7568,12 +7568,12 @@ private struct CZFPanelAppSettingListView: View {
                 } label: {
                     HStack {
                         Image(systemName: setting.icon)
-                            .foregroundColor(.blue)
+                            .foregroundColor(LCThemeColor.accent)
                         Text(setting.title)
                         Spacer()
                         if CZFPanelCustomShortcuts.contains(item) {
                             Image(systemName: "checkmark")
-                                .foregroundColor(.blue)
+                                .foregroundColor(LCThemeColor.accent)
                         }
                     }
                 }

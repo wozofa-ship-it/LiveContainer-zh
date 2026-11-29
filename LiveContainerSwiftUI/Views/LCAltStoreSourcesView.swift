@@ -4271,7 +4271,7 @@ struct LCSourceAppBanner: View {
                 } label: {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title)
-                        .foregroundColor(isSelected ? .blue : .gray)
+                        .foregroundColor(isSelected ? LCThemeColor.accent : .gray)
                 }
                 .buttonStyle(BasicButtonStyle())
                 .padding(.trailing, 8)
@@ -4892,7 +4892,7 @@ struct LCSourceAppDetailView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .foregroundColor(.blue)
+                        .foregroundColor(LCThemeColor.accent)
                     }
                 }
                 if let githubURL {
@@ -4994,7 +4994,7 @@ private struct LCSourceAppVersionDetailView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .foregroundColor(.blue)
+                .foregroundColor(LCThemeColor.accent)
                 // 3.8.696（F3）：复制下载链接——主详情页同款（写剪贴板 +
                 // 本地 Bool 翻“已复制”），复制的是本版链接；旧版页
                 // 原来只有下载行 +“安装此版本”，无复制。
