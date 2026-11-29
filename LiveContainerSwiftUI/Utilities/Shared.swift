@@ -453,31 +453,31 @@ enum BatchMoveError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .emptySource(let url):
-            return "Source URL is invalid: \(url)"
+            return "源路径无效：\(url)"
         case .sourceDoesNotExist(let url):
-            return "Source does not exist: \(url.path)"
+            return "源文件不存在：\(url.path)"
         case .sourceIsNotReachable(let url, let error):
-            return "Source is not reachable: \(url.path). \(error)"
+            return "源文件无法访问：\(url.path)。\(error)"
         case .sourceParentIsNotWritable(let url):
-            return "Source parent is not writable: : \(url.path)"
+            return "源文件所在文件夹不可写：\(url.path)"
         case .destinationAlreadyExists(let url):
-            return "Destination already exists: \(url.path). Delete or rename this file/folder to continue."
+            return "目标位置已存在同名文件：\(url.path)。请先删掉它或改名，再继续。"
         case .destinationParentDoesNotExist(let url):
-            return "Destination parent directory does not exist: \(url.path)"
+            return "目标位置的上一级文件夹不存在：\(url.path)"
         case .destinationParentIsNotDirectory(let url):
-            return "Destination parent is not a directory: \(url.path)"
+            return "目标位置的上一级不是文件夹：\(url.path)"
         case .destinationParentIsNotWritable(let url):
-            return "Destination parent is not writable: \(url.path)"
+            return "目标位置的上一级文件夹不可写：\(url.path)"
         case .duplicateSource(let url):
-            return "Duplicate source URL in move list: \(url.path)"
+            return "移动清单里源文件重复：\(url.path)"
         case .duplicateDestination(let url):
-            return "Duplicate destination URL in move list: \(url.path)"
+            return "移动清单里目标位置重复：\(url.path)"
         case .sourceEqualsDestination(let url):
-            return "Source and destination are the same: \(url.path)"
+            return "源文件和目标位置是同一个：\(url.path)"
         case .moveWouldPlaceDirectoryInsideItself(let source, let destination):
-            return "Cannot move directory \(source.path) inside itself at \(destination.path)"
+            return "不能把文件夹 \(source.path) 移到它自己里面（\(destination.path)）"
         case .moveFailed(let source, let destination, let error):
-            return "Failed to move \(source.path) to \(destination.path). \(error)"
+            return "把 \(source.path) 移到 \(destination.path) 失败。\(error)"
         }
     }
 

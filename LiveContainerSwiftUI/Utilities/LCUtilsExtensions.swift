@@ -727,7 +727,7 @@ extension LCUtils {
                 await UIApplication.shared.open(launchURL)
             } else {
                 guard let directURL = URL(string: launchURLStr) else {
-                    onServerMessage?("Failed to build JIT URL, please try again.")
+                    onServerMessage?("生成 JIT 链接失败，请重试")
                     return false
                 }
                 onServerMessage?("JIT acquisition will continue in StosDebug.")
@@ -807,7 +807,7 @@ extension LCUtils {
                 
             } else {
                 guard let directURL = URL(string: launchURLStr) else {
-                    onServerMessage?("Failed to build JIT URL, please try again.")
+                    onServerMessage?("生成 JIT 链接失败，请重试")
                     return false
                 }
                 launchURL = directURL
@@ -934,7 +934,7 @@ extension LCUtils {
                     }
                 }
                 if let rollbackError {
-                    let combined = NSError(domain: "LiveContainerBatchMove", code: 1, userInfo: [NSLocalizedDescriptionKey: "Move failed (\(error.localizedDescription)); rolling back completed moves also failed (\(rollbackError.localizedDescription)). Files may be left in a partial state — please check their locations."])
+                    let combined = NSError(domain: "LiveContainerBatchMove", code: 1, userInfo: [NSLocalizedDescriptionKey: "移动失败（\(error.localizedDescription)）；把已移好的文件移回去也失败了（\(rollbackError.localizedDescription)）。文件可能只移了一半，请检查它们现在的位置。"])
                     throw BatchMoveError.moveFailed(
                         source: source,
                         destination: destination,
