@@ -5704,6 +5704,14 @@ struct SourcesPanelView: View {
                                         .offset(x: -4, y: -4)
                                 }
                             }
+                            // 无障碍：纯图标复合钮补标签——App 名取模型
+                            // 自带显示名、设置名取 CZFPanelAppSetting.title
+                            //（与选页单里逐字显示的标题一致），都是现成
+                            // 说法、不另编词；开关类再报开/关状态（角标
+                            // 颜色对读屏不可见，状态词与设置页通知权限
+                            // 状态的“已开启/已关闭”一致），多选项类不报。
+                            .accessibilityLabel("\(app.appInfo.displayName() ?? "")，\(setting.title)")
+                            .accessibilityValue(setting.isToggle ? ((settingStates[item] ?? false) ? "已开启" : "已关闭") : "")
                             .contextMenu {
                                 Button("移除此快捷方式", role: .destructive) {
                                     CZFPanelCustomShortcuts.remove(item)
@@ -5765,6 +5773,10 @@ struct SourcesPanelView: View {
                                         .offset(x: -4, y: -4)
                                 }
                             }
+                            // 无障碍：纯图标复合钮补标签——App 名取模型
+                            // 自带显示名、动作名与选页单里逐字显示的
+                            // “备份此 App”一致，不另编词。
+                            .accessibilityLabel("\(app.appInfo.displayName() ?? "")，备份此 App")
                             // 3.8.404：范围选择独立成页——面板单 App
                             // 备份按钮开 .backupScope，body 直返范围
                             // 选页（见 LCDataManagementView 的
