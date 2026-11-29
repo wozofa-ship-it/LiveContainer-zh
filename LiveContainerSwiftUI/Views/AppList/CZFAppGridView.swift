@@ -32,6 +32,13 @@ enum CZFAppIconLoader {
     /// 写内存缓存（与 LCAppInfo.m:203-219 原版对称）。
     /// 磁盘文件名以 LCAppInfo.m:185-222 为准，别另发明。
     static func cachedIconOnly(for appInfo: LCAppInfo, darkModeIcon: Bool) -> UIImage? {
+        // 第五十五版：自定义图标优先于实例/磁盘缓存（横幅、网格、
+        // 小组件快照都走这里）；没设时 czfCustomIcon 返 nil，
+        // 原流程一字不变。内置 SideStore 的 bundlePath 下不会
+        // 有这个文件，同样不受影响。
+        if let custom = appInfo.czfCustomIcon() {
+            return custom
+        }
         if darkModeIcon {
             if let icon = appInfo.cachedIconDark { return icon }
         } else if let icon = appInfo.cachedIcon {

@@ -63,6 +63,13 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 - (NSMutableDictionary*)info;
 - (UIImage*)iconIsDarkIcon:(BOOL)isDarkIcon;
 - (void)clearIconCache;
+// 自定义图标（第五十五版）：用户从相册选图覆盖该 App 的显示图标，
+// 存 bundlePath 下 CZFCustomIcon.png（与 LCAppIconLight/Dark.png
+// 磁盘缓存同目录同惯例）；纯显示层，不动客 App 本体与签名。
+- (BOOL)czfHasCustomIcon;
+- (UIImage *)czfCustomIcon;
+- (BOOL)czfSetCustomIconWithImage:(UIImage *)image;
+- (void)czfRemoveCustomIcon;
 + (void)czfClearSharedIconCache;
 - (NSString*)displayName;
 - (NSString*)bundlePath;

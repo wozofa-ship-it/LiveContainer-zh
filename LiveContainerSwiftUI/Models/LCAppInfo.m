@@ -256,6 +256,13 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
 }
 
 - (UIImage*)iconIsDarkIcon:(BOOL)isDarkIcon {
+    // 第五十五版：有自定义图标时明暗都返它（用户选的图不分
+    // 明暗），排在所有缓存之前查，免得旧默认图标从任一层
+    // 缓存漏回来。
+    UIImage *czfCustom = [self czfCustomIcon];
+    if (czfCustom) {
+        return czfCustom;
+    }
     // H-6：先查进程内 NSCache（键 = bundle 路径 + 明/暗，与磁盘
     // 缓存 LCAppIconLight/Dark.png 同口径），命中直接返回，不再
     // 读盘解码。
@@ -339,8 +346,74 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
     [LCAppInfoIconCache() removeAllObjects];
 }
 
+// 自定义图标（第五十五版）：覆盖图存 bundlePath 下
+// CZFCustomIcon.png，与 LCAppIconLight/Dark.png 磁盘缓存同
+// 目录同惯例；进程内缓存复用同一 NSCache，键 = 路径 + #custom。
+// 设置/清除时调 clearIconCache 把默认图标的实例/磁盘/进程内
+// 缓存一并逐出，恢复默认后重新生成，不留旧图。
+- (NSString *)czfCustomIconPath {
+    return [_bundlePath stringByAppendingPathComponent:@"CZFCustomIcon.png"];
+}
+
+- (BOOL)czfHasCustomIcon {
+    return [NSFileManager.defaultManager fileExistsAtPath:[self czfCustomIconPath]];
+}
+
+- (UIImage *)czfCustomIcon {
+    NSString *czfCustomKey = [_bundlePath stringByAppendingString:@"#custom"];
+    UIImage *czfCached = [LCAppInfoIconCache() objectForKey:czfCustomKey];
+    if (czfCached) {
+        return czfCached;
+    }
+    NSString *czfPath = [self czfCustomIconPath];
+    if (![NSFileManager.defaultManager fileExistsAtPath:czfPath]) {
+        return nil;
+    }
+    UIImage *czfImage = [UIImage imageWithContentsOfFile:czfPath];
+    if (czfImage) {
+        [LCAppInfoIconCache() setObject:czfImage forKey:czfCustomKey];
+    }
+    return czfImage;
+}
+
+- (BOOL)czfSetCustomIconWithImage:(UIImage *)image {
+    if (!image || image.size.width <= 0 || image.size.height <= 0) {
+        return NO;
+    }
+    // 居中裁正方形再缩到 240×240 存 PNG：图标最大显示也就
+    // 网格大图标，全尺寸原图（动辄几 MB）不落盘。
+    CGSize czfTarget = CGSizeMake(240, 240);
+    CGFloat czfScale = MAX(czfTarget.width / image.size.width, czfTarget.height / image.size.height);
+    CGSize czfScaled = CGSizeMake(image.size.width * czfScale, image.size.height * czfScale);
+    UIGraphicsBeginImageContextWithOptions(czfTarget, NO, 1.0);
+    [image drawInRect:CGRectMake((czfTarget.width - czfScaled.width) / 2, (czfTarget.height - czfScaled.height) / 2, czfScaled.width, czfScaled.height)];
+    UIImage *czfProcessed = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    NSData *czfData = czfProcessed ? UIImagePNGRepresentation(czfProcessed) : nil;
+    if (!czfData) {
+        return NO;
+    }
+    if (![czfData writeToFile:[self czfCustomIconPath] atomically:YES]) {
+        return NO;
+    }
+    [LCAppInfoIconCache() setObject:czfProcessed forKey:[_bundlePath stringByAppendingString:@"#custom"]];
+    [self clearIconCache];
+    return YES;
+}
+
+- (void)czfRemoveCustomIcon {
+    [NSFileManager.defaultManager removeItemAtPath:[self czfCustomIconPath] error:nil];
+    [LCAppInfoIconCache() removeObjectForKey:[_bundlePath stringByAppendingString:@"#custom"]];
+    [self clearIconCache];
+}
+
 - (UIImage *)generateLiveContainerWrappedIconWithStyle:(GeneratedIconStyle)style {
-    UIImage* icon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:style hasBorder:NO];
+    // 第五十五版：加主屏幕/保存图标也用自定义图标打底，
+    // 与各列表面同图；没设时原样走包内生成。
+    UIImage* icon = [self czfCustomIcon];
+    if (!icon) {
+        icon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:style hasBorder:NO];
+    }
     if (![NSUserDefaults.standardUserDefaults boolForKey:@"LCFrameShortcutIcons"]) {
         return icon;
     }

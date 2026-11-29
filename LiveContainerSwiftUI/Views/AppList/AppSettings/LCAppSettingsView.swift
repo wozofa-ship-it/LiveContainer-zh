@@ -116,6 +116,10 @@ struct LCAppSettingsView: View {
     @State private var czfContainerSizes: [String: Int64] = [:]
     @State private var schedMinEnabled = false
     @State private var schedMinTime = Date()
+    // 第五十五版：自定义图标选图 sheet 与刷新计数（设/清后 +1，
+    // 预览行靠 .id 重建重读图标）。
+    @State private var czfCustomIconPickerShow = false
+    @State private var czfCustomIconTick = 0
     /// 单 App VPN 指定节点改动后自增，逼设置页重读一遍节点行。
     @State private var vpnNodeTick = 0
 
@@ -320,6 +324,7 @@ struct LCAppSettingsView: View {
     var body: some View {
         Form {
             czfAppSettingsInfo
+            czfAppSettingsCustomIcon
             czfAppSettingsJIT
             czfAppSettingsMultitaskLang
             czfAppSettingsVPN
@@ -444,6 +449,71 @@ struct LCAppSettingsView: View {
         .fileImporter(isPresented: $choosingStorage, allowedContentTypes: [.folder]) { result in
             Task { await importDataStorage(result: result) }
         }
+    }
+
+    // 第五十五版：自定义图标——从相册选图覆盖这个 App 的显示
+    // 图标（多开分清分身用）。存储与出图口径在 LCAppInfo
+    //（czfCustomIcon 系列，各列表面/坞/小组件都先查它）；
+    // 这里只管选图、恢复默认与本页预览。设/清后同步清坞的
+    // 图标缓存并刷一次小组件快照，列表回页时走快路径自会
+    // 读到新图。文案硬编码中文，沿用本页“显示名/版本”先例。
+    @ViewBuilder private var czfAppSettingsCustomIcon: some View {
+        Section {
+            HStack(spacing: 12) {
+                if let czfPreview = appInfo.czfCustomIcon() ?? appInfo.iconIsDarkIcon(false) {
+                    Image(uiImage: czfPreview)
+                        .resizable()
+                        .frame(width: 52, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(appInfo.czfHasCustomIcon() ? "正在用自定义图标" : "正在用 App 原图标")
+                    Text("换一张自己的图，多开时一眼分清")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .id(czfCustomIconTick)
+            Button {
+                czfCustomIconPickerShow = true
+            } label: {
+                HStack {
+                    LCSettingsIcon(systemName: "photo", color: LCThemeColor.accent)
+                    Text("从相册选一张")
+                        .foregroundColor(.primary)
+                }
+            }
+            if appInfo.czfHasCustomIcon() {
+                Button(role: .destructive) {
+                    appInfo.czfRemoveCustomIcon()
+                    czfRefreshAfterCustomIconChange()
+                } label: {
+                    Text("恢复默认图标")
+                }
+            }
+        } header: {
+            Text("自定义图标")
+        } footer: {
+            Text("只换 LiveContainer 里显示的图标，不改 App 本体。")
+        }
+        .sheet(isPresented: $czfCustomIconPickerShow) {
+            CZFAppBackgroundPicker { image in
+                if appInfo.czfSetCustomIcon(with: image) {
+                    czfRefreshAfterCustomIconChange()
+                }
+            }
+        }
+    }
+
+    // 第五十五版：自定义图标设/清后的全场失效——坞的
+    // IconCacheManager 是独立内存缓存（键不带图标版本），
+    // 整个清掉让它下次按新图重解；小组件快照立即重同步
+    // 一次，不等下次进列表页。列表/网格/横幅走 LCAppInfo
+    // 缓存链，czfSet/Remove 内部已逐出，无需在此处理。
+    private func czfRefreshAfterCustomIconChange() {
+        IconCacheManager.shared.clearCache()
+        CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps)
+        czfCustomIconTick += 1
     }
 
     // O-14：由 LCAppSettingsView.body 拆出，只拆表达式不改逻辑、不改显示顺序。
