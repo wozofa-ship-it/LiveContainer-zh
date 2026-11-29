@@ -31,6 +31,9 @@ struct LCContainerView : View {
     @StateObject private var removeContainerAlert = YesNoHelper()
     @StateObject private var deleteDataAlert = YesNoHelper()
     @StateObject private var removeKeychainAlert = YesNoHelper()
+    // 3.8.752：复制容器身份二选一——true = 副本换一套新身份，
+    // false = 沿用源容器身份，nil = 取消复制（YesNoHelper 同款）。
+    @StateObject private var czfDuplicateIdentityAlert = YesNoHelper()
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var sharedModel : SharedModel
     @State private var typingContainerName : String = ""
@@ -393,6 +396,30 @@ struct LCContainerView : View {
                     }
                 } message: {
                     Text("lc.container.removeKeychainDesc".loc)
+                }
+        )
+
+        // 3.8.752：同款——也挪 background 叶子。复制容器身份二选一，
+        // 标题与按钮硬编码中文（复制容器按钮同款先例，0 新 key）；
+        // 默认推荐“换一套新身份”（列第一位并标推荐）。
+        .background(
+            EmptyView()
+                .alert("复制容器", isPresented: $czfDuplicateIdentityAlert.show) {
+                    Button {
+                        czfDuplicateIdentityAlert.close(result: true)
+                    } label: {
+                        Text("换一套新身份（推荐）")
+                    }
+                    Button {
+                        czfDuplicateIdentityAlert.close(result: false)
+                    } label: {
+                        Text("沿用源容器身份")
+                    }
+                    Button("lc.common.cancel".loc, role: .cancel) {
+                        czfDuplicateIdentityAlert.close(result: nil)
+                    }
+                } message: {
+                    Text("换一套新身份：副本的 IDFA、设备名、系统版本、机型、地区、IDFV 全部重新生成，两个分身在平台眼里是两台不同的设备。沿用源容器身份：身份与源容器完全一样（现在的行为）。")
                 }
         )
         .onAppear() {
@@ -771,6 +798,12 @@ struct LCContainerView : View {
             }
             return
         }
+        // 3.8.752：身份二选一——三道守卫都过了才问（问完取消就
+        // 不复制，文件夹还没开始拷）；true = 副本换一套新身份，
+        // false = 沿用源容器身份（与原来逐字一致）。
+        guard let czfNewIdentity = await czfDuplicateIdentityAlert.open() else {
+            return
+        }
         // 主线程取一次源容器快照（createFolder 同款）：URL、名字、
         // 共享旗、隔离/伪装全套字段；取后只用本地量。
         let src = await MainActor.run {
@@ -821,26 +854,36 @@ struct LCContainerView : View {
         // 建新容器：先抄伪装值、再开旗（applyPlistInfo 同款顺序：
         // didSet 只在 nil 时补生成，旗开着、值却是源容器的旧值，
         // 不会生成新值）；名字是“<原名> 副本”。
+        // 3.8.752：选了换新身份时身份值一律不抄（留 nil），开旗后
+        // didSet 用现成 czfRandom* 生成器整套生成（IDFV 是新
+        // UUID；指纹是 IDFA/设备名/系统版本/机型/地区），屏幕与
+        // locale/语言/时区在 didSet 里随新机型/地区派生——与新建
+        // 容器开隔离（enableMultiOpenIsolation）同一条生成路径，
+        // 不另写随机逻辑；源容器没开伪装时副本也照此开旗，副本
+        // 身份才真与源容器不同。代理是用户自填配置、不是身份，
+        // 两种选择都照抄；钥匙串组仍走下面全局分配器，不动。
         let newName = "\(src.name) 副本"
         let newContainer = await MainActor.run {
             let c = LCContainer(folderName: newFolderName, name: newName, isShared: src.isShared)
-            c.spoofedIdentifier = src.spoofedIdentifier
-            c.spoofedAdvertisingIdentifier = src.spoofedAdvertisingIdentifier
-            c.spoofedDeviceName = src.spoofedDeviceName
-            c.spoofedSystemVersion = src.spoofedSystemVersion
-            c.spoofedMachine = src.spoofedMachine
-            c.spoofedRegion = src.spoofedRegion
-            c.spoofedScreenWidth = src.spoofedScreenWidth
-            c.spoofedScreenHeight = src.spoofedScreenHeight
-            c.spoofedScreenScale = src.spoofedScreenScale
-            c.spoofedLocaleIdentifier = src.spoofedLocaleIdentifier
-            c.spoofedLanguage = src.spoofedLanguage
-            c.spoofedTimeZoneName = src.spoofedTimeZoneName
+            if !czfNewIdentity {
+                c.spoofedIdentifier = src.spoofedIdentifier
+                c.spoofedAdvertisingIdentifier = src.spoofedAdvertisingIdentifier
+                c.spoofedDeviceName = src.spoofedDeviceName
+                c.spoofedSystemVersion = src.spoofedSystemVersion
+                c.spoofedMachine = src.spoofedMachine
+                c.spoofedRegion = src.spoofedRegion
+                c.spoofedScreenWidth = src.spoofedScreenWidth
+                c.spoofedScreenHeight = src.spoofedScreenHeight
+                c.spoofedScreenScale = src.spoofedScreenScale
+                c.spoofedLocaleIdentifier = src.spoofedLocaleIdentifier
+                c.spoofedLanguage = src.spoofedLanguage
+                c.spoofedTimeZoneName = src.spoofedTimeZoneName
+            }
             c.spoofedProxyHost = src.spoofedProxyHost
             c.spoofedProxyPort = src.spoofedProxyPort
             c.isolateAppGroup = src.isolateAppGroup
-            c.spoofIdentifierForVendor = src.spoofIdentifierForVendor
-            c.spoofDeviceFingerprint = src.spoofDeviceFingerprint
+            c.spoofIdentifierForVendor = czfNewIdentity ? true : src.spoofIdentifierForVendor
+            c.spoofDeviceFingerprint = czfNewIdentity ? true : src.spoofDeviceFingerprint
             return c
         }
         // 钥匙串组走全局分配器（createFolder 同款，三表全扫）：
@@ -859,7 +902,10 @@ struct LCContainerView : View {
         // 不自动设选中/默认（createFolder 同款：只在 selected == nil
         // 时才设），避免正在用的 App 下次启动切走。
         await MainActor.run {
-            successInfo = "已复制为「\(newName)」，只复制文件数据，登录需重新登录。"
+            // 3.8.752：换了新身份在成功提示里点明，用户能核对选择生效。
+            successInfo = czfNewIdentity
+                ? "已复制为「\(newName)」，身份已换新，只复制文件数据，登录需重新登录。"
+                : "已复制为「\(newName)」，只复制文件数据，登录需重新登录。"
             successShow = true
         }
     }
