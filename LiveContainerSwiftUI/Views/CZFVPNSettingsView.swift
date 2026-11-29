@@ -366,6 +366,14 @@ struct CZFVPNSettingsView: View {
             }
             .buttonStyle(.borderless)
         }
+        // 空态：节点为空时原来标题下直接空白、没有任何提示；
+        // 照同页「暂无 App 开启 VPN」的同款写法（footnote + gray）
+        // 补一行，指路用本页现成说法（上方粘贴框添加、订阅行导入）。
+        if vpnNodes.isEmpty {
+            Text("暂无节点，粘贴链接添加或导入订阅")
+                .font(.footnote)
+                .foregroundStyle(.gray)
+        }
         ForEach(Array(vpnNodes.enumerated()), id: \.offset) { index, link in
             Button {
                 if vpnNodeSelecting {
