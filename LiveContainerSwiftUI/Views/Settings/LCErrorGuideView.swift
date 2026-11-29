@@ -94,8 +94,8 @@ struct LCErrorGuideView: View {
                 steps: "删掉这个 IPA 重新下载；从源里装的，回源页刷新后重新下载。"
             ),
             Entry(
-                title: "「这个 App 是加密的（App Store 原包），装不了，请换解密后的 IPA 再装」/「XXX requires a decrypted arm64 executable」",
-                explain: "这个 IPA 是从 App Store 直接下载的原包，主程序被苹果加密（FairPlay），LiveContainer 解不开、签不了；第二句英文是包里的扩展（键盘、Widget 这类）被加密或没有 arm64 版本时报的，意思一样。加密是在装到签名那一步才查出来的，安装预览里看不出来。",
+                title: "「这个 App 是加密的（App Store 原包），装不了，请换解密后的 IPA 再装」/「XXX 需要解密后的 arm64 可执行文件」",
+                explain: "这个 IPA 是从 App Store 直接下载的原包，主程序被苹果加密（FairPlay），LiveContainer 解不开、签不了；第二句是包里的扩展（键盘、Widget 这类）被加密或没有 arm64 版本时报的，意思一样。加密是在装到签名那一步才查出来的，安装预览里看不出来。",
                 steps: "1. 删掉这个 IPA；\n2. 换一份解密后的 IPA（解密包、砸壳包）重新下载再装；\n3. 没有解密版的话，这个 App 暂时装不了。"
             ),
             Entry(

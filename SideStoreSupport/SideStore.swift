@@ -80,12 +80,12 @@ class RefreshHandler: NSObject, RefreshServer {
     
     func startRefresh(identifier: String, mangledName: String) async throws {
         if sideStorePid <= 0 || getpgid(sideStorePid) <= 0, let c {
-            c.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Built-in SideStore quit unexpectedly"]))
+            c.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "内置 SideStore 意外退出"]))
             self.c = nil
         }
         
         if c != nil {
-            throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Another refresh task is in progress."])
+            throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "已有刷新任务正在进行。"])
         }
         
         if listener == nil {
@@ -108,7 +108,7 @@ class RefreshHandler: NSObject, RefreshServer {
             // 点“全部刷新”时旧代码在这里强解包直接崩。改抛错走正常
             // 失败路（成功路径一字未动）。
             guard let bookmarkData = bookmarkForURL(sideStoreHomeURL) else {
-                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "SideStore container not found. Open SideStore once, then try again."])
+                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "找不到 SideStore 的数据容器。请先打开一次 SideStore，再重试。"])
             }
 
             // start LiveProcess
@@ -123,7 +123,7 @@ class RefreshHandler: NSObject, RefreshServer {
                   let liveProcessBundle = Bundle(url: liveProcessURL)
             else {
                 NSLog("Unable to locate LiveProcess bundle")
-                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unable to locate LiveProcess bundle. To use the Refresh All Apps shortcut, reinstall LiveContainer+SideStore with LiveProcess installed. If you use SideStore, choose \"Keep App Extensions (Use Main Profile)\". If you use PlumeImpactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension."])
+                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "找不到 LiveProcess 组件。要使用「全部刷新」快捷指令，请重新安装带 LiveProcess 的 LiveContainer+SideStore。用 SideStore 安装时请选择 \"Keep App Extensions (Use Main Profile)\"；用 PlumeImpactor 安装时请选择 \"Only Register Main Bundle\"；用其他侧载工具时请选择保留全部扩展，也就是不要移除任何扩展。"])
             }
             
             var ext : NSExtension?
@@ -131,7 +131,7 @@ class RefreshHandler: NSObject, RefreshServer {
                 ext = try NSExtension(identifier: liveProcessBundle.bundleIdentifier)
             } catch {
                 NSLog("Failed to start extension \(error)")
-                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to start extension \(error). To use the Refresh All Apps shortcut, reinstall LiveContainer+SideStore with LiveProcess installed. If you use SideStore, choose \"Keep App Extensions (Use Main Profile)\". If you use Impactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension."])
+                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "启动扩展失败：\(error)。要使用「全部刷新」快捷指令，请重新安装带 LiveProcess 的 LiveContainer+SideStore。用 SideStore 安装时请选择 \"Keep App Extensions (Use Main Profile)\"；用 Impactor 安装时请选择 \"Only Register Main Bundle\"；用其他侧载工具时请选择保留全部扩展，也就是不要移除任何扩展。"])
             }
             guard let ext else {
                 return
@@ -139,7 +139,7 @@ class RefreshHandler: NSObject, RefreshServer {
             self.ext = ext
             
             ext.setRequestInterruptionBlock { uuid in
-                self.c?.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Built-in SideStore quit unexpectedly"]))
+                self.c?.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "内置 SideStore 意外退出"]))
                 self.c = nil
                 self.sideStorePid = 0
                 // 3.8.525（L52）：启动等待中被打断时 launchContinuation 也要恢复——
@@ -147,7 +147,7 @@ class RefreshHandler: NSObject, RefreshServer {
                 //（已是 nil，不动作），启动那路的 withUnsafeThrowingContinuation
                 // 就永远等不到恢复，快捷指令/小组件一直转圈。finishedLaunching
                 // 与超时都先恢复再置 nil，同一路只认一次，与上面 c 同款写法。
-                self.launchContinuation?.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Built-in SideStore quit unexpectedly"]))
+                self.launchContinuation?.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "内置 SideStore 意外退出"]))
                 self.launchContinuation = nil
             }
             
@@ -158,7 +158,7 @@ class RefreshHandler: NSObject, RefreshServer {
                 self.launchContinuation = c
                 DispatchQueue.main.asyncAfter(deadline: .now() + 300) {
                     if let c = self.launchContinuation {
-                        c.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Built-in SideStore failed to start in reasonable time"]))
+                        c.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "内置 SideStore 未能在合理时间内启动"]))
                         self.launchContinuation = nil
                         ext._kill(9)
                     }

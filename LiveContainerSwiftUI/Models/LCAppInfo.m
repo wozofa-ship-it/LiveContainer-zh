@@ -6,6 +6,7 @@
 #import "LCAppInfo.h"
 #import "LCUtils.h"
 #import "../../LiveContainer/LCSharedUtils.h"
+#import "../../LiveContainer/Localization.h"
 
 // 图标进程内缓存（H-6）：原来只有实例级 _cachedIcon/_cachedIconDark，
 // LCAppInfo 每次扫包都新建实例，实例缓存活不过一次扫描；磁盘缓存
@@ -156,7 +157,7 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
     } else if ([_infoPlist[@"CFBundleExecutable"] isKindOfClass:[NSString class]]) {
         return _infoPlist[@"CFBundleExecutable"];
     } else {
-        return @"App Corrupted, Please Reinstall This App";
+        return @"App 已损坏，请重新安装";
     }
 }
 
@@ -626,7 +627,7 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
         // stringByAppendingPathComponent: 接非字符串对象会闪退；
         // 与本函数其余失败路同款，直接返回错误串，不继续。
         if (![executable isKindOfClass:[NSString class]] || executable.length == 0) {
-            return [NSString stringWithFormat:@"%@ is missing its executable name", name];
+            return [@"%@ is missing its executable name" localizeWithFormat:name];
         }
         NSString *path = [bundlePath stringByAppendingPathComponent:executable];
         NSString *temporaryPath = [path stringByAppendingString:@".lcpatch"];
@@ -647,7 +648,7 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
             }
         });
         if (!error && (!hasARM64 || encrypted)) {
-            error = [NSString stringWithFormat:@"%@ requires a decrypted arm64 executable", name];
+            error = [@"%@ requires a decrypted arm64 executable" localizeWithFormat:name];
         }
         if (!error && ![fm replaceItemAtURL:[NSURL fileURLWithPath:path] withItemAtURL:[NSURL fileURLWithPath:temporaryPath] backupItemName:nil options:0 resultingItemURL:nil error:&fileError]) {
             error = fileError.localizedDescription;

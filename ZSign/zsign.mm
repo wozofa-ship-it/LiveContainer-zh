@@ -219,7 +219,7 @@ int checkCert(NSData *key,
         if (!ret) {
             delete pSignAsset;
             NSError* initError = [NSError errorWithDomain:@"Failed to Sign" code:-1 userInfo:@{
-                NSLocalizedDescriptionKey: @"Failed to initialize zSignAsset. Maybe wrong password?"
+                NSLocalizedDescriptionKey: @"签名组件初始化失败，可能是密码不对"
             }];
             dispatch_async(dispatch_get_main_queue(), ^{
                 completionHandler(NO, initError);
