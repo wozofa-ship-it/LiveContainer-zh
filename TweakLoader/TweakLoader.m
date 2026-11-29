@@ -15,7 +15,7 @@ static NSString *loadTweakAtURL(NSURL *url) {
         NSDictionary* infoDict = [NSDictionary dictionaryWithContentsOfURL:infoPlistURL];
         NSString* binary = infoDict[@"CFBundleExecutable"];
         if(!binary || ![binary isKindOfClass:NSString.class]) {
-            return [NSString stringWithFormat:@"Unable to load %@: Unable to read Info.Plist", tweak];
+            return [NSString stringWithFormat:@"无法加载 %@：读不到 Info.plist", tweak];
         }
         tweakPath = [[url URLByAppendingPathComponent:binary] path];
     }
@@ -30,7 +30,7 @@ static NSString *loadTweakAtURL(NSURL *url) {
         return @(error);
     } else {
         NSLog(@"Error: dlopen(%@): Unknown error because dlerror() returns NULL", tweak);
-        return [NSString stringWithFormat:@"dlopen(%@): unknown error, handle is NULL", tweakPath];
+        return [NSString stringWithFormat:@"dlopen(%@)：未知错误，句柄为空", tweakPath];
     }
 }
 
@@ -84,12 +84,12 @@ static void showDlerrAlertRetrying(NSString *error, NSInteger attempt) {
         return;
     }
     UIWindow *window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Failed to load tweaks" message:error preferredStyle:UIAlertControllerStyleAlert];
-    UIAlertAction* okAction = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction * action) {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"模块加载失败" message:error preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction* okAction = [UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:^(UIAlertAction * action) {
         window.windowScene = nil;
     }];
     [alert addAction:okAction];
-    UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleCancel handler:^(UIAlertAction * action) {
+    UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"复制" style:UIAlertActionStyleCancel handler:^(UIAlertAction * action) {
         UIPasteboard.generalPasteboard.string = error;
         window.windowScene = nil;
     }];
