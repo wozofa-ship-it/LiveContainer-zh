@@ -69,6 +69,7 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 - (NSString*)bundleIdentifier;
 - (NSString*)version;
 - (NSString*)buildVersion;
+- (NSString*)minimumOSVersion;
 - (NSMutableArray<NSString *>*)urlSchemes;
 - (instancetype)initWithBundlePath:(NSString*)bundlePath;
 - (UIImage *)generateLiveContainerWrappedIconWithStyle:(GeneratedIconStyle)style;

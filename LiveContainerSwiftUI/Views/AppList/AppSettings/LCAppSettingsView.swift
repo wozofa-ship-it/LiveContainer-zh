@@ -493,6 +493,23 @@ struct LCAppSettingsView: View {
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
                 }
+                // 第二十五版：最低系统只读行——LCAppInfo 已解析的
+                // Info.plist 现成持有 MinimumOSVersion（与装前预览
+                // 同键同源），新增只读访问器直接取用；字段缺失
+                // 整行不显。高于本机系统时橙字加注，与装前预览
+                // 警告同义；比较复用 czfIsVersion 纯函数，纯呈现
+                // 追加，不动任何判定与流程。
+                if let minOS = appInfo.minimumOSVersion() {
+                    let czfTooHigh = czfIsVersion(minOS, newerThan: UIDevice.current.systemVersion)
+                    HStack {
+                        Text("最低系统")
+                        Spacer()
+                        Text(czfTooHigh ? "iOS \(minOS)（高于本机系统，可能打不开）" : "iOS \(minOS)")
+                            .foregroundColor(czfTooHigh ? .orange : .gray)
+                            .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
+                    }
+                }
                 if !model.uiIsShared {
                     Menu {
                         Button {

@@ -185,6 +185,18 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
     }
 }
 
+// 最低系统要求：读已解析的 Info.plist 的 MinimumOSVersion
+//（与装前预览同键同源，复用 _infoPlist、不重读文件）；
+// 非字符串或缺失返回 nil，详情页据此整行不显，不编造默认值。
+- (NSString*)minimumOSVersion {
+    NSString* minOS = _infoPlist[@"MinimumOSVersion"];
+    if ([minOS isKindOfClass:[NSString class]]) {
+        return minOS;
+    } else {
+        return nil;
+    }
+}
+
 - (NSString*)bundleIdentifier {
     NSString* ans = nil;
     if([self doUseLCBundleId]) {
