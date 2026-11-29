@@ -63,9 +63,11 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 - (NSMutableDictionary*)info;
 - (UIImage*)iconIsDarkIcon:(BOOL)isDarkIcon;
 - (void)clearIconCache;
-// 自定义图标（第五十五版）：用户从相册选图覆盖该 App 的显示图标，
-// 存 bundlePath 下 CZFCustomIcon.png（与 LCAppIconLight/Dark.png
-// 磁盘缓存同目录同惯例）；纯显示层，不动客 App 本体与签名。
+// 自定义图标（第五十五版，第六十二版迁存储）：用户从相册选图覆盖
+// 该 App 的显示图标，存宿主数据区与 Applications 同级的
+// CZFCustomIcons 目录（按所在店 + .app 文件夹名分文件），客 App
+// 覆盖安装/更新不丢；旧位置（包内 CZFCustomIcon.png）只作读兜底。
+// 纯显示层，不动客 App 本体与签名。
 - (BOOL)czfHasCustomIcon;
 - (UIImage *)czfCustomIcon;
 - (BOOL)czfSetCustomIconWithImage:(UIImage *)image;

@@ -346,17 +346,45 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
     [LCAppInfoIconCache() removeAllObjects];
 }
 
-// 自定义图标（第五十五版）：覆盖图存 bundlePath 下
-// CZFCustomIcon.png，与 LCAppIconLight/Dark.png 磁盘缓存同
-// 目录同惯例；进程内缓存复用同一 NSCache，键 = 路径 + #custom。
-// 设置/清除时调 clearIconCache 把默认图标的实例/磁盘/进程内
-// 缓存一并逐出，恢复默认后重新生成，不留旧图。
+// 自定义图标（第五十五版，第六十二版迁存储）：覆盖图不再存
+// 客 App 的 .app 包内——覆盖安装/更新会把整个 .app 换掉，图
+// 跟着 LCAppIconLight/Dark.png 缓存一起丢、要重设。改存与
+// Applications 同级的 CZFCustomIcons 目录：本地店在宿主
+// Documents 下、共享店在 App Group 的 LiveContainer 下，都在
+// 宿主数据区里，客 App 重装不动。键 = 所在店（由 bundlePath
+// 往上两级推）+ .app 文件夹名（即 relativeBundlePath 的值）：
+// 文件夹名重装时不变、同店内唯一（扫描按文件夹名枚举）；不
+// 用 bundleId 做键——同一 bundleId 可同时装在本地店与共享
+// 店，且 bundleIdentifier() 还会随 doUseLCBundleId 变口径。
+// 读序：新位置优先、旧位置（包内 CZFCustomIcon.png）兜底，
+// 老用户已设的图不丢；写只写新位置、写成后顺手删旧残留；
+// 恢复默认两处都清。bundlePath 推不出店根（上一级不是
+// Applications，如临时解压路径、内置 SideStore）时全部回落
+// 旧位置，行为与第五十五版逐字一致。
+// 进程内缓存复用同一 NSCache，键 = 路径 + #custom。设置/清除
+// 时调 clearIconCache 把默认图标的实例/磁盘/进程内缓存一并
+// 逐出，恢复默认后重新生成，不留旧图。
+- (NSString *)czfCustomIconStoragePath {
+    NSString *czfParent = [_bundlePath stringByDeletingLastPathComponent];
+    if (![[czfParent lastPathComponent] isEqualToString:@"Applications"]) {
+        return nil;
+    }
+    NSString *czfRoot = [czfParent stringByDeletingLastPathComponent];
+    NSString *czfFileName = [[_bundlePath lastPathComponent] stringByAppendingString:@".png"];
+    return [[czfRoot stringByAppendingPathComponent:@"CZFCustomIcons"] stringByAppendingPathComponent:czfFileName];
+}
+
 - (NSString *)czfCustomIconPath {
     return [_bundlePath stringByAppendingPathComponent:@"CZFCustomIcon.png"];
 }
 
 - (BOOL)czfHasCustomIcon {
-    return [NSFileManager.defaultManager fileExistsAtPath:[self czfCustomIconPath]];
+    NSFileManager *czfFM = NSFileManager.defaultManager;
+    NSString *czfStorage = [self czfCustomIconStoragePath];
+    if (czfStorage && [czfFM fileExistsAtPath:czfStorage]) {
+        return YES;
+    }
+    return [czfFM fileExistsAtPath:[self czfCustomIconPath]];
 }
 
 - (UIImage *)czfCustomIcon {
@@ -365,15 +393,21 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
     if (czfCached) {
         return czfCached;
     }
-    NSString *czfPath = [self czfCustomIconPath];
-    if (![NSFileManager.defaultManager fileExistsAtPath:czfPath]) {
-        return nil;
+    // 新位置优先、旧位置兜底：任一处读出图就用，读不出（文件
+    // 坏了）继续试下一处。
+    NSString *czfStorage = [self czfCustomIconStoragePath];
+    NSArray<NSString *> *czfCandidates = czfStorage ? @[czfStorage, [self czfCustomIconPath]] : @[[self czfCustomIconPath]];
+    for (NSString *czfPath in czfCandidates) {
+        if (![NSFileManager.defaultManager fileExistsAtPath:czfPath]) {
+            continue;
+        }
+        UIImage *czfImage = [UIImage imageWithContentsOfFile:czfPath];
+        if (czfImage) {
+            [LCAppInfoIconCache() setObject:czfImage forKey:czfCustomKey];
+            return czfImage;
+        }
     }
-    UIImage *czfImage = [UIImage imageWithContentsOfFile:czfPath];
-    if (czfImage) {
-        [LCAppInfoIconCache() setObject:czfImage forKey:czfCustomKey];
-    }
-    return czfImage;
+    return nil;
 }
 
 - (BOOL)czfSetCustomIconWithImage:(UIImage *)image {
@@ -393,7 +427,19 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
     if (!czfData) {
         return NO;
     }
-    if (![czfData writeToFile:[self czfCustomIconPath] atomically:YES]) {
+    // 第六十二版：只写新位置（先建目录）；写成后顺手删旧位置
+    // 残留，免得日后新位置被清掉时旧图又冒出来。新位置写不进
+    // （或推不出店根）时回落旧位置，与第五十五版同口径，设图
+    // 这件事不会比以前更差。
+    NSString *czfStorage = [self czfCustomIconStoragePath];
+    BOOL czfWroteStorage = NO;
+    if (czfStorage) {
+        [NSFileManager.defaultManager createDirectoryAtPath:[czfStorage stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
+        czfWroteStorage = [czfData writeToFile:czfStorage atomically:YES];
+    }
+    if (czfWroteStorage) {
+        [NSFileManager.defaultManager removeItemAtPath:[self czfCustomIconPath] error:nil];
+    } else if (![czfData writeToFile:[self czfCustomIconPath] atomically:YES]) {
         return NO;
     }
     [LCAppInfoIconCache() setObject:czfProcessed forKey:[_bundlePath stringByAppendingString:@"#custom"]];
@@ -402,6 +448,11 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
 }
 
 - (void)czfRemoveCustomIcon {
+    // 第六十二版：新旧两处都清，恢复默认后任一处都不留图。
+    NSString *czfStorage = [self czfCustomIconStoragePath];
+    if (czfStorage) {
+        [NSFileManager.defaultManager removeItemAtPath:czfStorage error:nil];
+    }
     [NSFileManager.defaultManager removeItemAtPath:[self czfCustomIconPath] error:nil];
     [LCAppInfoIconCache() removeObjectForKey:[_bundlePath stringByAppendingString:@"#custom"]];
     [self clearIconCache];
