@@ -821,6 +821,23 @@ struct LCAppSettingsView: View {
                         }
                     }
                 }
+            } else {
+                // 第二十九版（兼容性）：低系统上这一段原来整段
+                // 消失，用户以为多任务设置丢了；同位置改显说明
+                // 行（与第二十八版同款式：图标 + 标题 + 行下小
+                // 字，图标转灰），系统版本取本机真实值动态拼、
+                // 不写死。只加呈现，16.0 门控与功能判定一字不动。
+                Section {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            LCSettingsIcon(systemName: "rectangle.stack", color: .gray)
+                            Text("lc.appBanner.multitask".loc)
+                        }
+                        Text("多任务需要 iOS 16 及以上系统，当前系统为 iOS \(UIDevice.current.systemVersion)，本机暂不可用")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             
             Section {
@@ -1058,6 +1075,24 @@ struct LCAppSettingsView: View {
                     }
                 } footer: {
                     Text("lc.appSettings.classicModeDesc".loc)
+                }
+            } else {
+                // 第二十九版（兼容性）：兼容模式与多任务同源
+                // （走同一套窗口机制、共用同一个 16.0 门槛，不
+                // 是另一道独立门槛），低系统上这一段原来整段消
+                // 失；同位置改显说明行，款式与文案骨架同上面多
+                // 任务段，系统版本取本机真实值动态拼。只加呈
+                // 现，16.0 门控与功能判定一字不动。
+                Section {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            LCSettingsIcon(systemName: "rectangle.on.rectangle", color: .gray)
+                            Text("lc.appSettings.classicMode".loc)
+                        }
+                        Text("兼容模式是多任务的一部分，同样需要 iOS 16 及以上系统，当前系统为 iOS \(UIDevice.current.systemVersion)，本机暂不可用")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             
