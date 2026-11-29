@@ -960,8 +960,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             }
         }
-
-        czfRunningToolsB
     }
 
     // 3.8.734（F-2）：运行工具主 builder——前后两组各占一个分量，
