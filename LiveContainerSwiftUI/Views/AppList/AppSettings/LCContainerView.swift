@@ -1164,7 +1164,7 @@ struct LCContainerView : View {
 // 系统分享导出单个文件。纯只读：本节没有任何删除/移动/改名/写入
 // 入口；分享传原文件 URL 给系统 share sheet（仓里 ActivityView-
 // Controller 惯例），不拷副本、不改原文件。应用内预览（图片/文本）
-// 本版不做，登记在案。
+// v58 不做、已登记，3.8.756（第六十五版）补上，见下方预览一节。
 
 /// 安全作用域持有者：外置容器的根 URL 是书签解出的 security-scoped
 /// URL，浏览期间（含进子文件夹的整个过程）必须一直持有访问权——
@@ -1219,9 +1219,10 @@ struct CZFContainerFileBrowserView: View {
     }
 }
 
-/// 单层目录页：文件夹一行点进下一层（同视图递归），文件一行点开
-/// 系统分享。列表用 SwiftUI List（懒加载行），只读一层目录项的
-/// 资源值、不预读任何文件内容；列目录在后台线程做完再回主线程刷。
+/// 单层目录页：文件夹一行点进下一层（同视图递归），文件一行按类
+/// 型分流——图片/文本进站内预览页（3.8.756），其余仍点开系统分享。
+/// 列表用 SwiftUI List（懒加载行），只读一层目录项的资源值、不
+/// 预读任何文件内容；列目录在后台线程做完再回主线程刷。
 struct CZFContainerDirView: View {
     let url: URL
     let title: String
@@ -1254,6 +1255,12 @@ struct CZFContainerDirView: View {
                         } label: {
                             czfRow(for: entry)
                         }
+                    } else if let kind = CZFContainerPreviewKind.previewKind(for: entry.url) {
+                        NavigationLink {
+                            CZFContainerFilePreviewView(url: entry.url, name: entry.name, kind: kind, fileSize: entry.size)
+                        } label: {
+                            czfRow(for: entry)
+                        }
                     } else {
                         Button {
                             shareItem = CZFContainerShareItem(url: entry.url)
@@ -1280,7 +1287,7 @@ struct CZFContainerDirView: View {
 
     private func czfRow(for entry: CZFContainerFileEntry) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: entry.isDirectory ? "folder" : "doc")
+            Image(systemName: czfIconName(for: entry))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
@@ -1290,6 +1297,16 @@ struct CZFContainerDirView: View {
                     .font(.caption)
                     .foregroundStyle(.gray)
             }
+        }
+    }
+
+    // 行图标按类型分：文件夹/图片/文本/其他，认不出的还是通用 doc。
+    private func czfIconName(for entry: CZFContainerFileEntry) -> String {
+        if entry.isDirectory { return "folder" }
+        switch CZFContainerPreviewKind.previewKind(for: entry.url) {
+        case .image: return "photo"
+        case .text: return "doc.text"
+        case nil: return "doc"
         }
     }
 
@@ -1359,8 +1376,9 @@ struct CZFContainerDirView: View {
 
     // 报错分原因说人话（CZFLocalIpaFolderView 扫文件夹同款判法）：
     // 260 = 文件夹不存在（容器还没启动过、数据夹没建出来最常见）；
-    // 257 = 没权限；其余带系统原文。
-    nonisolated private static func czfMessage(for error: NSError) -> String {
+    // 257 = 没权限；其余带系统原文。预览页读文件失败共用同一口径，
+    // 故不设 private（3.8.756）。
+    nonisolated static func czfMessage(for error: NSError) -> String {
         if error.domain == NSCocoaErrorDomain && error.code == 260 {
             return "这个文件夹还不存在（这个 App 可能还没启动过），或已被移动、删除。"
         }
@@ -1368,6 +1386,335 @@ struct CZFContainerDirView: View {
             return "没有权限打开这个文件夹。"
         }
         return "读取文件夹失败：\(error.localizedDescription)"
+    }
+}
+
+// MARK: - 3.8.756（第六十五版）：容器文件站内预览（图片/文本，只读）
+//
+// v58 登记项收口：图片与文本文件点开先在 App 里看，预览页右上角
+// 保留分享按钮（还是原件 URL 走系统 share sheet），其余类型维持
+// v58 的点行直接分享。读取纪律与 v58 一致：全程只读、零写 API；
+// 预览页 push 在浏览器同一导航栈内，浏览器根视图的 CZFContainer-
+// BrowseAccessHolder 在整段浏览（含预览）期间持有安全作用域，退
+// 出浏览器才释放，预览页不另起作用域。坏文件/读失败走 czfMessage
+// 同口径人话提示，不白屏不闪退。
+
+/// 预览分流：只认扩展名（小写比对）。认不出的返回 nil、走分享。
+enum CZFContainerPreviewKind {
+    case image
+    case text
+
+    static func previewKind(for url: URL) -> CZFContainerPreviewKind? {
+        let ext = url.pathExtension.lowercased()
+        if imageExtensions.contains(ext) { return .image }
+        if textExtensions.contains(ext) { return .text }
+        return nil
+    }
+
+    private static let imageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "bmp", "tif", "tiff",
+    ]
+    private static let textExtensions: Set<String> = [
+        "txt", "text", "log", "json", "plist", "xml", "md", "markdown",
+        "csv", "tsv", "html", "htm", "css", "js", "ts", "swift",
+        "c", "h", "m", "mm", "cpp", "hpp", "py", "rb", "sh", "zsh",
+        "yaml", "yml", "toml", "ini", "cfg", "conf", "strings", "entitlements",
+    ]
+}
+
+/// 预览分发页：按类型转到图片页/文本页，两页各自带分享入口。
+struct CZFContainerFilePreviewView: View {
+    let url: URL
+    let name: String
+    let kind: CZFContainerPreviewKind
+    let fileSize: Int64?
+
+    var body: some View {
+        switch kind {
+        case .image:
+            CZFContainerImagePreviewView(url: url, name: name, fileSize: fileSize)
+        case .text:
+            CZFContainerTextPreviewView(url: url, name: name)
+        }
+    }
+}
+
+/// 预览页共用的分享按钮 + share sheet（原件 URL，不拷副本）。
+private struct CZFContainerPreviewShareButton: View {
+    let url: URL
+    @State private var showShare = false
+
+    var body: some View {
+        Button {
+            showShare = true
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+        }
+        .sheet(isPresented: $showShare) {
+            ActivityViewController(activityItems: [url])
+        }
+    }
+}
+
+/// 图片预览：黑底全屏看图，双指捏合缩放、放大后可拖动、双击复位。
+/// 后台线程读原件解码；已知大小超过上限的直接提示走分享，不整读
+/// 进内存硬解（防超大图把宿主顶崩）。
+struct CZFContainerImagePreviewView: View {
+    let url: URL
+    let name: String
+    let fileSize: Int64?
+
+    @State private var image: UIImage?
+    @State private var loading = true
+    @State private var errorText: String?
+    @State private var hasLoaded = false
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    // 图片读取上限 64 MB：容器里正常截图/照片远小于此。
+    private static let czfMaxImageBytes: Int64 = 64 * 1024 * 1024
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if loading {
+                ProgressView()
+                    .tint(.white)
+            } else if let errorText {
+                Text(errorText)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                    .padding()
+            } else if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .offset(offset)
+                    .gesture(SimultaneousGesture(zoomGesture, panGesture))
+                    .onTapGesture(count: 2) { resetZoom() }
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                CZFContainerPreviewShareButton(url: url)
+            }
+        }
+        .onAppear {
+            guard !hasLoaded else { return }
+            hasLoaded = true
+            load()
+        }
+    }
+
+    private var zoomGesture: some Gesture {
+        MagnificationGesture()
+            .onChanged { value in
+                scale = min(max(lastScale * value, 1), 8)
+            }
+            .onEnded { _ in
+                lastScale = scale
+                if scale <= 1 { resetZoom() }
+            }
+    }
+
+    private var panGesture: some Gesture {
+        DragGesture()
+            .onChanged { value in
+                guard scale > 1 else { return }
+                offset = CGSize(width: lastOffset.width + value.translation.width,
+                                height: lastOffset.height + value.translation.height)
+            }
+            .onEnded { _ in
+                lastOffset = offset
+            }
+    }
+
+    private func resetZoom() {
+        scale = 1
+        lastScale = 1
+        offset = .zero
+        lastOffset = .zero
+    }
+
+    private func load() {
+        let fileURL = url
+        let knownSize = fileSize
+        Task.detached(priority: .userInitiated) {
+            let result: Result<UIImage, NSError>
+            if let knownSize, knownSize > Self.czfMaxImageBytes {
+                result = .failure(NSError(domain: "CZFContainerPreview", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "这张图片太大了，在这里打不开。点右上角分享，可以到别的 App 里看。",
+                ]))
+            } else {
+                do {
+                    let data = try Data(contentsOf: fileURL)
+                    if let decoded = UIImage(data: data) {
+                        result = .success(decoded)
+                    } else {
+                        result = .failure(NSError(domain: "CZFContainerPreview", code: 2, userInfo: [
+                            NSLocalizedDescriptionKey: "这个图片文件读不出来（可能已损坏），点右上角分享可以换个 App 试试。",
+                        ]))
+                    }
+                } catch let error as NSError {
+                    result = .failure(error)
+                }
+            }
+            await MainActor.run {
+                loading = false
+                switch result {
+                case .success(let decoded):
+                    image = decoded
+                case .failure(let error):
+                    // 自造的两条提示已是人话、原样显示；系统错误走共用口径。
+                    if error.domain == "CZFContainerPreview" {
+                        errorText = error.localizedDescription
+                    } else {
+                        errorText = CZFContainerDirView.czfMessage(for: error)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 文本预览：等宽字体、可滚动可选中。读取上限 512 KB——用
+/// FileHandle 先探总大小、只读前面一段，超限不整读入内存，顶部
+/// 明说只显示前面一部分。二进制 plist 先用 PropertyListSeriali-
+/// zation 解析再转成 XML 文本展示（不糊二进制乱码）；解析不了、
+/// 也按 UTF-8/UTF-16 解不开的，提示走分享。
+struct CZFContainerTextPreviewView: View {
+    let url: URL
+    let name: String
+
+    @State private var text: String?
+    @State private var truncated = false
+    @State private var loading = true
+    @State private var errorText: String?
+    @State private var hasLoaded = false
+
+    // 文本读取上限 512 KB：日志/配置类文件够看头部，整本大文件
+    // 请走分享。
+    private static let czfMaxTextBytes = 512 * 1024
+
+    var body: some View {
+        Group {
+            if loading {
+                ProgressView()
+            } else if let errorText {
+                Text(errorText)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                    .padding()
+            } else if let text {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if truncated {
+                            Text("文件比较大，这里只显示前面一部分。想看全的，点右上角分享到别的 App 打开。")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        Text(text)
+                            .font(.system(.footnote, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding()
+                }
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                CZFContainerPreviewShareButton(url: url)
+            }
+        }
+        .onAppear {
+            guard !hasLoaded else { return }
+            hasLoaded = true
+            load()
+        }
+    }
+
+    private func load() {
+        let fileURL = url
+        Task.detached(priority: .userInitiated) {
+            let result: Result<(String, Bool), NSError>
+            do {
+                result = .success(try Self.czfReadText(at: fileURL))
+            } catch let error as NSError {
+                result = .failure(error)
+            }
+            await MainActor.run {
+                loading = false
+                switch result {
+                case .success(let (content, isTruncated)):
+                    text = content
+                    truncated = isTruncated
+                case .failure(let error):
+                    if error.domain == "CZFContainerPreview" {
+                        errorText = error.localizedDescription
+                    } else {
+                        errorText = CZFContainerDirView.czfMessage(for: error)
+                    }
+                }
+            }
+        }
+    }
+
+    // 只读前面 czfMaxTextBytes 字节；返回（文本, 是否截断）。
+    nonisolated private static func czfReadText(at fileURL: URL) throws -> (String, Bool) {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        let totalSize = try handle.seekToEnd()
+        try handle.seek(toOffset: 0)
+        let readCount = Int(min(totalSize, UInt64(czfMaxTextBytes)))
+        let data = try handle.read(upToCount: readCount) ?? Data()
+        let isTruncated = totalSize > UInt64(data.count)
+
+        // 二进制 plist：文件头是 bplist，先解析成对象再转 XML 文本。
+        if data.prefix(6) == Data("bplist".utf8) {
+            if let plistText = czfPlistText(from: data) {
+                return (plistText, isTruncated)
+            }
+            throw NSError(domain: "CZFContainerPreview", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "这个 plist 是二进制格式，这里解析不出来。点右上角分享，可以到别的 App 里看。",
+            ])
+        }
+        if let decoded = czfDecodeText(data) {
+            return (decoded, isTruncated)
+        }
+        throw NSError(domain: "CZFContainerPreview", code: 4, userInfo: [
+            NSLocalizedDescriptionKey: "这个文件不是能直接看的文本。点右上角分享，可以到别的 App 里打开。",
+        ])
+    }
+
+    // 二进制 plist → XML 文本。只在内存里转，不落盘。
+    nonisolated private static func czfPlistText(from data: Data) -> String? {
+        guard let object = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              let xmlData = try? PropertyListSerialization.data(fromPropertyList: object, format: .xml, options: 0) else {
+            return nil
+        }
+        return String(data: xmlData, encoding: .utf8)
+    }
+
+    // UTF-8 优先；截断可能把尾部多字节字符切一半，先整段试、
+    // 不行就尾部逐字节回退再试；再不行试 UTF-16（带 BOM 自认）。
+    nonisolated private static func czfDecodeText(_ data: Data) -> String? {
+        if let decoded = String(data: data, encoding: .utf8) {
+            return decoded
+        }
+        for trim in 1...3 where data.count > trim {
+            if let decoded = String(data: data.prefix(data.count - trim), encoding: .utf8) {
+                return decoded
+            }
+        }
+        return String(data: data, encoding: .utf16)
     }
 }
 
