@@ -334,7 +334,7 @@ struct LCAppSettingsView: View {
         }
         .navigationTitle(appInfo.displayName())
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { loadSchedMinSettings(); loadKeepAliveSetting() }
+        .onAppear { loadSchedMinSettings(); loadKeepAliveSetting(); vpnNodeTick += 1 }
         // #17：从后台切回前台时重读一次（别处改了同一批键后本页不再显示旧值）
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             loadSchedMinSettings()
@@ -983,6 +983,21 @@ struct LCAppSettingsView: View {
                 }
                 if CZFVPNManager.isEnabled(for: model.appInfo) {
                     vpnNodeRow
+                    // 功能③第三阶段：这个 App 的分流规则（跟随
+                    // 全局或用自己的一套）。状态文案靠 vpnNodeTick
+                    // 在回到本页时重读（onAppear 里自增，与节点行
+                    // 同一个刷新口径）。
+                    NavigationLink {
+                        CZFVPNAppRouteRulesView(appInfo: model.appInfo)
+                    } label: {
+                        HStack {
+                            LCSettingsIcon(systemName: "arrow.triangle.branch", color: LCThemeColor.accent)
+                            Text("分流规则")
+                            Spacer()
+                            Text(CZFVPNManager.routeRulesUseOwn(for: model.appInfo) ? "用自己的一套" : "跟随全局")
+                                .foregroundStyle(.gray)
+                        }
+                    }
                 }
                 if let stats = CZFVPNManager.proxyStatsText(for: model.appInfo) {
                     Text(stats)

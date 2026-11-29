@@ -1225,8 +1225,6 @@ private struct CZFVPNNodeLabel: View {
 struct CZFVPNRouteRulesView: View {
     @State private var rules: [CZFUserRouteRule] = CZFVPNManager.storedRouteRules()
     @State private var rulesEnabled = CZFVPNManager.routeRulesEnabled
-    @State private var editingIndex: Int? = nil
-    @State private var showEditor = false
 
     var body: some View {
         Form {
@@ -1243,40 +1241,103 @@ struct CZFVPNRouteRulesView: View {
             } footer: {
                 Text("开启后，命中的域名按规则走；没命中的照旧走当前节点。对全部协议的节点都生效。规则在核心启动时读取：改完把核心停掉再打开一次才生效。")
             }
-            Section {
-                if rules.isEmpty {
-                    Text("还没有规则。点下面「加一条规则」，比如把某个域名设成直连，就不用绕节点了。")
-                        .font(.footnote)
-                        .foregroundStyle(.gray)
-                }
-                ForEach(rules.indices, id: \.self) { i in
-                    Button {
-                        editingIndex = i
-                        showEditor = true
-                    } label: {
-                        ruleRow(rules[i])
-                    }
-                    .buttonStyle(.plain)
-                }
-                .onDelete { offsets in
-                    rules.remove(atOffsets: offsets)
-                    CZFVPNManager.saveRouteRules(rules)
-                }
-                .onMove { from, to in
-                    rules.move(fromOffsets: from, toOffset: to)
-                    CZFVPNManager.saveRouteRules(rules)
-                }
-                Button("加一条规则") {
-                    editingIndex = nil
-                    showEditor = true
-                }
-            } header: {
-                Text("规则（从上往下匹配，先命中先算）")
+            CZFVPNRouteRuleListSection(rules: $rules) {
+                CZFVPNManager.saveRouteRules(rules)
             }
         }
         .navigationTitle("分流规则")
         .toolbar {
             EditButton()
+        }
+    }
+}
+
+/// 功能③第三阶段：单个 App 的分流规则页。模式二选一——跟随
+/// 全局（默认）或用自己的一套；选后者才出现自己的规则列表，
+/// 列表与编辑器直接复用全局页的组件（CZFVPNRouteRuleListSection
+/// + CZFVPNRouteRuleEditorView），只是存取换成这个 App 的键。
+struct CZFVPNAppRouteRulesView: View {
+    private let appInfo: LCAppInfo
+    @State private var useOwn: Bool
+    @State private var rules: [CZFUserRouteRule]
+
+    init(appInfo: LCAppInfo) {
+        self.appInfo = appInfo
+        _useOwn = State(initialValue: CZFVPNManager.routeRulesUseOwn(for: appInfo))
+        _rules = State(initialValue: CZFVPNManager.storedRouteRules(for: appInfo))
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("规则来源", selection: $useOwn) {
+                    Text("跟随全局").tag(false)
+                    Text("用自己的一套").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: useOwn) { newValue in
+                    CZFVPNManager.setRouteRulesUseOwn(newValue, for: appInfo)
+                }
+                if useOwn && CZFVPNManager.routeRulesStartFellBack {
+                    Text("上次启动核心时规则没能生效，已先按全部走节点启动。改动任意一条规则、把核心停掉再开一次，会重新试一次。")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            } footer: {
+                Text("「跟随全局」用 VPN 设置里的全局分流规则；「用自己的一套」时只认下面这套，全局开关和全局规则都不看。规则在核心启动时读取：改完把核心停掉再打开一次（或重开这个 App）才生效。")
+            }
+            if useOwn {
+                CZFVPNRouteRuleListSection(rules: $rules) {
+                    CZFVPNManager.saveRouteRules(rules, for: appInfo)
+                }
+            }
+        }
+        .navigationTitle("分流规则")
+        .toolbar {
+            EditButton()
+        }
+    }
+}
+
+/// 规则列表段（全局页与每 App 页共用）：空态、逐行点改、左滑
+/// 删、拖动排序、加一条，改完回调 onChange 落盘——存哪套由
+/// 调用方决定，本组件只管列表本身。
+struct CZFVPNRouteRuleListSection: View {
+    @Binding var rules: [CZFUserRouteRule]
+    var onChange: () -> Void
+    @State private var editingIndex: Int? = nil
+    @State private var showEditor = false
+
+    var body: some View {
+        Section {
+            if rules.isEmpty {
+                Text("还没有规则。点下面「加一条规则」，比如把某个域名设成直连，就不用绕节点了。")
+                    .font(.footnote)
+                    .foregroundStyle(.gray)
+            }
+            ForEach(rules.indices, id: \.self) { i in
+                Button {
+                    editingIndex = i
+                    showEditor = true
+                } label: {
+                    CZFVPNRouteRuleRow(rule: rules[i])
+                }
+                .buttonStyle(.plain)
+            }
+            .onDelete { offsets in
+                rules.remove(atOffsets: offsets)
+                onChange()
+            }
+            .onMove { from, to in
+                rules.move(fromOffsets: from, toOffset: to)
+                onChange()
+            }
+            Button("加一条规则") {
+                editingIndex = nil
+                showEditor = true
+            }
+        } header: {
+            Text("规则（从上往下匹配，先命中先算）")
         }
         .sheet(isPresented: $showEditor) {
             CZFVPNRouteRuleEditorView(initial: editingIndex.map { rules[$0] }) { saved in
@@ -1285,12 +1346,17 @@ struct CZFVPNRouteRulesView: View {
                 } else {
                     rules.append(saved)
                 }
-                CZFVPNManager.saveRouteRules(rules)
+                onChange()
             }
         }
     }
+}
 
-    private func ruleRow(_ rule: CZFUserRouteRule) -> some View {
+/// 单条规则的行展示（域名 + 匹配说明 + 动作）。
+struct CZFVPNRouteRuleRow: View {
+    let rule: CZFUserRouteRule
+
+    var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(rule.domain)

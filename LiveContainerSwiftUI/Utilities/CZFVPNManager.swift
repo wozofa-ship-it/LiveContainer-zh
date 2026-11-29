@@ -831,8 +831,10 @@ public final class CZFVPNManager {
     /// 读时逐条转模型，字段缺失或枚举值不认的条目跳过，不让
     /// 一条坏数据毁掉整表。这里不清洗域名——清洗口径只在
     /// CZFRouteRuleSupport 一处，生成配置时统一过。
-    public static func storedRouteRules() -> [CZFUserRouteRule] {
-        let raw = UserDefaults.standard.array(forKey: routeRulesKey) as? [[String: String]] ?? []
+    /// 规则表落盘格式的编/解码：全局一套与每 App 一套（第三
+    /// 阶段）共用同一份格式（[[String: String]]，字段 domain/
+    /// match/action），解码时字段缺失或枚举值不认的条目跳过。
+    private static func decodeRouteRules(_ raw: [[String: String]]) -> [CZFUserRouteRule] {
         return raw.compactMap { dict in
             guard let domain = dict["domain"], !domain.isEmpty,
                   let match = CZFUserRouteRule.Match(rawValue: dict["match"] ?? ""),
@@ -842,11 +844,28 @@ public final class CZFVPNManager {
         }
     }
 
-    public static func saveRouteRules(_ rules: [CZFUserRouteRule]) {
-        let raw: [[String: String]] = rules.map {
+    private static func encodeRouteRules(_ rules: [CZFUserRouteRule]) -> [[String: String]] {
+        return rules.map {
             ["domain": $0.domain, "match": $0.match.rawValue, "action": $0.action.rawValue]
         }
-        UserDefaults.standard.set(raw, forKey: routeRulesKey)
+    }
+
+    /// 生成配置前的统一清洗：逐条过 CZFRouteRuleSupport，
+    /// 清洗不过的丢弃、域名换成清洗后的值。全局与每 App 共用。
+    private static func sanitizedRouteRules(_ rules: [CZFUserRouteRule]) -> [CZFUserRouteRule] {
+        return rules.compactMap { rule in
+            guard let domain = CZFRouteRuleSupport.sanitizedDomain(rule.domain) else { return nil }
+            return CZFUserRouteRule(domain: domain, match: rule.match, action: rule.action)
+        }
+    }
+
+    public static func storedRouteRules() -> [CZFUserRouteRule] {
+        let raw = UserDefaults.standard.array(forKey: routeRulesKey) as? [[String: String]] ?? []
+        return decodeRouteRules(raw)
+    }
+
+    public static func saveRouteRules(_ rules: [CZFUserRouteRule]) {
+        UserDefaults.standard.set(encodeRouteRules(rules), forKey: routeRulesKey)
         // 配置变了就刷设置备份（与别名同款）。
         shared.refreshSettingsBackup()
     }
@@ -856,10 +875,73 @@ public final class CZFVPNManager {
     /// sing-box 缓存指纹共用这一份口径，全仓只此一处。
     public static func routeRulesForConfig() -> [CZFUserRouteRule] {
         guard routeRulesEnabled else { return [] }
-        return storedRouteRules().compactMap { rule in
-            guard let domain = CZFRouteRuleSupport.sanitizedDomain(rule.domain) else { return nil }
-            return CZFUserRouteRule(domain: domain, match: rule.match, action: rule.action)
+        return sanitizedRouteRules(storedRouteRules())
+    }
+
+    // 功能③第三阶段：每 App 独立规则集。键与每 App 节点指定
+    // 同一套惯例——前缀 + 实例稳定键（relativeBundlePath，取不
+    // 到回落 bundleId），经 czfKey 拼（带旧 bid 键迁移）。模式
+    // 键存 "own" 表示用自己的一套，缺省（无键）= 跟随全局，
+    // 老用户行为零变化；切回跟随时只删模式键，自己的规则表
+    // 原样留着，再切回来还在。
+    private static let routeRulesModeKeyPrefix = "CZFVPNRouteRulesMode-"
+    private static let routeRulesAppKeyPrefix = "CZFVPNRouteRulesApp-"
+
+    public static func routeRulesUseOwn(for appInfo: LCAppInfo) -> Bool {
+        guard let key = czfKey(routeRulesModeKeyPrefix, for: appInfo) else { return false }
+        return UserDefaults.standard.string(forKey: key) == "own"
+    }
+
+    public static func setRouteRulesUseOwn(_ own: Bool, for appInfo: LCAppInfo) {
+        guard let key = czfKey(routeRulesModeKeyPrefix, for: appInfo) else { return }
+        if own {
+            UserDefaults.standard.set("own", forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
         }
+        // L143-1：配置变了就刷设置备份。
+        shared.refreshSettingsBackup()
+    }
+
+    public static func storedRouteRules(for appInfo: LCAppInfo) -> [CZFUserRouteRule] {
+        guard let key = czfKey(routeRulesAppKeyPrefix, for: appInfo) else { return [] }
+        let raw = UserDefaults.standard.array(forKey: key) as? [[String: String]] ?? []
+        return decodeRouteRules(raw)
+    }
+
+    public static func saveRouteRules(_ rules: [CZFUserRouteRule], for appInfo: LCAppInfo) {
+        guard let key = czfKey(routeRulesAppKeyPrefix, for: appInfo) else { return }
+        UserDefaults.standard.set(encodeRouteRules(rules), forKey: key)
+        // L143-1：配置变了就刷设置备份。
+        shared.refreshSettingsBackup()
+    }
+
+    /// 核心启动时实际生效的规则——功能③第三阶段的决策点，
+    /// 全仓只此一处：归属 App 选了「用自己的一套」→ 它自己的
+    /// 规则表（清洗后；总开关语义并入模式，不看全局开关）；
+    /// 其余（跟随全局 / 无归属 App 的启动）→ 全局口径
+    /// routeRulesForConfig()，与第三阶段之前逐字相同。
+    /// 本函数在 start() 持 vpnCoreLock 时调用：稳定键只能由
+    /// relativeBundlePath（扫描时写死的存储属性，任意线程可
+    /// 读）与调用方锁外取好传入的 ownerBid 拼，绝不走 czfKey
+    /// （它回落时会调 czfBundleId、可能 main.sync，与 L75/L93
+    /// 的锁约束同一条）。UI 侧读写走 czfKey 的版本，拼出的键
+    /// 与这里一致（同为 relativeBundlePath 优先、bid 兜底）。
+    public static func routeRulesForConfig(ownerAppInfo: LCAppInfo?, ownerBid: String?) -> [CZFUserRouteRule] {
+        guard let appInfo = ownerAppInfo else { return routeRulesForConfig() }
+        let stable: String?
+        if let path = appInfo.relativeBundlePath, !path.isEmpty {
+            stable = path
+        } else if let bid = ownerBid, !bid.isEmpty {
+            stable = bid
+        } else {
+            stable = nil
+        }
+        guard let stable,
+              UserDefaults.standard.string(forKey: routeRulesModeKeyPrefix + stable) == "own"
+        else { return routeRulesForConfig() }
+        let raw = UserDefaults.standard.array(forKey: routeRulesAppKeyPrefix + stable) as? [[String: String]] ?? []
+        return sanitizedRouteRules(decodeRouteRules(raw))
     }
 
     /// 上次带规则启动失败、已回落到不带规则配置的标记（只存
@@ -1226,11 +1308,18 @@ public final class CZFVPNManager {
         if let key = czfKey(enabledKeyPrefix, for: appInfo) { defaults.removeObject(forKey: key) }
         if let key = czfKey(nodeOverrideKeyPrefix, for: appInfo) { defaults.removeObject(forKey: key) }
         if let key = czfKey(followGlobalKeyPrefix, for: appInfo) { defaults.removeObject(forKey: key) }
+        // 功能③第三阶段补：每 App 分流规则的两枚键（模式/规则
+        // 表）同清，不然删 App 后规则残留、同路径重装会把旧
+        // 规则认回来（与 L585-A2 钉死键残留同款毛病）。
+        if let key = czfKey(routeRulesModeKeyPrefix, for: appInfo) { defaults.removeObject(forKey: key) }
+        if let key = czfKey(routeRulesAppKeyPrefix, for: appInfo) { defaults.removeObject(forKey: key) }
         if let bid = czfBundleId(for: appInfo), !bid.isEmpty,
            bid != appInfo.relativeBundlePath {
             defaults.removeObject(forKey: enabledKeyPrefix + bid)
             defaults.removeObject(forKey: nodeOverrideKeyPrefix + bid)
             defaults.removeObject(forKey: followGlobalKeyPrefix + bid)
+            defaults.removeObject(forKey: routeRulesModeKeyPrefix + bid)
+            defaults.removeObject(forKey: routeRulesAppKeyPrefix + bid)
         }
         shared.refreshSettingsBackup()
     }
@@ -1998,11 +2087,17 @@ public final class CZFVPNManager {
             return false
         }
 
+        // 功能③第三阶段：这次启动实际生效的分流规则在分流前
+        // 算好——归属 App 选了「用自己的一套」用它自己的，其余
+        // 走全局口径；两核共用同一份。无归属/跟随全局时它就是
+        // routeRulesForConfig() 本人，与第三阶段之前逐字相同。
+        let effectiveRules = Self.routeRulesForConfig(ownerAppInfo: ownerAppInfo, ownerBid: ownerBid)
+
         // TUIC-only 分流：tuic 走 sing-box，其余走 245 原有
         // Xray 转换与启动（原样不动）。分流前已停掉旧核心
         // （先停后起，同一时刻只活一个核心，端口复用）。
         if CZFSingBoxRouting.coreKind(for: link) == .singBox {
-            let ok = startSingBox(withLink: link)
+            let ok = startSingBox(withLink: link, userRules: effectiveRules)
             if ok {
                 coreWasRunning = wasRunningFlag
                 // 3.8.562（L93）：起成功当场认领（同锁下，后面
@@ -2055,7 +2150,9 @@ public final class CZFVPNManager {
         // Xray 侧没有配置缓存（每次启动都重新转换 + 组装），
         // 规则变更天然在下次启动生效，不需要 sing-box 侧那种
         // 缓存指纹。
-        let userRules = Self.routeRulesForConfig()
+        // userRules 是分流前算好的实际生效规则（功能③第三阶段
+        // 决策点，见 coreKind 分流上方），本处不再另取全局口径。
+        let userRules = effectiveRules
         let catchAllRule: [String: Any] = ["type": "field", "inboundTag": ["socks-in", "http-in"], "outboundTag": "node"]
         func buildConfig(extraRules: [[String: Any]]) -> [String: Any] {
             [
@@ -2160,7 +2257,7 @@ public final class CZFVPNManager {
     // 插件读到 CZFProxyStrict 标记仍断网不直连（fail-closed），
     // 跟随全局的 App 维持既有 fail-open——失败本身绝不
     // 偷偷改成直连或改标记。
-    private func startSingBox(withLink link: String) -> Bool {
+    private func startSingBox(withLink link: String, userRules: [CZFUserRouteRule]) -> Bool {
         // 3.8.635（发热 H1）：起核前轮转 sing-box.log（>1MB → .1，
         // 只留 1 份旧的）——旧核心已停、文件没人写着，挪走安全；
         // 与 Xray 路的 error.log 轮转同款。
@@ -2173,7 +2270,8 @@ public final class CZFVPNManager {
         // 才拼进配置）。指纹 = 清洗后规则的序列化，进缓存键：
         // 规则变了指纹对不上、重走生成 + 全量校验；关或无规则
         // 时指纹为空串、配置与从前逐字相同，缓存行为不变。
-        let userRules = Self.routeRulesForConfig()
+        // 第三阶段起 userRules 由 start() 按归属 App 决策后传入
+        // （实际生效的那套），指纹自然跟着生效规则走。
         let rulesKey = userRules.map { "\($0.domain)|\($0.match.rawValue)|\($0.action.rawValue)" }.joined(separator: ";")
         let config: String
         let skipCheck: Bool
