@@ -139,6 +139,8 @@ struct LCSettingsView: View {
     @State private var czfShowAuthorSheet = false
     @State private var czfVersionTapCount = 0
     @State private var czfVersionTapWorkItem: DispatchWorkItem?
+    // 第十五版：日志导出的待分享文件（非 nil 时弹系统分享表）。
+    @State private var czfLogExportURL: URL?
     private func startUpdateCheck() {
         guard !updateChecking else { return }
         updateChecking = true
@@ -463,7 +465,7 @@ struct LCSettingsView: View {
             && !czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification")
             && !czfSettingsSectionMatches("存储管理 数据管理 存储 数据 备份 恢复 定时备份 选择备份 backup storage")
             && !czfSettingsSectionMatches("后台保活 保活 白名单")
-            && !czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接 错误 对照 排查 报错")
+            && !czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接 错误 对照 排查 报错 日志")
             && !czfSettingsSectionMatches("开发者模式 注入 JIT 调试器 证书 导出")
     }
 
@@ -481,7 +483,7 @@ struct LCSettingsView: View {
         if czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification") { notificationSection }
         if czfSettingsSectionMatches("存储管理 数据管理 存储 数据 备份 恢复 定时备份 选择备份 backup storage") { storageSection }
         if czfSettingsSectionMatches("后台保活 保活 白名单") { keepAliveSection }
-        if czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接 错误 对照 排查 报错") { aboutSection }
+        if czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接 错误 对照 排查 报错 日志") { aboutSection }
         if czfSettingsSectionMatches("开发者模式 注入 JIT 调试器 证书 导出") { developerSection }
         // 3.8.694（B1）：12 区全不匹配时补空态文案，只加显示，
         // 不动各区内容与过滤门；保活区尤其只显隐（H-1 不动）。
@@ -1029,6 +1031,31 @@ struct LCSettingsView: View {
                     Text("错误对照与自助排查")
                 }
             }
+            // 第十五版：关于分组末尾再追加一行「导出日志」
+            // （借鉴 TreeNB 排障体验第二项）。LCLogExporter 只读
+            // 汇集已落盘日志拼成文本文件，走系统分享发出来定位
+            // 问题；分享文件在活动真正结束后才删（L27 口径，
+            // 走 ActivityViewController 的 completion）。只加
+            // 入口，不动上面任何现有行的顺序与构成。
+            Button {
+                czfLogExportURL = LCLogExporter.makeExportFile()
+            } label: {
+                HStack {
+                    LCSettingsIcon(systemName: "square.and.arrow.up", color: LCThemeColor.accent)
+                    Text("导出日志")
+                }
+            }
+            .sheet(isPresented: Binding(get: { czfLogExportURL != nil }, set: { if !$0 { czfLogExportURL = nil } })) {
+                if let exportURL = czfLogExportURL {
+                    ActivityViewController(activityItems: [exportURL]) { _, _, _, _ in
+                        try? FileManager.default.removeItem(at: exportURL)
+                        czfLogExportURL = nil
+                    }
+                }
+            }
+            Text("把运行日志汇成一个文件发出来，方便定位问题。日志里可能含源地址等信息（密码、token 已自动抹掉），请只发给信任的人。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         } header: {
             Text("lc.settings.about".loc)
         } footer: {

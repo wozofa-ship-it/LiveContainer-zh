@@ -24,6 +24,9 @@ import SwiftUI
 
 struct LCErrorGuideView: View {
 
+    // 第十五版：日志导出的待分享文件（非 nil 时弹系统分享表）。
+    @State private var czfLogExportURL: URL?
+
     private struct Entry: Identifiable {
         let id = UUID()
         /// 现象 / 报错原文（与 App 里实际显示的文案一致）
@@ -200,7 +203,32 @@ struct LCErrorGuideView: View {
                     }
                 }
             }
+            // 第十五版：页尾追加一段「导出日志」入口（借鉴 TreeNB
+            // 排障体验第二项，只加入口行，不改上面任何条目内容）。
+            // LCLogExporter 只读汇集已落盘日志拼成文本文件走系统
+            // 分享；分享文件在活动真正结束后才删（L27 口径）。
+            Section(header: Text("还是解决不了")) {
+                Button {
+                    czfLogExportURL = LCLogExporter.makeExportFile()
+                } label: {
+                    HStack {
+                        Image(systemName: "square.and.arrow.up")
+                        Text("导出日志")
+                    }
+                }
+                Text("把运行日志汇成一个文件发出来，方便定位问题。日志里可能含源地址等信息（密码、token 已自动抹掉），请只发给信任的人。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .navigationTitle("错误对照与自助排查")
+        .sheet(isPresented: Binding(get: { czfLogExportURL != nil }, set: { if !$0 { czfLogExportURL = nil } })) {
+            if let exportURL = czfLogExportURL {
+                ActivityViewController(activityItems: [exportURL]) { _, _, _, _ in
+                    try? FileManager.default.removeItem(at: exportURL)
+                    czfLogExportURL = nil
+                }
+            }
+        }
     }
 }
