@@ -768,6 +768,21 @@ struct LCSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            } else {
+                // 第二十八版（兼容性）：低系统上这一行原来整行
+                // 消失，用户以为多任务功能丢了；同位置改显说明
+                // 行（与本段其他行同款式：图标 + 标题 + 行下小
+                // 字），系统版本取本机真实值动态拼、不写死。
+                // 只加呈现，16.1 门控与功能判定一字不动。
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        LCSettingsIcon(systemName: "rectangle.stack", color: .gray)
+                        Text("lc.appBanner.multitask".loc)
+                    }
+                    Text("多任务需要 iOS 16.1 及以上系统，当前系统为 iOS \(UIDevice.current.systemVersion)，本机暂不可用")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
             // 3.8.690（F3）：搜索时强制展开——要搜的 5 个开关都在这
             // 个折叠组里，组不展开搜到了也看不见；有查询字时 get
