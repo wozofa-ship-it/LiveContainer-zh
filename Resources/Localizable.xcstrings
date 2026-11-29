@@ -35630,6 +35630,52 @@
         }
       }
     },
+    "The app you tried to install is encrypted. Please provide decrypted app.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app you tried to install is encrypted. Please provide decrypted app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 App 是加密的（App Store 原包），装不了，请换解密后的 IPA 再装"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個 App 是加密的（App Store 原包），裝不了，請換解密後的 IPA 再裝"
+          }
+        }
+      }
+    },
+    "Info.plist not found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Info.plist not found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到 Info.plist，这个 IPA 不完整，请重新下载"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到 Info.plist，這個 IPA 不完整，請重新下載"
+          }
+        }
+      }
+    },
     "Help": {
       "extractionState": "manual",
       "localizations": {
