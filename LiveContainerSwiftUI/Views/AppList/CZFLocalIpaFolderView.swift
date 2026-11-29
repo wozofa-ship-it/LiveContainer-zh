@@ -924,6 +924,15 @@ struct CZFInlineIpaFolderSection: View {
     }
 }
 
+// 3.8.739（第十三版修复）：文件夹格子整体宽度上报键——只有
+// CZFInlineIpaFolderGrid 的 LazyVGrid 背景在写，格子层读。
+private struct CZFFolderGridWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 // 内嵌区格子：自带 CZFLocalIpaFolderModel，出现即扫。
 // 用实格子（VStack + HStack 按 4 列切行，全量渲染），不用
 // LazyVGrid——嵌在 App 页 ScrollView 的 VStack 里，懒格子
@@ -979,6 +988,20 @@ struct CZFInlineIpaFolderGrid: View {
     // 跟着变，永远对齐。
     @AppStorage("CZFAppGridColumns") private var czfAppGridColumns = 5
     private var czfColCount: Int { max(3, min(6, czfAppGridColumns)) }
+
+    // 3.8.739（第十三版修复）：格子宽在这一层算死再传给格子——
+    // 实测宽由 LazyVGrid 背景的 GeometryReader 报上来（量的是格子
+    // 整体框宽，由父级 ScrollView 定死、不受格子内容影响，无反馈
+    // 放大）；没量到前用屏宽估算（源页给本节 .padding() 左右各
+    // 16）。格子内部从此不许再读 GeometryReader 提案算尺寸（旧
+    // 写法滑动重算、越滑越大，见 CZFLocalIpaGridCell 注释）。
+    @State private var czfMeasuredGridWidth: CGFloat = 0
+    private var czfGridWidth: CGFloat {
+        czfMeasuredGridWidth > 0 ? czfMeasuredGridWidth : UIScreen.main.bounds.width - 32
+    }
+    private var czfCellWidth: CGFloat {
+        (czfGridWidth - CGFloat(czfColCount - 1) * 16) / CGFloat(czfColCount)
+    }
 
     // 3.8.604（O-18）：已装查找表在父级一次算好，传给格子
     // （见 CZFInstalledLookup）。sharedModel 来自 App 页同层
@@ -1232,6 +1255,8 @@ struct CZFInlineIpaFolderGrid: View {
                                     // 一致（onTap 必须留在最后）。
                                     czfBatchMode: czfBatchMode,
                                     czfIsSelected: czfSelectedIDs.contains(item.id),
+                                    // 3.8.739（第十三版修复）：格子宽算死传入。
+                                    czfCellWidth: czfCellWidth,
                                     onTap: {
                                         if czfBatchMode {
                                             czfToggleSelection(item)
@@ -1242,6 +1267,17 @@ struct CZFInlineIpaFolderGrid: View {
                                 )
                                 .onAppear { model.loadDetailIfNeeded(for: item) }
                             }
+                        }
+                        // 3.8.739（第十三版修复）：量格子整体宽报给
+                        // czfCellWidth——背景 GeometryReader 量的是格子
+                        // 自己的框宽（父级定死），不读格子内容，与旧
+                        // 格子内读提案的反馈放大无关。
+                        .background(GeometryReader { geo in
+                            Color.clear
+                                .preference(key: CZFFolderGridWidthKey.self, value: geo.size.width)
+                        })
+                        .onPreferenceChange(CZFFolderGridWidthKey.self) { width in
+                            if width > 0 { czfMeasuredGridWidth = width }
                         }
                     }
                     // 3.8.662（F2）：批量底栏——分享 / 安装 / 删除（计数是
@@ -1454,6 +1490,10 @@ struct CZFLocalIpaGridCell: View {
     // onTap 前面，onTap 必须留在最后（trailing closure 绑定）。
     var czfBatchMode = false
     var czfIsSelected = false
+    // 3.8.739（第十三版修复）：格子宽由父格子层按列数算死后传
+    // 进来，格子内不再读 GeometryReader 提案——旧写法滑动时按
+    // 当次提案重算图标边长，越滑越大且压字（见 body 内注释）。
+    var czfCellWidth: CGFloat = 0
     var onTap: () -> Void
 
     // 3.8.444：已安装标记（用户 13:51 令“不知道哪个安装了
@@ -1502,29 +1542,41 @@ struct CZFLocalIpaGridCell: View {
         }
     }
 
+    // 3.8.739（第十三版修复）：图标边长 = 定死格子宽 × 系数，
+    // 与旧公式同口径（最小 44、不超格子宽），但输入是父级算死
+    // 的 czfCellWidth，任何一帧算出来都是同一个值。
+    private var czfIconSide: CGFloat {
+        min(max(czfCellWidth * czfIconFactor, 44), czfCellWidth)
+    }
+
     var body: some View {
         VStack(spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                GeometryReader { geo in
-                    let side = min(max(geo.size.width * czfIconFactor, 44), geo.size.width)
-                    Group {
-                        if let icon = item.icon {
-                            IconImageView(icon: icon)
-                        } else {
-                            Image(systemName: "app.badge")
-                                .font(.system(size: 28))
-                                .foregroundStyle(.secondary)
-                        }
+                // 3.8.739（第十三版修复）：固定尺寸布局——旧写法
+                // GeometryReader 读当次提案算边长、再 .position 钉
+                // 回 reader 帧，格子实测尺寸直接回声提案；本格子
+                // 嵌在外层 ScrollView 的 LazyVGrid 里，滑动重建时
+                // 提案忽大忽小、行高只涨不跌，图标越滑越大、溢出
+                // 图标区压住名字/版本行。现边长是定死格子宽的纯
+                // 函数（czfIconSide），外层再套一层定死的正方形框
+                //（与旧 aspectRatio(1) 的占位同尺寸），图标在框内
+                // 靠 frame 默认居中，滑动前后恒定。
+                Group {
+                    if let icon = item.icon {
+                        IconImageView(icon: icon)
+                    } else {
+                        Image(systemName: "app.badge")
+                            .font(.system(size: 28))
+                            .foregroundStyle(.secondary)
                     }
-                    .frame(width: side, height: side)
-                    // App #17：灰底挂到定好宽高的外层 frame 上，
-                    // 整格灰色占位，不再只贴在 glyph 大小的 Image 上。
-                    .background(Color(.secondarySystemBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
-                .aspectRatio(1, contentMode: .fit)
+                .frame(width: czfIconSide, height: czfIconSide)
+                // App #17：灰底挂到定好宽高的外层 frame 上，
+                // 整格灰色占位，不再只贴在 glyph 大小的 Image 上。
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
+                .frame(width: czfCellWidth, height: czfCellWidth)
                 if czfHasUpdate {
                     // 有新版角标（3.8.660 F1）——与源页网格同口径：
                     // 有更新就说明已装，红色下箭头代替绿勾（不叠两层）。
