@@ -141,12 +141,12 @@ public enum CZFSingBoxRouting {
     }
 }
 
-// MARK: - 用户分流规则（功能③第一阶段）
+// MARK: - 用户分流规则（功能③）
 
 /// 用户自定义分流规则一条：域名 + 匹配方式 + 动作。存储与编辑在
-/// 宿主侧（CZFVPNManager 落 UserDefaults、设置页编辑），本文件只
-/// 负责清洗与拼进 sing-box 配置——保持本文件纯函数口径：不读
-/// UserDefaults、不碰文件、不联网。
+/// 宿主侧（CZFVPNManager 落 UserDefaults、设置页编辑），本文件
+/// 负责清洗、拼进 sing-box 配置与翻译成 Xray 路由规则——保持
+/// 本文件纯函数口径：不读 UserDefaults、不碰文件、不联网。
 public struct CZFUserRouteRule: Equatable {
     public enum Match: String {
         case exact   // 只匹配这个域名本身 → sing-box domain
@@ -197,6 +197,42 @@ public enum CZFRouteRuleSupport {
         }
         if allNumeric { return nil }
         return d
+    }
+
+    /// 把用户分流规则翻成 Xray 路由规则（功能③第二阶段，Xray
+    /// 一核接入）。数组顺序与 sing-box 侧完全一致：与存储同序，
+    /// Xray 从上往下先命中先算，调用方把这批规则排在原有的
+    /// inboundTag → node 兜底规则之前。逐条再清洗一次（与
+    /// singBoxRouteRules 同款防御纵深：脏条目在这里丢弃，绝不
+    /// 进配置）；清洗后一条不剩时返回空数组，调用方据此生成
+    /// 与现状逐字相同的配置。域名语法按 Xray 官方语义：exact
+    /// → "full:域名"（只匹配该域名本身）；suffix → "domain:域名"
+    /// （匹配该域名及其全部子域名）；无前缀的裸域名是子串匹配，
+    /// 绝不用。动作映射到 CZFVPNManager 的 Xray 配置里恒存在的
+    /// 三个出站 tag：proxy → "node"（转换出的节点出站，启动时
+    /// 钉死此 tag）、direct → "direct"（freedom）、block →
+    /// "block"（blackhole）——三个出站是硬编码恒在的，不需要
+    /// 按需补。规则不带 inboundTag：Xray 配置里只有 socks-in /
+    /// http-in 两个入站，域名规则对全部入站流量生效，与
+    /// sing-box 侧（规则挂在 route 层、不分入站）同口径。
+    public static func xrayRoutingRules(from userRules: [CZFUserRouteRule]) -> [[String: Any]] {
+        var rules: [[String: Any]] = []
+        for rule in userRules {
+            guard let domain = sanitizedDomain(rule.domain) else { continue }
+            let pattern: String
+            switch rule.match {
+            case .exact: pattern = "full:\(domain)"
+            case .suffix: pattern = "domain:\(domain)"
+            }
+            let tag: String
+            switch rule.action {
+            case .proxy: tag = "node"
+            case .direct: tag = "direct"
+            case .block: tag = "block"
+            }
+            rules.append(["type": "field", "domain": [pattern], "outboundTag": tag])
+        }
+        return rules
     }
 }
 

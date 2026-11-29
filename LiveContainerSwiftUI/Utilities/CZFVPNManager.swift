@@ -810,13 +810,13 @@ public final class CZFVPNManager {
         shared.refreshSettingsBackup()
     }
 
-    // 分流规则（功能③第一阶段）：全局一套，UserDefaults 存储，
-    // 与节点/别名同惯例。规则只拼进 sing-box 配置（tuic /
-    // hysteria2 节点），Xray 一核第二阶段再接。
+    // 分流规则（功能③）：全局一套，UserDefaults 存储，与
+    // 节点/别名同惯例。规则拼进两核配置：sing-box（tuic /
+    // hysteria2 节点，第一阶段）与 Xray（其余协议，第二阶段）。
     public static let routeRulesEnabledKey = "CZFVPNRouteRulesEnabled"
     private static let routeRulesKey = "CZFVPNRouteRules"
 
-    /// 分流规则总开关（默认关；关时生成的 sing-box 配置与从前
+    /// 分流规则总开关（默认关；关时生成的两核配置与从前
     /// 逐字相同）。setter 与别名同款：配置变了刷设置备份。
     public static var routeRulesEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: routeRulesEnabledKey) }
@@ -852,8 +852,8 @@ public final class CZFVPNManager {
     }
 
     /// 生成配置实际用的规则：总开关关 → 空；开 → 存储规则逐条
-    /// 清洗，清洗不过的丢弃、域名换成清洗后的值。startSingBox
-    /// 与缓存指纹共用这一份口径，全仓只此一处。
+    /// 清洗，清洗不过的丢弃、域名换成清洗后的值。两核启动与
+    /// sing-box 缓存指纹共用这一份口径，全仓只此一处。
     public static func routeRulesForConfig() -> [CZFUserRouteRule] {
         guard routeRulesEnabled else { return [] }
         return storedRouteRules().compactMap { rule in
@@ -2047,7 +2047,18 @@ public final class CZFVPNManager {
         // 量小但无上限，起核前（旧核心已停、文件没人写着）挪走安全。
         Self.czfRotateLogIfNeeded(Self.xrayErrorLogURL)
 
-        let config: [String: Any] = [
+        // 功能③第二阶段：用户分流规则拼进 Xray 路由。用户规则
+        // 排在原有兜底规则之前（Xray 从上往下先命中先算，与
+        // sing-box 侧同序）；关或无规则时翻译结果为空数组，
+        // rules 与从前逐字相同。配置组装抽成本地函数：回落时
+        // 要按不带规则再组一份，除 rules 外两份配置完全同源。
+        // Xray 侧没有配置缓存（每次启动都重新转换 + 组装），
+        // 规则变更天然在下次启动生效，不需要 sing-box 侧那种
+        // 缓存指纹。
+        let userRules = Self.routeRulesForConfig()
+        let catchAllRule: [String: Any] = ["type": "field", "inboundTag": ["socks-in", "http-in"], "outboundTag": "node"]
+        func buildConfig(extraRules: [[String: Any]]) -> [String: Any] {
+            [
             // O-7：落盘 error 到 Documents/xray/（原来
             // 只 warning 且不写文件，节点断流时无据可查）。
             // 2026-11-24（发热 H-5）：loglevel info → warning，
@@ -2085,7 +2096,7 @@ public final class CZFVPNManager {
             ],
             "routing": [
                 "domainStrategy": "IPIfNonMatch",
-                "rules": [["type": "field", "inboundTag": ["socks-in", "http-in"], "outboundTag": "node"]],
+                "rules": extraRules + [catchAllRule],
             ],
             // 隧道闲置保活拉长到 600 秒（默认 300）：X 这类间歇
             // 小请求的 App 隔几分钟用一次，隧道被回收就要重付
@@ -2093,16 +2104,42 @@ public final class CZFVPNManager {
             "policy": [
                 "levels": ["0": ["connIdle": 600, "handshake": 4] as [String: Any]],
             ],
-        ]
+            ]
+        }
+        let config = buildConfig(extraRules: CZFRouteRuleSupport.xrayRoutingRules(from: userRules))
         guard let cfgData = try? JSONSerialization.data(withJSONObject: config),
               let cfgStr = String(data: cfgData, encoding: .utf8) else {
             lastError = "核心配置生成失败"
             return false
         }
-        let resp = invoke(method: "runXray", payload: ["xrayJson": cfgStr])
+        var resp = invoke(method: "runXray", payload: ["xrayJson": cfgStr])
+        var fellBack = false
+        if resp?["success"] as? Bool != true, !userRules.isEmpty {
+            // 红线回落（与 startSingBox 同款）：带规则的配置起不
+            // 来时，用不带规则的现状配置再起一次——规则再坏也
+            // 绝不让 VPN 起不来。回落这次的应答接管 resp：成功
+            // 则照常往下走并记回落标记（设置页橙字提示与
+            // sing-box 侧共用同一个标记）；仍失败则按这次的
+            // 错误报（现状配置都起不来，才是真失败）。序列化
+            // 失败时保留原 resp 报错，不硬造第二次尝试。
+            let plainConfig = buildConfig(extraRules: [])
+            if let plainData = try? JSONSerialization.data(withJSONObject: plainConfig),
+               let plainStr = String(data: plainData, encoding: .utf8),
+               let retry = invoke(method: "runXray", payload: ["xrayJson": plainStr]) {
+                resp = retry
+                if retry["success"] as? Bool == true { fellBack = true }
+            }
+        }
         guard let resp, resp["success"] as? Bool == true else {
             lastError = "核心启动失败：\(invokeError(from: resp) ?? "未知错误")"
             return false
+        }
+        // 回落标记口径与 sing-box 侧一致：回落成功置位、带规则
+        // 正常启动清掉、无规则启动不碰（提示只在规则开着时显示）。
+        if fellBack {
+            Self.routeRulesStartFellBack = true
+        } else if !userRules.isEmpty {
+            Self.routeRulesStartFellBack = false
         }
         isRunning = true
         runningLink = link
