@@ -153,6 +153,17 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 }
 
 + (BOOL)launchToGuestAppWithClassicMode:(NSUInteger)classicMode {
+    // 第十六版：经典交接留痕——交接开始先立待确认标记（要打开
+    // 的 App = 当前 selected 原值 + 时间）。guest 跳进 main 前
+    // 由 LCBootstrap 清掉；下次宿主冷启动标记还在 = 上次那个
+    // App 没起来，CZFLaunchFailureLog 会把它转成一条启动失败
+    // 记录。所有经典交接都经此入口（JIT 确认在调用本方法之前
+    // 完成，取消不会走到这里、不会误立）；只多写一个
+    // UserDefaults 键，不改交接逻辑与时序。
+    NSString *czfPendingApp = [lcUserDefaults stringForKey:@"selected"];
+    if (czfPendingApp) {
+        [lcUserDefaults setObject:@{@"bundle": czfPendingApp, @"time": @([[NSDate date] timeIntervalSince1970])} forKey:@"CZFPendingClassicLaunch"];
+    }
     // 宿主交接：只有客真正起起来才自杀。原来 completion 不看
     // success，失败也 SIGKILL——客没起、宿主也死了，启动静默
     // 丢掉、没有任何报错。失败时宿主活着，失败原因写进 "error"

@@ -13,6 +13,10 @@ struct LCTabView: View {
     @State var errorShow = false
     @State var crashReportShow = false
     @State var errorInfo = ""
+    // 第十六版：经典启动失败留痕的冷启动提示（无声没起来时才弹，
+    // 有 error 原文时既有崩溃 sheet 已告知、本 alert 不重复弹）。
+    @State var czfLaunchFailureShow = false
+    @State var czfLaunchFailureInfo = ""
     
     @EnvironmentObject var sharedModel : SharedModel
     @EnvironmentObject var sceneDelegate: SceneDelegate
@@ -171,6 +175,20 @@ struct LCTabView: View {
         } message: {
             Text(errorInfo)
         }
+        // 第十六版：经典启动失败提示——只在新收集到「无声没起来」
+        // 记录时弹一次（记录本体在错误对照页可回看）；崩溃 sheet
+        // 在场时让位（同 #27 口径），sheet 关掉后若还没关，本
+        // alert 再出现。
+        .alert("上次打开没起来", isPresented: Binding(
+            get: { czfLaunchFailureShow && !crashReportShow },
+            set: { newValue in if !newValue { czfLaunchFailureShow = false } }
+        )) {
+            Button("lc.common.ok".loc, action: {
+                czfLaunchFailureShow = false
+            })
+        } message: {
+            Text(czfLaunchFailureInfo)
+        }
         .sheet(isPresented: $crashReportShow) {
             NavigationView {
                 ScrollView {
@@ -236,6 +254,7 @@ struct LCTabView: View {
         .task {
             closeDuplicatedWindow()
             checkLastLaunchError()
+            checkLaunchFailureRecord()
             checkTeamId()
             checkAndSaveBundleId()
             checkGetTaskAllow()
@@ -347,6 +366,25 @@ struct LCTabView: View {
         UserDefaults.standard.removeObject(forKey: "error")
         errorInfo = errorStr
         crashReportShow = true
+    }
+
+    /// 第十六版：经典模式启动失败留痕的冷启动收集。必须紧跟
+    /// checkLastLaunchError 之后跑——errorInfo 此时正是它刚消费
+    /// 的 error 原文（后面的 checkTeamId 等也会写 errorInfo，
+    /// 晚了就分不清）。待确认标记还在 = 上次经典打开的 App 没
+    /// 能进 main：转成一条持久记录（错误对照页顶部可回看、
+    /// 可清）。本次已有 error 原文、既有崩溃 sheet 会告知用户
+    /// 时只留痕不重复弹；没有原文（无声闪退、以前完全无提示
+    /// 的那类）才补一句人话弹窗。
+    func checkLaunchFailureRecord() {
+        let lastError = errorInfo.isEmpty ? nil : errorInfo
+        guard let record = CZFLaunchFailureLog.collectAtHostLaunch(lastError: lastError) else {
+            return
+        }
+        if lastError == nil {
+            czfLaunchFailureInfo = CZFLaunchFailureLog.noticeText(for: record)
+            czfLaunchFailureShow = true
+        }
     }
     
     func copyError() {

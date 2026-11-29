@@ -27,6 +27,17 @@ struct LCErrorGuideView: View {
     // 第十五版：日志导出的待分享文件（非 nil 时弹系统分享表）。
     @State private var czfLogExportURL: URL?
 
+    // 第十六版：经典模式启动失败记录（CZFLaunchFailureLog，进页
+    // 时取当下值；清除后本地同步置空、整段随之消失）。
+    @State private var czfFailureRecords: [CZFLaunchFailureLog.Record] = CZFLaunchFailureLog.allRecords()
+
+    private func czfRecordTimeText(_ date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "yyyy-MM-dd HH:mm"
+        return fmt.string(from: date)
+    }
+
     private struct Entry: Identifiable {
         let id = UUID()
         /// 现象 / 报错原文（与 App 里实际显示的文案一致）
@@ -182,6 +193,32 @@ struct LCErrorGuideView: View {
 
     var body: some View {
         List {
+            // 第十六版：最近启动失败记录（动态段，有记录才显示）——
+            // 经典模式打开 App 没起来时留下的痕，与下面静态对照
+            // 条目无关；只留最近 5 条，可整段清除。
+            if !czfFailureRecords.isEmpty {
+                Section(header: Text("最近启动失败")) {
+                    ForEach(czfFailureRecords) { record in
+                        VStack(alignment: .leading, spacing: LCTheme.Spacing.xs) {
+                            Text(CZFLaunchFailureLog.displayName(forBundleKey: record.bundleKey))
+                                .font(.subheadline.weight(.semibold))
+                            Text(record.detail)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Text(czfRecordTimeText(record.time))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, LCTheme.Spacing.xs)
+                    }
+                    Button(role: .destructive) {
+                        CZFLaunchFailureLog.clearAllRecords()
+                        czfFailureRecords = []
+                    } label: {
+                        Text("清除启动失败记录")
+                    }
+                }
+            }
             Section {
                 Text("遇到报错，先在这里按报错原文找：每条都写了是什么意思、按什么步骤处理。本页离线可用；这里没有的报错，可以去 App 页打开在线帮助页看常见问题。")
                     .font(.footnote)

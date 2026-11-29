@@ -874,6 +874,15 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         return appError;
     }
 
+    // 第十六版：guest 已加载完、入口已找到，马上跳进 main——
+    // 在这里清掉经典交接的待确认标记（LCSharedUtils 交接开始
+    // 时立的 CZFPendingClassicLaunch）。清掉 = 这个 App 起来
+    // 了；进程若在加载/找入口阶段就没了，标记会留到下次宿主
+    // 冷启动，被 CZFLaunchFailureLog 转成一条启动失败记录。
+    // 只删一个键，不改加载与跳转逻辑；多任务客没立过标记，
+    // 删是空操作。
+    [lcUserDefaults removeObjectForKey:@"CZFPendingClassicLaunch"];
+
     // Go!
     NSLog(@"[LCBootstrap] jumping to main %p", appMain);
     int ret;

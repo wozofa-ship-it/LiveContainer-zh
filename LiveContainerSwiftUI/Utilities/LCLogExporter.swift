@@ -14,6 +14,8 @@
 //  - 核心轮转旧日志：sing-box.log.1 / error.log.1 的尾部
 //  - 多任务/启动诊断：Documents/CZF-HitTest.log 的尾部
 //    （含 [CZF-Launch] guest 启动诊断行）
+//  - 最近启动失败记录：第十六版 CZFLaunchFailureLog 的持久
+//    记录（经典模式没起来过的 App，最多 5 条，逐行同款脱敏）
 //  后两类逐行过 CZFVPNManager.sanitizeCoreLogLine 同款脱敏
 //  （链接 userinfo、query、password/token/uuid 等凭证、
 //  Authorization、IPv4 均抹除）；域名与源地址不在该规则的
@@ -76,6 +78,11 @@ enum LCLogExporter {
         } else {
             out.append("（无日志文件）")
         }
+        out.append("")
+        out.append("====== 最近启动失败记录（经典模式）======")
+        out.append(contentsOf: CZFLaunchFailureLog.exportText()
+            .components(separatedBy: "\n")
+            .map { CZFVPNManager.sanitizeCoreLogLine($0) })
         return out.joined(separator: "\n")
     }
 
