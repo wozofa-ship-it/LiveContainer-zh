@@ -4824,16 +4824,23 @@ struct AllAppsListView: View {
                     }
                     // 空态：两组过滤后都为空时原来列表区整片空白、
                     // 没任何提示。只补呈现，过滤/点击/打开逻辑不动。
-                    // 搜索无结果照源面板搜索空态同款句式（带查询词 +
-                    // “清除搜索”，清的动作与搜索框自带清除钮同款）；
-                    // 搜索词为空且本来一个 App 都没有时照「暂无X」
-                    // 同款句式（模块页“暂无模块”先例）。隐藏未解锁
-                    // 时上面那行透明占位（长按解锁面）照旧保留，
-                    // 空态排在它下面不冲突。
+                    // 分支以「过滤后为空」（外层）为总闸，内层按
+                    // 「本机有没有 App + 搜索是否在进行」分流：
+                    // 有 App 却过滤全空就是搜索无结果——照源面板
+                    // 搜索空态同款句式（带查询词 + “清除搜索”，清
+                    // 的动作与搜索框自带清除钮同款）；查询只输了
+                    // 空格时过滤谓词拿原始串匹配、照样全空，但
+                    // trim 后为空没有词可带引号，改显不带引号词
+                    // 的「没有找到匹配的 App」（此前两支都不落、
+                    // 列表区仍空白，本版补齐）；本来一个 App 都
+                    // 没有时照「暂无X」同款句式（模块页“暂无模块”
+                    // 先例）。隐藏未解锁时上面那行透明占位（长按
+                    // 解锁面）照旧保留，空态排在它下面不冲突。
                     if filteredPanelApps.isEmpty && (!sharedModel.isHiddenAppUnlocked || filteredHiddenApps.isEmpty) {
-                        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || (!searchText.isEmpty && (!sortManager.sortedApps.isEmpty || !sharedModel.hiddenApps.isEmpty)) {
                             VStack(spacing: 8) {
-                                Text("没有找到与「\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))」匹配的 App")
+                                Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "没有找到匹配的 App" : "没有找到与「\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))」匹配的 App")
                                     .foregroundStyle(.gray)
                                     .multilineTextAlignment(.center)
                                 Button("清除搜索") {
