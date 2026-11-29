@@ -25,7 +25,6 @@ struct CZFVPNSettingsView: View {
     @State var pendingSubLinks: [String] = []
     @State var vpnNodes: [String] = []
     @State var vpnHostProxy = false
-    @AppStorage("CZFVPNPrewarm") var vpnPrewarm = true
     @AppStorage("CZFVPNAutoRotate") var vpnAutoRotate = true
     @AppStorage("CZFVPNAutoStopMinutes") var vpnAutoStopMinutes = 10
     @State var vpnActiveIndex = 0
@@ -72,7 +71,6 @@ struct CZFVPNSettingsView: View {
     @State var vpnPingDone = 0
     @State var vpnPingTotal = 0
     @State var vpnPingPhase = "测延迟"
-    @State var vpnPrewarmSuppressed = false
     @State private var showVPNHelp = false
     // O-7：查看核心日志（只读展示尾部，脱敏后显示）
     @State var showCoreLog = false
@@ -251,7 +249,7 @@ struct CZFVPNSettingsView: View {
         } footer: {
         // 原来这里是一整段 400 多字说明，常驻占十几行。
         // 改成默认只剩一行入口，点开才看精简版：关键意思
-        // 都还在（切换/删除、订阅替换、测速、开 VPN、预热、
+        // 都还在（切换/删除、订阅替换、测速、开 VPN、
         // 源下载走节点、自动停、最小化不算关），但平时
         // 模块页不再被这段顶下去。
         VStack(alignment: .leading, spacing: 6) {
@@ -266,7 +264,7 @@ struct CZFVPNSettingsView: View {
             .font(.footnote)
             .buttonStyle(.plain)
             if showVPNHelp {
-                Text("点节点行切换（核心在跑时立即生效），左滑删除；订阅导入会整体替换节点列表，更新后重导一次。\n测延迟是真实请求往返毫秒数，不切换核心，通的节点先显示；测延迟会在核心在跑时先停核心、测完重启原来那条；核心没在跑时直接测、不启动。\n给 App 开 VPN：去该 App 设置页打开「VPN 打开（内置节点）」；标记的 App 打开时核心自启，全部关掉后按上面分钟数自停，期间重开会取消这次自停。\n经典模式启动的 App 不走 VPN：核心只活在宿主进程里，经典交接成功即杀掉宿主，客进程从不建核；要 VPN 请用多任务模式启动。\n预热开着进 App 就先热好核心；源和下载走节点只对境外源有用。\n最小化不算关，核心继续跑。\n节点行会显示协议（vless/vmess/trojan/ss/socks/hysteria2/tuic 等）；转换器只认这几类，未列出的链接会标「不支持」——不是网络不通，「清理不通」不会删它们。\n绕法：可以把出站写成原始 Xray JSON 当节点粘贴（转换器会保留其 outbounds），名字会显示成「节点」；测延迟与启动都走同一转换，JSON 节点同样能测。\n节点自动轮换开着时，核心在跑的 App 连续失败就自动按列表顺序换下一个支持的节点并重启核心，一圈都不通就停下来等手动处理。")
+                Text("点节点行切换（核心在跑时立即生效），左滑删除；订阅导入会整体替换节点列表，更新后重导一次。\n测延迟是真实请求往返毫秒数，不切换核心，通的节点先显示；测延迟会在核心在跑时先停核心、测完重启原来那条；核心没在跑时直接测、不启动。\n给 App 开 VPN：去该 App 设置页打开「VPN 打开（内置节点）」；标记的 App 打开时核心自启，全部关掉后按上面分钟数自停，期间重开会取消这次自停。\n经典模式启动的 App 不走 VPN：核心只活在宿主进程里，经典交接成功即杀掉宿主，客进程从不建核；要 VPN 请用多任务模式启动。\n源和下载走节点只对境外源有用。\n最小化不算关，核心继续跑。\n节点行会显示协议（vless/vmess/trojan/ss/socks/hysteria2/tuic 等）；转换器只认这几类，未列出的链接会标「不支持」——不是网络不通，「清理不通」不会删它们。\n绕法：可以把出站写成原始 Xray JSON 当节点粘贴（转换器会保留其 outbounds），名字会显示成「节点」；测延迟与启动都走同一转换，JSON 节点同样能测。\n节点自动轮换开着时，核心在跑的 App 连续失败就自动按列表顺序换下一个支持的节点并重启核心，一圈都不通就停下来等手动处理。")
             }
         }
         }
@@ -720,30 +718,6 @@ struct CZFVPNSettingsView: View {
                 .buttonStyle(.borderless)
             }
         }
-        Toggle(isOn: $vpnPrewarm) {
-            HStack {
-                // 只动这两处图标观感：底色统一降到 0.85 不透明度，
-                // 橙/绿区分保留但不再刺眼；LCSettingsIcon 本体不动，
-                // 其他行的图标不受影响。尺寸 30pt、圆角、15pt
-                // semibold 白字仍走共用组件，不改布局。
-                LCSettingsIcon(systemName: "flame.fill", color: .orange.opacity(0.85))
-                Text("打开时预热节点核心")
-            }
-        }
-        .onChange(of: vpnPrewarm) { _ in
-            // 亲手拨一次预热开关：清掉测速后的预热抑制，
-            // 之后预热照常工作；拨开关本身不动核心状态。
-            CZFVPNManager.shared.notePrewarmSwitchToggled()
-            refreshVPNState()
-        }
-        // 预热抑制可见：开关开着、测速后核心停着时，
-        // 预热其实被压着不工作，以前界面上看不出，
-        // 用户只会以为预热坏了；现在把状态说出来。
-        if vpnPrewarmSuppressed && vpnPrewarm && !vpnCoreRunning {
-            Text("测延迟后预热已暂停：拨一次预热开关可恢复")
-                .font(.footnote)
-                .foregroundStyle(.orange)
-        }
         Toggle(isOn: $vpnAutoRotate) {
             HStack {
                 LCSettingsIcon(systemName: "arrow.triangle.2.circlepath", color: LCThemeColor.accent.opacity(0.85))
@@ -1118,7 +1092,6 @@ struct CZFVPNSettingsView: View {
         }
         vpnStatusMessage = CZFVPNManager.shared.lastError
         vpnHostProxy = CZFVPNManager.isHostProxyEnabled
-        vpnPrewarmSuppressed = CZFVPNManager.shared.isPrewarmSuppressedAfterPing
         // 内存里的测速结果被清空（增删/导入/排序都会清）时，
         // 从落盘缓存按节点内容重建，没测过的节点不显示
         if vpnPingResults.isEmpty && !vpnPinging {
