@@ -1422,6 +1422,24 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 Divider()
+            } else {
+                // 第三十五版（兼容性）：低系统上这一行原来整行
+                // 消失，用户以为筛选丢了；同位置改显说明行（与
+                // 第二十八/二十九版同款式：标题沿用原开关同名、
+                // 图标转灰、行下 footnote 小字，系统版本取本机
+                // 真实值动态拼）。顶栏那颗同名开关在工具栏里
+                // 没有放说明句的位置，说明统一落在本面板这一
+                // 行。只加呈现，16.0 门控与功能判定一字不动。
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("仅运行中", systemImage: "play.circle")
+                        .foregroundStyle(.secondary)
+                    Text("仅运行中依赖多任务，需要 iOS 16 及以上系统，当前系统为 iOS \(UIDevice.current.systemVersion)，本机暂不可用")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                Divider()
             }
             if czfUpdatableCount > 0 || czfUpdatableOnly {
                 Button {
