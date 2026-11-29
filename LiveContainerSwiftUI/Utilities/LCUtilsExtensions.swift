@@ -590,20 +590,20 @@ extension LCUtils {
                 return false
             }
             
-            onServerMessage?("Please make sure the VPN is connected if the server is not in your local network.")
+            onServerMessage?("如果服务器不在本地网络里，请先确认 VPN 已连接。")
             
             do {
                 let launchJITUrlStr = "\(sideJITServerAddress)/\(deviceUDID)/\(Bundle.main.bundleIdentifier ?? "")"
                 guard let launchJITUrl = URL(string: launchJITUrlStr) else { return false }
                 let session = URLSession.shared
                 
-                onServerMessage?("Contacting SideJITServer at \(sideJITServerAddress)...")
+                onServerMessage?("正在联系 SideJITServer（\(sideJITServerAddress)）…")
                 let request = URLRequest(url: launchJITUrl)
                 let (data, _) = try await session.data(for: request)
                 onServerMessage?(String(decoding: data, as: UTF8.self))
                 
             } catch {
-                onServerMessage?("Failed to contact SideJITServer: \(error)")
+                onServerMessage?("联系 SideJITServer 失败：\(error)")
             }
             
             return false
@@ -613,11 +613,11 @@ extension LCUtils {
                 JITStresmerEBAddress = "http://[fd00::]:9172"
             }
             
-            onServerMessage?("Please make sure the VPN is connected if the server is not in your local network.")
+            onServerMessage?("如果服务器不在本地网络里，请先确认 VPN 已连接。")
             
             do {
                 
-                onServerMessage?("Contacting JitStreamer-EB server at \(JITStresmerEBAddress)...")
+                onServerMessage?("正在联系 JitStreamer-EB 服务器（\(JITStresmerEBAddress)）…")
                 
                 let session = URLSession.shared
                 let decoder = JSONDecoder()
@@ -627,16 +627,16 @@ extension LCUtils {
                 let mountRequest = URLRequest(url: mountStatusUrl)
                 
                 // check mount status
-                onServerMessage?("Checking mount status...")
+                onServerMessage?("正在检查挂载状态…")
                 let (mountData, _) = try await session.data(for: mountRequest)
                 let mountResponseObj = try decoder.decode(JITStreamerEBMountResponse.self, from: mountData)
                 guard mountResponseObj.ok else {
-                    onServerMessage?(mountResponseObj.error ?? "Mounting failed with unknown error.")
+                    onServerMessage?(mountResponseObj.error ?? "挂载失败，原因未知。")
                     return false
                 }
                 if mountResponseObj.mounting {
-                    onServerMessage?("Your device is currently mounting the developer disk image. Leave your device on and connected. Once this finishes, you can run JitStreamer again.")
-                    onServerMessage?("Check \(JITStresmerEBAddress)/mount_status for mounting status.")
+                    onServerMessage?("设备正在挂载开发者磁盘镜像，请保持设备亮屏并保持连接。挂载完成后，再重新运行 JitStreamer。")
+                    onServerMessage?("打开 \(JITStresmerEBAddress)/mount_status 查看挂载状态。")
                     if let mountStatusUrl = URL(string: "\(JITStresmerEBAddress)/mount_status") {
                         await UIApplication.shared.open(mountStatusUrl)
                     }
@@ -645,17 +645,17 @@ extension LCUtils {
                 
                 // open safari to use /launch_app api
                 if let mountStatusUrl = URL(string: "\(JITStresmerEBAddress)/launch_app/\(Bundle.main.bundleIdentifier!)") {
-                    onServerMessage?("JIT acquisition will continue in the default browser.")
+                    onServerMessage?("JIT 获取将在默认浏览器中继续。")
                     await UIApplication.shared.open(mountStatusUrl)
                 }
                 return false
                 
                 
             } catch {
-                onServerMessage?("Failed to contact JitStreamer-EB server: \(error)")
+                onServerMessage?("联系 JitStreamer-EB 服务器失败：\(error)")
             }
         } else if jitEnabler == .StosDebug || jitEnabler == .StosDebugLC {
-            guard let appName else { onServerMessage?("Unable to get App Name, Please try again."); return false }
+            guard let appName else { onServerMessage?("获取不到 App 名称，请重试。"); return false }
             // App 名/脚本含空格或特殊字符时直接拼出的 URL 为 nil，旧代码强解包即闪退；
             // 先 percent-encoding 再拼，LC 中转分支（走 base64）不受影响。
             // L60-1：名里带 & 时 urlQueryAllowed 会放行它、接收侧从 & 处
@@ -686,12 +686,12 @@ extension LCUtils {
                     return nil
                 }
                 guard let appToLaunch else {
-                    onServerMessage?("StosDebug is not installed in LiveContainer.")
+                    onServerMessage?("StosDebug 未安装，请先安装 StosDebug")
                     return false
                 }
                 
                 if !appToLaunch.uiIsShared {
-                    onServerMessage?("StosDebug is installed in LiveContainer, but is not a shared app. Convert it to a shared app to continue.")
+                    onServerMessage?("StosDebug 已安装，但不是共享 App，请把它设为共享 App 后再继续。")
                     return false
                 }
                 // check if stosdebug is already running
@@ -705,7 +705,7 @@ extension LCUtils {
                     }
                 }
                 guard let freeScheme else {
-                    onServerMessage?("No free LiveContainer is available. Please either: \n(1)close one, \n(2)install a new one, \n(3)choose another method to enable JIT.")
+                    onServerMessage?("没有空闲的 LiveContainer 可用。请任选其一：\n(1)关掉一个，\n(2)再装一个新的，\n(3)换一种方式启用 JIT。")
                     return false
                 }
                 
@@ -722,7 +722,7 @@ extension LCUtils {
                 LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
                 LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
                 LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
-                onServerMessage?("JIT acquisition will continue in another LiveContainer.")
+                onServerMessage?("JIT 获取将在另一个 LiveContainer 中继续。")
                 
                 await UIApplication.shared.open(launchURL)
             } else {
@@ -730,7 +730,7 @@ extension LCUtils {
                     onServerMessage?("生成 JIT 链接失败，请重试")
                     return false
                 }
-                onServerMessage?("JIT acquisition will continue in StosDebug.")
+                onServerMessage?("JIT 获取将在 StosDebug 中继续。")
                 // open 返回 false = StosDebug 没装/打不开：旧代码直接丢掉，
                 // 静默无事。发一句人话并返回 false，上层弹提示。
                 // 注：不用 canOpenURL——stosdebug 不在 Info.plist 的
@@ -769,12 +769,12 @@ extension LCUtils {
                     return nil
                 }
                 guard let appToLaunch else {
-                    onServerMessage?("StikDebug is not installed in LiveContainer.")
+                    onServerMessage?("StikDebug 未安装，请先安装 StikDebug")
                     return false
                 }
                 
                 if !appToLaunch.uiIsShared {
-                    onServerMessage?("StikDebug is installed in LiveContainer, but is not a shared app. Convert it to a shared app to continue.")
+                    onServerMessage?("StikDebug 已安装，但不是共享 App，请把它设为共享 App 后再继续。")
                     return false
                 }
                 // check if stikdebug is already running
@@ -788,7 +788,7 @@ extension LCUtils {
                     }
                 }
                 guard let freeScheme else {
-                    onServerMessage?("No free LiveContainer is available. Please either: \n(1)close one, \n(2)install a new one, \n(3)choose another method to enable JIT.")
+                    onServerMessage?("没有空闲的 LiveContainer 可用。请任选其一：\n(1)关掉一个，\n(2)再装一个新的，\n(3)换一种方式启用 JIT。")
                     return false
                 }
                 
@@ -803,7 +803,7 @@ extension LCUtils {
                 LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
                 LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
                 LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
-                onServerMessage?("JIT acquisition will continue in another LiveContainer.")
+                onServerMessage?("JIT 获取将在另一个 LiveContainer 中继续。")
                 
             } else {
                 guard let directURL = URL(string: launchURLStr) else {
@@ -811,7 +811,7 @@ extension LCUtils {
                     return false
                 }
                 launchURL = directURL
-                onServerMessage?("JIT acquisition will continue in StikDebug.")
+                onServerMessage?("JIT 获取将在 StikDebug 中继续。")
             }
             // open 返回 false = StikDebug 没装/打不开：旧代码直接丢掉，
             // 静默无事。发一句人话并返回 false，上层弹提示（只给非 LC
@@ -825,7 +825,7 @@ extension LCUtils {
             }
             return opened
         } else if jitEnabler == .SideStore {
-            onServerMessage?("JIT acquisition will continue in SideStore.")
+            onServerMessage?("JIT 获取将在 SideStore 中继续。")
             let launchURL = URL(string: "sidestore://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)")!
             await UIApplication.shared.open(launchURL)
         }

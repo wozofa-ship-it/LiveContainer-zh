@@ -69,7 +69,7 @@ struct LaunchAppExtension: AppIntent {
                 LaunchAppExtension.ext = ext
             } catch {
                 NSLog("Failed to start extension \(error)")
-                throw LaunchAppExtensionError("Failed to start extension \(error). To use the Launch App shortcut, reinstall LiveContainer with LaunchAppExtension and ShareExtension installed. If you use SideStore, choose \"Keep App Extensions (Use Main Profile)\". If you use Impactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension.")
+                throw LaunchAppExtensionError("启动扩展失败：\(error)。要使用「启动 App」快捷指令，请重新安装 LiveContainer，并确保装上 LaunchAppExtension 和 ShareExtension。用 SideStore 安装时请选择 \"Keep App Extensions (Use Main Profile)\"；用 Impactor 安装时请选择 \"Only Register Main Bundle\"；用其他侧载工具时请选择保留全部扩展，也就是不要移除任何扩展。")
             }
             
         }
