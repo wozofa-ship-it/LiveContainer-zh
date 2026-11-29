@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import MapKit
 
 protocol LCContainerViewDelegate {
     func unbindContainer(container: LCContainer)
@@ -302,6 +303,20 @@ struct LCContainerView : View {
                                 .buttonStyle(.borderless)
                             Button("东京") { applyLocationPreset(lat: 35.6762, lon: 139.6503) }
                                 .buttonStyle(.borderless)
+                        }
+                        // 3.8.755（功能⑤第二阶段）：地图选点——拖
+                        // 地图让中心十字对准目标，确认后把坐标换算
+                        // 成 WGS-84 回填，走 applyLocationPreset 同
+                        // 一保存入口（同一校验、同一拒存还原）。
+                        NavigationLink {
+                            CZFLocationMapPickerView(
+                                initialLat: container.spoofedLatitude,
+                                initialLon: container.spoofedLongitude
+                            ) { lat, lon in
+                                applyLocationPreset(lat: lat, lon: lon)
+                            }
+                        } label: {
+                            Text("在地图上选点")
                         }
                         Text("开启后，这个容器里的 App 读到的定位就是上面这组坐标。改完下次打开那个 App 时生效。经纬度没填对时不会生效，App 读到的还是真实定位。")
                             .font(.footnote)
@@ -1353,5 +1368,134 @@ struct CZFContainerDirView: View {
             return "没有权限打开这个文件夹。"
         }
         return "读取文件夹失败：\(error.localizedDescription)"
+    }
+}
+
+// MARK: - 3.8.755（功能⑤第二阶段）：虚拟定位地图选点
+
+// 坐标系口径（要紧，先说清）：
+// - 下发给客 App 的坐标是 WGS-84——CLLocation 原生就是 WGS-84，
+//   第一阶段手填与城市预设存的都是 WGS-84，本版不改这个口径。
+// - 苹果地图在中国大陆的地图数据是 GCJ-02（火星坐标）：地图上
+//   读到的中心坐标是 GCJ-02，直接存下去会偏出几百米。
+// 所以选点页内部双向换算：打开时把已存的 WGS-84 换成 GCJ-02
+// 摆地图中心（准星指着的才是 App 将来报的位置）；确认时把地
+// 图中心 GCJ-02 换回 WGS-84 再走原保存入口。中国境外 GCJ-02
+// 与 WGS-84 相同，换算函数原样返回，不影响海外选点。
+enum CZFLocationCoordConvert {
+    private static let czfPi = 3.1415926535897932384626
+    private static let czfA = 6378245.0                 // 克拉索夫斯基椭球长半轴
+    private static let czfEE = 0.00669342162296594323   // 偏心率平方
+
+    // GCJ-02 偏移只发生在中国大陆范围内，境外两系一致。
+    static func czfOutOfChina(lat: Double, lon: Double) -> Bool {
+        lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271
+    }
+
+    private static func czfTransformLat(x: Double, y: Double) -> Double {
+        var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(abs(x))
+        ret += (20.0 * sin(6.0 * x * czfPi) + 20.0 * sin(2.0 * x * czfPi)) * 2.0 / 3.0
+        ret += (20.0 * sin(y * czfPi) + 40.0 * sin(y / 3.0 * czfPi)) * 2.0 / 3.0
+        ret += (160.0 * sin(y / 12.0 * czfPi) + 320.0 * sin(y * czfPi / 30.0)) * 2.0 / 3.0
+        return ret
+    }
+
+    private static func czfTransformLon(x: Double, y: Double) -> Double {
+        var ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(abs(x))
+        ret += (20.0 * sin(6.0 * x * czfPi) + 20.0 * sin(2.0 * x * czfPi)) * 2.0 / 3.0
+        ret += (20.0 * sin(x * czfPi) + 40.0 * sin(x / 3.0 * czfPi)) * 2.0 / 3.0
+        ret += (150.0 * sin(x / 12.0 * czfPi) + 300.0 * sin(x / 30.0 * czfPi)) * 2.0 / 3.0
+        return ret
+    }
+
+    // WGS-84 → GCJ-02（地图显示用）。
+    static func wgsToGcj(lat: Double, lon: Double) -> (lat: Double, lon: Double) {
+        if czfOutOfChina(lat: lat, lon: lon) { return (lat, lon) }
+        var dLat = czfTransformLat(x: lon - 105.0, y: lat - 35.0)
+        var dLon = czfTransformLon(x: lon - 105.0, y: lat - 35.0)
+        let radLat = lat / 180.0 * czfPi
+        var magic = sin(radLat)
+        magic = 1 - czfEE * magic * magic
+        let sqrtMagic = sqrt(magic)
+        dLat = (dLat * 180.0) / ((czfA * (1 - czfEE)) / (magic * sqrtMagic) * czfPi)
+        dLon = (dLon * 180.0) / (czfA / sqrtMagic * cos(radLat) * czfPi)
+        return (lat + dLat, lon + dLon)
+    }
+
+    // GCJ-02 → WGS-84（选点保存用）：迭代反解，三轮后误差
+    // 在 1e-7 度量级（厘米级），足够定位用途。
+    static func gcjToWgs(lat: Double, lon: Double) -> (lat: Double, lon: Double) {
+        if czfOutOfChina(lat: lat, lon: lon) { return (lat, lon) }
+        var wLat = lat
+        var wLon = lon
+        for _ in 0..<3 {
+            let g = wgsToGcj(lat: wLat, lon: wLon)
+            wLat -= (g.lat - lat)
+            wLon -= (g.lon - lon)
+        }
+        return (wLat, wLon)
+    }
+}
+
+// 选点页：拖动地图，屏幕中心十字准星指着的就是要选的点
+// （iOS 15 的 Map 只有 region 绑定，准星方案读 region.center
+// 即可，无手势坐标换算，最稳）。底部实时显示换算后将要保存
+// 的 WGS-84 经纬度，点「用这个位置」回填容器页并走原保存
+// 入口；直接返回则什么都不改。搜索地名本版不做（登记）。
+struct CZFLocationMapPickerView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var region: MKCoordinateRegion
+    private let onPick: (Double, Double) -> Void
+
+    init(initialLat: Double?, initialLon: Double?, onPick: @escaping (Double, Double) -> Void) {
+        self.onPick = onPick
+        // 已存坐标（WGS-84）换成地图坐标系摆中心；没存过默认
+        // 北京（与第一阶段预设同点，WGS-84 39.9042/116.4074）。
+        let savedLat = initialLat ?? 39.9042
+        let savedLon = initialLon ?? 116.4074
+        let center = CZFLocationCoordConvert.wgsToGcj(lat: savedLat, lon: savedLon)
+        _region = State(initialValue: MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: center.lat, longitude: center.lon),
+            span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)
+        ))
+    }
+
+    // 地图中心（GCJ-02）换回将要保存的 WGS-84，底部展示与
+    // 实际落盘一致，不让用户看着地图坐标存下去。
+    private var pickedWgs: (lat: Double, lon: Double) {
+        CZFLocationCoordConvert.gcjToWgs(lat: region.center.latitude, lon: region.center.longitude)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Map(coordinateRegion: $region, interactionModes: .all)
+                // 中心十字准星：不挡手势，地图拖到哪它指到哪。
+                Image(systemName: "plus")
+                    .font(.system(size: 36, weight: .light))
+                    .foregroundStyle(.red)
+                    .shadow(color: .white, radius: 2)
+                    .allowsHitTesting(false)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("纬度 \(String(format: "%.6f", pickedWgs.lat))　经度 \(String(format: "%.6f", pickedWgs.lon))")
+                    .font(.callout)
+                    .monospacedDigit()
+                Text("拖动地图，让中间的红十字对准想定位的地方。地图在中国有几百米偏移，这个页面已经自动换算过，App 读到的就是你指的位置。选好后下次打开那个 App 生效。")
+                    .font(.footnote)
+                    .foregroundStyle(.gray)
+                Button {
+                    onPick(pickedWgs.lat, pickedWgs.lon)
+                    dismiss()
+                } label: {
+                    Text("用这个位置")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding()
+        }
+        .navigationTitle("在地图上选点")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
