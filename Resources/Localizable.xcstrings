@@ -2238,7 +2238,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "初始化AppInfo失败。"
+            "value": "装好的 App 包读不出信息（Info.plist 缺失或已损坏），请重新下载这个 IPA"
           }
         },
         "zh-Hant": {
@@ -2440,7 +2440,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未找到App包。"
+            "value": "这个文件里没有 App 包，不是完整的 IPA，请重新下载或换一个文件"
           }
         },
         "zh-Hant": {
@@ -3277,7 +3277,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "读取Info.plist失败。"
+            "value": "这个 IPA 的 Info.plist 缺失或已损坏，读不出 App 信息，请重新下载"
           }
         },
         "zh-Hant": {

@@ -1509,13 +1509,16 @@ struct LCSettingsView: View {
             // Button 的 @escaping action 不继承 body 的 @MainActor），
             // errorInfo/errorShow 是 @State，离主线程写报
             // Publishing changes、报错弹窗可能不弹；回主线程再写。
+            // 第十八版（导入失败细分）：读证书文件失败走
+            // czfFriendlyError 分类（文件不存在/空间不足给人话，
+            // 余者仍是原 localizedDescription）；只改呈现。
             await MainActor.run {
-                errorInfo = error.localizedDescription
+                errorInfo = LCUtils.czfFriendlyError(error)
                 errorShow = true
             }
             return
         }
-        
+
         guard let _ = LCUtils.getCertTeamId(withKeyData: certificateData, password: certificatePassword) else {
             await MainActor.run {
                 errorInfo = "lc.settings.invalidCertError".loc

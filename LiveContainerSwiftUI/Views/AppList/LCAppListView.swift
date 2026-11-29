@@ -4380,8 +4380,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             // L351-1：失败同款清 tmp 副本（原件在“文件”里，重选即重试）。
             try? FileManager.default.removeItem(at: fileUrl)
             // 3.8.560（L311-1）：errorInfo/errorShow 是 @State，回主线程写；收尾走 czfFinishInstall()。
+            // 第十八版（导入失败细分）：与 installFromUrl 两处 catch
+            // 同款走 czfFriendlyError——落盘阶段的 Cocoa 错误按因
+            // 分类（空间不足 640/28、文件不存在 260），字符串报错
+            // 原样透传；只改呈现，安装判定与流程不动。
             await MainActor.run {
-                errorInfo = error.localizedDescription
+                errorInfo = LCUtils.czfFriendlyError(error)
                 errorShow = true
             }
             await czfFinishInstall()

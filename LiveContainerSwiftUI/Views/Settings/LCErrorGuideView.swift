@@ -94,7 +94,7 @@ struct LCErrorGuideView: View {
                 steps: "删掉这个 IPA 重新下载；从源里装的，回源页刷新后重新下载。"
             ),
             Entry(
-                title: "「未找到App包。」/「读取Info.plist失败。」",
+                title: "「这个文件里没有 App 包，不是完整的 IPA，请重新下载或换一个文件」/「这个 IPA 的 Info.plist 缺失或已损坏，读不出 App 信息，请重新下载」",
                 explain: "选的文件不是一个完整的 IPA，或者包里的关键文件读不出来，多半是文件下坏了或选错了文件。",
                 steps: "1. 确认选的是 .ipa 文件；\n2. 重新下载一份再装。"
             ),

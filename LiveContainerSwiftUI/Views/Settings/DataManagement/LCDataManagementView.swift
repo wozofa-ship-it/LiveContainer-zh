@@ -922,7 +922,10 @@ struct LCDataManagementView : View {
                 case .success(let url):
                     Task { await importCZFSettings(from: url) }
                 case .failure(let error):
-                    settingsTransferMessage = "导入失败：\(error.localizedDescription)"
+                    // 第十八版（导入失败细分）：选择器失败原因走
+                    // czfFriendlyError 分类（文件不存在等给人话，
+                    // 余者仍是原 localizedDescription）；只改呈现。
+                    settingsTransferMessage = "导入失败：\(LCUtils.czfFriendlyError(error))"
                     showSettingsTransferAlert = true
                 }
             }
