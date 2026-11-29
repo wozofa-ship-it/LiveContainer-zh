@@ -62,7 +62,7 @@ struct LCMultitaskSettingView: View {
                 if multitaskMode == .virtualWindow {
                     Toggle(isOn: $launchMultitaskMaximized) {
                         HStack {
-                            LCSettingsIcon(systemName: "arrow.up.left.and.arrow.down.right", color: .blue)
+                            LCSettingsIcon(systemName: "arrow.up.left.and.arrow.down.right", color: .accentColor)
                             Text("lc.settings.launchMultitaskMaximized".loc)
                         }
                     }
@@ -102,7 +102,7 @@ struct LCMultitaskSettingView: View {
                     }
                     Toggle(isOn: $redirectURLToHost) {
                         HStack {
-                            LCSettingsIcon(systemName: "link", color: .blue)
+                            LCSettingsIcon(systemName: "link", color: .accentColor)
                             Text("lc.settings.redirectURLToHost".loc)
                         }
                     }
@@ -113,7 +113,7 @@ struct LCMultitaskSettingView: View {
             Section {
                 VStack(alignment: .leading, spacing: LCTheme.Spacing.m) {
                     HStack {
-                        LCSettingsIcon(systemName: "rectangle.expand.horizontal", color: .blue)
+                        LCSettingsIcon(systemName: "rectangle.expand.horizontal", color: .accentColor)
                         Text("lc.settings.dockWidth".loc)
                             .foregroundColor(.primary)
                         Spacer()
@@ -184,7 +184,7 @@ struct LCMultitaskSettingView: View {
                 }
                 Toggle(isOn: $edgeGesturesEnabled) {
                     HStack {
-                        LCSettingsIcon(systemName: "hand.draw.fill", color: .blue)
+                        LCSettingsIcon(systemName: "hand.draw.fill", color: .accentColor)
                         Text("边缘手势")
                     }
                 }

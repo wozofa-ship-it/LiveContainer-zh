@@ -17,6 +17,13 @@
 //  本文件只立样式常量，不含任何功能逻辑；引用方只换常量
 //  来源，行为与文案一律不动（底线：不破坏原功能）。
 //
+//  第十一版（看得见的大改）：主色由天蓝 #409EFF 换紫罗兰
+//  （AccentColor 资产：浅 #6C4AE2 / 深 #A494FF，本版起补
+//  深色变体；横幅底 AppBannerBG 同步换浅紫系）；圆角整体
+//  加大一档（m 12→14、card 18→22、xl 22→26）；间距 m 档
+//  12→14 放宽；ColorToken 新增 cardStroke 卡片描边色。
+//  仍只改样式常量与资产取值，语义色（红删/绿成）不动。
+//
 
 import SwiftUI
 
@@ -27,7 +34,8 @@ enum LCTheme {
     enum Spacing {
         static let xs: CGFloat = 4
         static let s: CGFloat = 8
-        static let m: CGFloat = 12
+        /// 第十一版：12→14，组内间距整体放宽一档
+        static let m: CGFloat = 14
         static let l: CGFloat = 16
         static let xl: CGFloat = 20
         static let xxl: CGFloat = 24
@@ -38,14 +46,14 @@ enum LCTheme {
     enum Radius {
         /// 小图标（源组头 28pt 图标现行值）
         static let s: CGFloat = 8
-        /// 表单内卡片 / 缩略图（现行值）
-        static let m: CGFloat = 12
+        /// 表单内卡片 / 缩略图（第十一版：12→14 加大一档）
+        static let m: CGFloat = 14
         /// 大图标（横幅 60pt 图标现行值，与 appIconRadius(60) 同值）
         static let l: CGFloat = 16
-        /// 源网格卡片（现行值）
-        static let card: CGFloat = 18
-        /// 横幅卡片 / 搜索快捷卡（现行值）
-        static let xl: CGFloat = 22
+        /// 源网格卡片（第十一版：18→22 加大一档）
+        static let card: CGFloat = 22
+        /// 横幅卡片 / 搜索快捷卡（第十一版：22→26 加大一档）
+        static let xl: CGFloat = 26
     }
 
     // MARK: 图标尺寸
@@ -75,5 +83,8 @@ enum LCTheme {
         static let cardBackground = Color(.secondarySystemBackground)
         /// 分组页卡片底（设置 / 数据管理现行值）
         static let groupedCardBackground = Color(.secondarySystemGroupedBackground)
+        /// 卡片描边（第十一版新增）：半透明主色描边，让卡片
+        /// 与页面底分层；深浅模式下都随 primary 自动适配。
+        static let cardStroke = Color.primary.opacity(0.08)
     }
 }

@@ -512,6 +512,10 @@ struct CZFSourceGridErrorView: View {
         .background(
             RoundedRectangle(cornerRadius: LCTheme.Radius.card)
                 .fill(Color(uiColor: UIColor.secondarySystemBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LCTheme.Radius.card)
+                        .strokeBorder(LCTheme.ColorToken.cardStroke, lineWidth: 1)
+                )
         )
     }
 }
@@ -1087,6 +1091,10 @@ struct CZFSourceDetailView: View {
             .background(
                 RoundedRectangle(cornerRadius: LCTheme.Radius.card)
                     .fill(Color(uiColor: UIColor.secondarySystemBackground))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LCTheme.Radius.card)
+                            .strokeBorder(LCTheme.ColorToken.cardStroke, lineWidth: 1)
+                    )
             )
         } else if item.isLoading {
             ProgressView("lc.sources.loading".loc)

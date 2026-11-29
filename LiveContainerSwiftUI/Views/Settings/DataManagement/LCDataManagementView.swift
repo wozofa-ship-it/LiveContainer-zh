@@ -900,7 +900,7 @@ struct LCDataManagementView : View {
                     exportCZFSettings()
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "square.and.arrow.up", color: .blue)
+                        LCSettingsIcon(systemName: "square.and.arrow.up", color: .accentColor)
                         Text("导出设置")
                     }
                 }
@@ -938,7 +938,7 @@ struct LCDataManagementView : View {
                         moveAppGroupFolderFromPrivateToAppGroup()
                     } label: {
                         HStack {
-                            LCSettingsIcon(systemName: "tray.and.arrow.up.fill", color: .blue)
+                            LCSettingsIcon(systemName: "tray.and.arrow.up.fill", color: .accentColor)
                             Text("lc.settings.appGroupPrivateToShare".loc)
                         }
                     }
@@ -1004,7 +1004,7 @@ struct LCDataManagementView : View {
                     Task { await clearCacheFiles() }
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "externaldrive.fill", color: .blue)
+                        LCSettingsIcon(systemName: "externaldrive.fill", color: .accentColor)
                         Text("lc.settings.cleanCaches".loc) 
                     }
                 }
@@ -1043,7 +1043,7 @@ struct LCDataManagementView : View {
                     )
                 } label: {
                     HStack {
-                        LCSettingsIcon(systemName: "doc.on.doc", color: .blue)
+                        LCSettingsIcon(systemName: "doc.on.doc", color: .accentColor)
                         Text("lc.settings.backupAll".loc)
                     }
                 }

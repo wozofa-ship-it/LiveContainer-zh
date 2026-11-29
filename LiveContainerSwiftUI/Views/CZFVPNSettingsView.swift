@@ -390,7 +390,7 @@ struct CZFVPNSettingsView: View {
                 HStack(spacing: LCTheme.Spacing.s) {
                     if vpnNodeSelecting {
                         Image(systemName: vpnSelectedNodeLinks.contains(link) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(vpnSelectedNodeLinks.contains(link) ? Color.blue : Color.secondary)
+                            .foregroundStyle(vpnSelectedNodeLinks.contains(link) ? Color.accentColor : Color.secondary)
                     }
                     CZFVPNNodeLabel(
                         link: link,
@@ -745,7 +745,7 @@ struct CZFVPNSettingsView: View {
         }
         Toggle(isOn: $vpnAutoRotate) {
             HStack {
-                LCSettingsIcon(systemName: "arrow.triangle.2.circlepath", color: .blue.opacity(0.85))
+                LCSettingsIcon(systemName: "arrow.triangle.2.circlepath", color: .accentColor.opacity(0.85))
                 Text("节点自动轮换")
             }
         }

@@ -1685,6 +1685,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             .padding(.vertical, 8)
         }
         .background(RoundedRectangle(cornerRadius: LCTheme.Radius.m).fill(Color(.secondarySystemBackground)))
+        .overlay(RoundedRectangle(cornerRadius: LCTheme.Radius.m).strokeBorder(LCTheme.ColorToken.cardStroke, lineWidth: 1))
         .padding(.horizontal, 12)
         .padding(.top, 8)
     }

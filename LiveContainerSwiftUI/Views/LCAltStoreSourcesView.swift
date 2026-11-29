@@ -3960,6 +3960,10 @@ private struct AltStoreSourceSectionView: View {
                 .background(
                     RoundedRectangle(cornerRadius: LCTheme.Radius.card)
                         .fill(Color(uiColor: UIColor.secondarySystemBackground))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: LCTheme.Radius.card)
+                                .strokeBorder(LCTheme.ColorToken.cardStroke, lineWidth: 1)
+                        )
                 )
             } else if item.isLoading {
                 ProgressView("lc.sources.loading".loc)
@@ -4288,8 +4292,9 @@ struct LCSourceAppBanner: View {
                 .fixedSize()
                 .background(
                     // 下载是可点的主操作：以前平灰和旁边绿/橙
-                    // 状态钮同排，看着像被禁用了，改蓝色
-                    Capsule().fill(Color.blue)
+                    // 状态钮同排，看着像被禁用了，改主色
+                    // （第十一版：由写死蓝改跟随 AccentColor 主色）
+                    Capsule().fill(Color.accentColor)
                 )
                 .clipShape(Capsule())
                 let isDylib = (app.latestVersion?.downloadURL.pathExtension.lowercased() == "dylib")
