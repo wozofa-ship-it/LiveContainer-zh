@@ -276,6 +276,15 @@ final class LCAppBannerRootView: UIView {
         // （容器在 App 设置里看和改）；备注是用户自己写的内容，保留
         versionLabel.text = "\(model.version)"
         versionLabel.textColor = textColor
+        // 第八十五版：图标文字两开关（App 页网格设置 sheet 里
+        // 关）——标准库现读，键缺省 true 与 @AppStorage 默认一
+        // 致；update 每次刷新都重读，改完回列表即生效。只藏
+        // 文字本身：名称行的角标、版本行的到期/上次启动段照
+        // 常，detailStack 的无障碍标签在下面按 model 现拼、
+        // 不读这两个开关，VoiceOver 照常念名。
+        let czfDefaults = UserDefaults.standard
+        nameLabel.isHidden = !(czfDefaults.object(forKey: "CZFShowAppName") as? Bool ?? true)
+        versionLabel.isHidden = !(czfDefaults.object(forKey: "CZFShowAppVersion") as? Bool ?? true)
         // F1（3.8.635）：签名剩余天数角标——版本行旁；读不到
         // （无 mobileprovision / 未读到）不显示；≤7 天或已过期变红。
         // 文案走 CZFSignatureExpiry.label 同一份。

@@ -104,4 +104,84 @@ enum CZFUpdateCheck {
         }
         return nil
     }
+
+    // MARK: - 静默检查（第八十五版）
+
+    /// 静默检查缓存：一个 JSON 串存标准库——day 是上次静默检查
+    /// 的自然日起点（epoch 秒），found 是那次查到的新版（没查到
+    /// 不写 found 键）。设备本地状态，已进设置备份的跳过名单
+    /// （LCDataManagementView 的 skip 集，CZFUpdatableAppCount
+    /// 同款先例），别让它跟着备份到处跑。
+    private static let silentCacheKey = "CZFUpdateSilentCache"
+
+    /// 启动静默检查：每天（自然日）最多查一次，只把结果写进
+    /// 缓存，绝不跳转安装、绝不弹窗——跳转只发生在设置页手动
+    /// 点「检查更新」的 startUpdateCheck 里，两条路径在此分开。
+    /// 先落当天标记再发请求：断网/超时失败也算今天查过，当天
+    /// 不再重试、完全无声（上次查到的 found 原样保留）；下次
+    /// 启动若已是新的一天，照常再查。
+    static func silentCheckIfNeeded() {
+        let today = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
+        let cache = readSilentCache()
+        if let cache, cache.day == today { return }
+        writeSilentCache(day: today, found: cache?.found)
+        check { result in
+            guard case .success(let info) = result else { return }
+            // 有新版判定与设置页手动路径同一口径：本机提交读
+            // 不到不算有、与发布源相同不算有、本地构建日期不
+            // 早于发布时间不算有（防无声降级，同 B3）。
+            guard let current = currentCommit(), current != info.commit else {
+                writeSilentCache(day: today, found: nil)
+                return
+            }
+            if let publishedAt = info.publishedAt,
+               let buildDate = currentBuildDate(),
+               publishedAt <= buildDate {
+                writeSilentCache(day: today, found: nil)
+                return
+            }
+            writeSilentCache(day: today, found: info)
+        }
+    }
+
+    /// 设置页读静默结果：缓存里有 found、且本机还没升到那个
+    /// 提交，才返回；本机提交读不到按手动路径同口径不算有。
+    static func silentFoundInfo() -> CZFUpdateInfo? {
+        guard let found = readSilentCache()?.found,
+              let current = currentCommit(), current != found.commit else { return nil }
+        return found
+    }
+
+    private static func readSilentCache() -> (day: TimeInterval, found: CZFUpdateInfo?)? {
+        guard let raw = UserDefaults.standard.string(forKey: silentCacheKey),
+              let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let day = (dict["day"] as? NSNumber)?.doubleValue else { return nil }
+        var found: CZFUpdateInfo?
+        if let f = dict["found"] as? [String: Any],
+           let commit = f["commit"] as? String,
+           let urlString = f["url"] as? String,
+           let url = URL(string: urlString) {
+            found = CZFUpdateInfo(
+                commit: commit,
+                publishedAt: (f["publishedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) },
+                downloadURL: url,
+                message: f["message"] as? String)
+        }
+        return (day, found)
+    }
+
+    private static func writeSilentCache(day: TimeInterval, found: CZFUpdateInfo?) {
+        var dict: [String: Any] = ["day": day]
+        if let found {
+            var f: [String: Any] = ["commit": found.commit, "url": found.downloadURL.absoluteString]
+            if let publishedAt = found.publishedAt { f["publishedAt"] = publishedAt.timeIntervalSince1970 }
+            if let message = found.message { f["message"] = message }
+            dict["found"] = f
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: dict),
+           let raw = String(data: data, encoding: .utf8) {
+            UserDefaults.standard.set(raw, forKey: silentCacheKey)
+        }
+    }
 }

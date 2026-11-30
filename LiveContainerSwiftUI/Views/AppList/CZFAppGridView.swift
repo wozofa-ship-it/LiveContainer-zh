@@ -637,6 +637,13 @@ struct CZFAppGridCell: View {
     // 字典含已忽略但有新版的 App，hasUpdate 仍以 ID 集为准）。
     @AppStorage("CZFUpdatableLatestVersions") private var czfUpdatableLatestVersions = ""
     @AppStorage("CZFUpdatableBundleIDs") private var czfUpdatableBundleIDs = ""
+    // 图标文字两开关（第八十五版）：关名称藏名字行（连同它的
+    // 34pt 预留高一起不渲染，格子只剩图标+副行）、关版本只把
+    // 副行里的版本号段摘掉（到期段保留）；默认开 = 现状不变。
+    // VoiceOver 标签在下面 .accessibilityLabel(app.displayName)
+    // 单独挂，不跟视觉显隐走。
+    @AppStorage("CZFShowAppName") private var czfShowAppName = true
+    @AppStorage("CZFShowAppVersion") private var czfShowAppVersion = true
     // 3.8.645（F1）：导出 IPA——分享表要分享的 tmp .ipa（nil = 未导出/已分享完）
     // 与导出进行中标志（导出放后台线程，别卡主线程；导出中按钮置灰防重入）。
     @State private var czfExportIPAURL: URL?
@@ -704,20 +711,25 @@ struct CZFAppGridCell: View {
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            Text(app.displayName)
-                // 名字（3.8.421，建议第 3、4 条）：长名字自动缩小
-                // （minimumScaleFactor 0.7），最多两行、超长仍截断
-                // 加省略号（3.8.428，设置审计 #30：旧注释写“缩到
-                // 两行内显示全、不再截断”，与 .lineLimit(2) 矛盾，
-                // 只改注释、行数行为不动）；晕影按深浅模式换色
-                //（3.8.428，设置审计 #37：源格子同款，深色黑晕影、
-                // 浅色白晕影），黑字压在深色背景图上也能读。
-                .font(.footnote)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .top)
-                .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
+            // 第八十五版：名称开关关时整行不渲染——连 minHeight
+            // 34 的预留高一起去掉，格子高度随内容收，不留空行；
+            // VoiceOver 标签是单独的 .accessibilityLabel，不受影响。
+            if czfShowAppName {
+                Text(app.displayName)
+                    // 名字（3.8.421，建议第 3、4 条）：长名字自动缩小
+                    // （minimumScaleFactor 0.7），最多两行、超长仍截断
+                    // 加省略号（3.8.428，设置审计 #30：旧注释写“缩到
+                    // 两行内显示全、不再截断”，与 .lineLimit(2) 矛盾，
+                    // 只改注释、行数行为不动）；晕影按深浅模式换色
+                    //（3.8.428，设置审计 #37：源格子同款，深色黑晕影、
+                    // 浅色白晕影），黑字压在深色背景图上也能读。
+                    .font(.footnote)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .top)
+                    .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
+            }
             // F1（3.8.635）：签名剩余天数角标——读不到不显示；
             // ≤7 天或已过期变红（与列表横幅同款口径，文案走
             // CZFSignatureExpiry.label 同一份）。
@@ -725,7 +737,9 @@ struct CZFAppGridCell: View {
             // 无到期时只显版本，版本号取不到 `"?"` 时不显示），不新增行、
             // 不改 cell 高度；`app.version` 是 `LCAppModel` 公开计算属性。
             let czfCaptionText: String = {
-                let versionText = app.version == "?" ? nil : app.version
+                // 第八十五版：版本开关关时只摘版本号段，到期段
+                // （签名剩余天数）是警告不是版本号，照常拼。
+                let versionText = (czfShowAppVersion && app.version != "?") ? app.version : nil
                 if let daysLeft = expiryDays[app.appInfo.bundlePath()] {
                     let expiryText = CZFSignatureExpiry.label(forDaysLeft: daysLeft)
                     if let versionText { return "\(versionText) · \(expiryText)" }
@@ -1268,6 +1282,12 @@ struct CZFAppGridSettingsView: View {
     // 自定义排序页（3.8.428，App 页 #6）：网格没有拖拽排序，
     // 从设置页进；与 LCAppListView 的排序菜单同款 sheet。
     @State private var showCustomSort = false
+    // 图标文字两开关（第八十五版）：App 列表格子/横幅图标下
+    // （旁）的名称与版本号显隐；标准库 CZF 键，进设置备份。
+    // 格子（CZFAppGridCell）与横幅（LCAppBannerRootView）各自
+    // 读同一键，默认开 = 现状逐字不变。
+    @AppStorage("CZFShowAppName") private var czfShowAppName = true
+    @AppStorage("CZFShowAppVersion") private var czfShowAppVersion = true
 
     var body: some View {
         NavigationView {
@@ -1281,6 +1301,16 @@ struct CZFAppGridSettingsView: View {
                         Text("列表模式").tag(false)
                     }
                     .pickerStyle(.segmented)
+                }
+                // 图标文字（第八十五版）：只对 App 页——源页格子
+                // 显示的是源里的 App、不读这两把键，照排序段的
+                // showSort 口径在源页藏掉整段免得误导。关掉名称
+                // 只藏格子/横幅上的文字，VoiceOver 标签照旧。
+                if showSort {
+                    Section("图标文字") {
+                        Toggle("显示 App 名称", isOn: $czfShowAppName)
+                        Toggle("显示 App 版本号", isOn: $czfShowAppVersion)
+                    }
                 }
                 // 排序入口（3.8.428，App 页 #6）：网格不能拖动排序
                 //（LazyVGrid 拖拽重排风险大，这批只做设置入口），

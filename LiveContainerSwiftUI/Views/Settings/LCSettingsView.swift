@@ -422,6 +422,24 @@ struct LCSettingsView: View {
                 isViewAppeared = true
             }
         }
+        .onAppear {
+            // 第八十五版：静默检查命中的新版预填——只在用户还没
+            // 手动查过（updateInfo 仍空、文案仍是初始值）时接管
+            // 呈现，文案与手动查到新版同款（有新版 · 日期，下方
+            // 小字与三个安装入口随 updateInfo 一起出现）；自动跳
+            // 安装只在 startUpdateCheck 的回调里发生，这里不跳。
+            if updateInfo == nil, updateStatusText == "点一下检查",
+               let silent = CZFUpdateCheck.silentFoundInfo() {
+                updateInfo = silent
+                var text = "有新版"
+                if let date = silent.publishedAt {
+                    let formatter = DateFormatter()
+                    formatter.dateFormat = "yyyy-MM-dd"
+                    text += " · \(formatter.string(from: date))"
+                }
+                updateStatusText = text
+            }
+        }
         .onChange(of: sharedModel.deepLink) { link in
             guard sharedModel.selectedTab == .settings, let link else { return }
             sharedModel.deepLink = nil
@@ -1018,6 +1036,14 @@ struct LCSettingsView: View {
                     Text(updateStatusText)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    // 第八十五版：有新版小红点——updateInfo 非空
+                    //（静默命中预填或手动查到）就亮，升完/无新版
+                    // 自然不亮；只加呈现，不动检查与跳转行为。
+                    if updateInfo != nil {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: 8, height: 8)
+                    }
                 }
             }
             .disabled(updateChecking)

@@ -29,6 +29,13 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
         // dylib 部署进全局 Tweaks，不等用户打开设置页
         LCSettingsView.syncKeepAliveAtLaunch()
 
+        // 静默检查更新（第八十五版）：启动后查一次、每天最多
+        // 一次（自然日口径，CZFUpdateCheck 内部把关），只把
+        // 结果写进缓存供设置页呈现——不跳转、不弹窗；手动点
+        // 「检查更新」才跳安装，两条路径在 CZFUpdateCheck 里
+        // 分开。check 是 URLSession 异步回调，这里不阻塞 init。
+        CZFUpdateCheck.silentCheckIfNeeded()
+
         // P2（3.8.279）：冷启动扫描移出主线程——原来 init 里同步
         // 枚举 bundle 目录、逐个读两个 plist 建 LCAppInfo/Model，
         // 几十次解析堵在首帧之前。改后台扫：先出首帧，扫完回主

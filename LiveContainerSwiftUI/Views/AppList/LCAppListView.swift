@@ -1912,6 +1912,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @AppStorage("CZFAppListGridMode") private var czfGridMode = true
     @AppStorage("CZFAppGridColumns") private var czfGridColumns = 5
     @AppStorage("CZFAppGridIconSize") private var czfGridIconSize = 0
+    // 图标文字两开关（第八十五版）：本视图声明它们只为让开关
+    // 变化时 body 重算——列表横幅经 updateUIViewController 重跑
+    // update 立即跟着变；网格格子自己也读同一键。开关本体在
+    // 网格设置 sheet 的「图标文字」段。
+    @AppStorage("CZFShowAppName") private var czfShowAppName = true
+    @AppStorage("CZFShowAppVersion") private var czfShowAppVersion = true
     @State private var czfGridSettingsShow = false
     // 自定义背景（3.8.413）：版本号与网格设置页共用，选图/清除时 +1；
     // 图片存 Documents，onAppear/onChange 重读。
