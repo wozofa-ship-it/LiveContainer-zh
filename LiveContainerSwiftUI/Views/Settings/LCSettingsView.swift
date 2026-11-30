@@ -496,9 +496,7 @@ struct LCSettingsView: View {
     private var czfNoSettingsSectionMatches: Bool {
         let q = czfSearchText.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return false }
-        return !czfSettingsSectionMatches("免JIT模式 证书 导入证书 删除证书 诊断")
-            && !czfSettingsSectionMatches("多LiveContainer 多开 分身 诊断")
-            && !czfSettingsSectionMatches("JIT 启用工具 地址 UDID StikDebug SideJITServer")
+        return !czfSettingsSectionMatches("免JIT模式 证书 导入证书 删除证书 诊断 多LiveContainer 多开 分身 JIT 启用工具 地址 UDID StikDebug SideJITServer")
             && !czfSettingsSectionMatches("模拟器 32位 emulator")
             && !czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 主题色 颜色 色盘 dark mode appearance theme color")
             && !czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App 下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download")
@@ -513,9 +511,9 @@ struct LCSettingsView: View {
     // body 的 Form 只剩两行（3.8.688 体检查超时的教训：表达式
     // 撑大前先拆子 builder）；versionFooter 常驻，不进过滤。
     @ViewBuilder private var czfFilteredSettingsSections: some View {
-        if czfSettingsSectionMatches("免JIT模式 证书 导入证书 删除证书 诊断") { jitLessSection }
-        if czfSettingsSectionMatches("多LiveContainer 多开 分身 诊断") { multiLCSection }
-        if czfSettingsSectionMatches("JIT 启用工具 地址 UDID StikDebug SideJITServer") { jitSection }
+        // 第九十四版：免JIT/多开/JIT 三节已归并为一节（runModeSection），
+        // 搜索关键词取原三串并集（逐词保留），两处关键词表同步。
+        if czfSettingsSectionMatches("免JIT模式 证书 导入证书 删除证书 诊断 多LiveContainer 多开 分身 JIT 启用工具 地址 UDID StikDebug SideJITServer") { runModeSection }
         if czfSettingsSectionMatches("模拟器 32位 emulator") { emulatorSection }
         if czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 主题色 颜色 色盘 dark mode appearance theme color") { interfaceSection }
         if czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App 下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download") { miscSection }
@@ -535,9 +533,16 @@ struct LCSettingsView: View {
         }
     }
 
-    @ViewBuilder private var jitLessSection: some View {
-        if sharedModel.multiLCStatus != 2 {
-            Section{
+    // 第九十四版：免JIT / 多开 / JIT 三节归并为一节——三组各带
+    // 小标题行与说明小字行（原各节 header/footer 文案挪进来，一
+    // 字不改）；每组的显隐条件、每行的键/默认值/动作与归并前逐
+    // 字一致，只动排布。跨节联动原样保留：multiLCStatus==2 时
+    // 免JIT整组消失、诊断行改在多开组出现（互斥，不是重复）。
+    @ViewBuilder private var runModeSection: some View {
+        Section {
+            // —— 免JIT组（原免JIT节）——
+            if sharedModel.multiLCStatus != 2 {
+                czfRunGroupTitle("lc.settings.jitLess".loc)
                 if !certificateDataFound {
                     Button {
                         Task{ await importCertificate() }
@@ -580,18 +585,12 @@ struct LCSettingsView: View {
                         Text("lc.settings.jitlessDiagnose".loc)
                     }
                 }
-
-            } header: {
-                Text("lc.settings.jitLess".loc)
-            } footer: {
-                Text("lc.settings.jitLessDesc".loc)
+                czfRunGroupDesc("lc.settings.jitLessDesc".loc)
             }
-        }
-    }
 
-    @ViewBuilder private var multiLCSection: some View {
-        if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
-            Section{
+            // —— 多开组（原多开节；原节无 header，小标题用首行同名键）——
+            if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
+                czfRunGroupTitle("lc.settings.multiLC".loc)
                 NavigationLink {
                     LCMultiLCManagementView()
                 } label: {
@@ -616,14 +615,11 @@ struct LCSettingsView: View {
                         }
                     }
                 }
-            } footer: {
-                Text("lc.settings.multiLCDesc".loc)
+                czfRunGroupDesc("lc.settings.multiLCDesc".loc)
             }
-        }
-    }
 
-    @ViewBuilder private var jitSection: some View {
-        Section {
+            // —— JIT组（原JIT节）——
+            czfRunGroupTitle("JIT")
             if JITEnabler == .SideJITServer || JITEnabler == .JITStreamerEBLegacy {
                 HStack {
                     LCSettingsIcon(systemName: "globe", color: LCThemeColor.accent)
@@ -652,12 +648,22 @@ struct LCSettingsView: View {
                     Text("lc.settings.jitEnabler".loc)
                 }
             }
-
-        } header: {
-            Text("JIT")
-        } footer: {
-            Text("lc.settings.JitDesc".loc)
+            czfRunGroupDesc("lc.settings.JitDesc".loc)
         }
+    }
+
+    // 第九十四版：归并节内的小标题行与说明小字行（样式对齐界面
+    // 区“说明挪到行下小字”的既有做法）。
+    private func czfRunGroupTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+    }
+
+    private func czfRunGroupDesc(_ desc: String) -> some View {
+        Text(desc)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var emulatorSection: some View {
