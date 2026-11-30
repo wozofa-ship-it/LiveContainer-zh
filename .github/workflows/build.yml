@@ -121,15 +121,24 @@ jobs:
       # （含 NDK），key 带 go.mod/go.sum 哈希，依赖变了自动失效。
       # Go 的构建缓存是内容寻址的，源码变了对应条目自动重编，
       # 不会拿旧代码顶。命中时 gomobile 那步从几分钟降到 1 分钟内。
+      # 第九十七版修真路径：原缓存里的 ~/.cache/go-build 是 Linux 的
+      # GOCACHE 路径，macOS 上 Go 的构建缓存实际在 ~/Library/Caches/
+      # go-build——模块缓存一直在命中、构建缓存一直存了个空目录，
+      # Libbox 每跑近乎全量重编（v96 实测 5.25 分钟）。补上真路径；
+      # key 升 v2 是因为 actions/cache 同 key 不可覆盖，旧缓存里没
+      # 有新路径，不换 key 永远存不进去；restore-keys 带旧前缀，
+      # 首跑仍能先拿到旧缓存里的模块与 gomobile 数据垫底。
       - name: Cache Go build (for sing-box Libbox build)
         uses: actions/cache@v4
         with:
           path: |
             ~/go/pkg/mod
+            ~/Library/Caches/go-build
             ~/.cache/go-build
             ~/go/pkg/gomobile
-          key: ${{ runner.os }}-go-${{ hashFiles('SingBoxGo/go.mod', 'SingBoxGo/go.sum') }}
+          key: ${{ runner.os }}-go-v2-${{ hashFiles('SingBoxGo/go.mod', 'SingBoxGo/go.sum') }}
           restore-keys: |
+            ${{ runner.os }}-go-v2-
             ${{ runner.os }}-go-
       - name: Setup Go (for sing-box Libbox build)
         uses: actions/setup-go@v5
@@ -148,13 +157,28 @@ jobs:
           gomobile bind -ldflags "-s -w" -target ios/arm64 -tags "with_quic" -o ../Vendor/Libbox.xcframework ./libbox  # 去符号+Dwarf：给包瘦身（行为不变）
           ls -lh ../Vendor/Libbox.xcframework/ios-arm64/Libbox.framework/Libbox
           ls ../Vendor/Libbox.xcframework
+      # 构建缓存提速（第九十七版）：Archive 是整条流水线最大头
+      # （v96 实测 11.6 分钟）。开 Xcode 官方编译缓存
+      # （COMPILATION_CACHE_ENABLE_CACHING，Xcode 16+）：编译产物
+      # 按全部输入内容寻址存进 CompilationCache.noindex，苹果就是
+      # 按跨机构建共享设计的，命中错了最多是不命中重编，不可能
+      # 拿旧产物顶包。用滚动 key（每跑必存新的一份、restore 取
+      # 最近一份），不绑源码哈希——内容寻址本身保证正确性。
+      # 缓存目录不存在时 actions/cache 只警告不报错，最坏没提速。
+      - name: Cache Xcode compilation cache
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+          key: ${{ runner.os }}-xcode-cc-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-cc-
       - name: Archive
         env:
           scheme: ${{ steps.scheme.outputs.scheme }}
           filetype_parameter: ${{ steps.filetype_parameter.outputs.filetype_parameter }}
           file_to_build: ${{ steps.file_to_build.outputs.file_to_build }}
         run: |
-          xcodebuild archive -archivePath "$archive_path" -scheme "$scheme" -"$filetype_parameter" "$file_to_build" -sdk iphoneos -arch arm64 -configuration Release 2>&1 | tee archive-raw.log | xcpretty
+          xcodebuild archive -archivePath "$archive_path" -scheme "$scheme" -"$filetype_parameter" "$file_to_build" -sdk iphoneos -arch arm64 -configuration Release COMPILATION_CACHE_ENABLE_CACHING=YES 2>&1 | tee archive-raw.log | xcpretty
           code=${PIPESTATUS[0]}
           if [ $code -ne 0 ]; then
             echo "=== RAW LINK ERRORS (undefined symbols) ==="
@@ -163,6 +187,11 @@ jobs:
             grep "error:" archive-raw.log | head -30
           fi
           exit $code
+      # 第九十七版诊断：打印编译缓存实际大小，验证缓存路径与命中
+      # 情况（目录不存在只 echo，不许让这一步红）。
+      - name: Report compilation cache size
+        run: |
+          du -sh ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex 2>/dev/null || echo "compilation cache dir not found"
       # 533 两次 Archive exit 65、整份日志 0 条红字：xcpretty 流里看不到真因，
       # archive-raw.log 又随 runner 销毁丢了；失败时把它存为 artifact，
       # 下次红了直接下载原文定位。
