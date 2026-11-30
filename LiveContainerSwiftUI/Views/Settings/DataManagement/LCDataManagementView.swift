@@ -366,6 +366,22 @@ struct LCDataManagementView : View {
     @State private var importDecryptPassword = ""
     @State private var importDecryptError: String?
     @State private var pendingEncryptedEnvelope: [String: Any]?
+    // 第七十五版：数据备份单文件加密——导出设密码 sheet 与导入
+    // 解密 sheet 的状态，与设置备份加密同口径：密码只活在这些
+    // @State 里、用完即清，永不落盘、不进 UserDefaults、不进备份。
+    @State private var showBackupExportEncryptSheet = false
+    @State private var backupExportEncryptPassword = ""
+    @State private var backupExportEncryptPasswordConfirm = ""
+    @State private var backupExportEncryptError: String?
+    @State private var pendingEncryptedExportFolderURL: URL?
+    @State private var showBackupImportDecryptSheet = false
+    @State private var backupImportDecryptPassword = ""
+    @State private var backupImportDecryptError: String?
+    @State private var backupImportDecryptBusy = false
+    // 导入选到加密单文件时，临时目录先不删（等密码 sheet 走完），
+    // 根 URL 与原选文件名暂存于此；确认/取消后由收尾逻辑清理。
+    @State private var pendingEncryptedImportTmpRoot: URL?
+    @State private var pendingEncryptedImportPickedName = ""
     @State private var showScheduleBackup = false
     @State private var scheduleEnabled = false
     @State private var scheduleHour = 3
@@ -608,6 +624,96 @@ struct LCDataManagementView : View {
             .fileImporter(isPresented: $showBackupZipImporter, allowedContentTypes: [UTType.zip]) { result in
                 handleBackupZipImport(result)
             }
+            // 第七十五版：单文件加密的两个密码 sheet——各挪一个
+            // background 叶子、各占一条分支（3.8.588 L120 同因由：
+            // 同一视图叠多个弹窗类修饰符会互相抢占）。
+            .background(
+                EmptyView()
+                    .sheet(isPresented: $showBackupExportEncryptSheet) {
+                        NavigationView {
+                            Form {
+                                Section {
+                                    SecureField("设置密码", text: $backupExportEncryptPassword)
+                                    SecureField("再输一遍密码", text: $backupExportEncryptPasswordConfirm)
+                                } header: {
+                                    Text("给这份备份设个密码")
+                                } footer: {
+                                    Text("先把备份打包成一个文件，再用这个密码整体加密。密码只用来加密这一份文件，不会存下来。忘了密码，这份备份就再也解不开了。")
+                                }
+                                if let backupExportEncryptError {
+                                    Section {
+                                        Text(backupExportEncryptError)
+                                            .foregroundColor(.red)
+                                    }
+                                }
+                            }
+                            .navigationTitle("导出加密备份")
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("取消") {
+                                        showBackupExportEncryptSheet = false
+                                        backupExportEncryptPassword = ""
+                                        backupExportEncryptPasswordConfirm = ""
+                                        pendingEncryptedExportFolderURL = nil
+                                    }
+                                }
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("加密导出") {
+                                        if backupExportEncryptPassword.isEmpty {
+                                            backupExportEncryptError = "密码不能为空"
+                                        } else if backupExportEncryptPassword != backupExportEncryptPasswordConfirm {
+                                            backupExportEncryptError = "两遍密码不一样"
+                                        } else if let folderURL = pendingEncryptedExportFolderURL {
+                                            let pw = backupExportEncryptPassword
+                                            backupExportEncryptPassword = ""
+                                            backupExportEncryptPasswordConfirm = ""
+                                            pendingEncryptedExportFolderURL = nil
+                                            showBackupExportEncryptSheet = false
+                                            Task { await exportBackupAsSingleFileEncrypted(folderURL, password: pw) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            )
+            .background(
+                EmptyView()
+                    .sheet(isPresented: $showBackupImportDecryptSheet) {
+                        NavigationView {
+                            Form {
+                                Section {
+                                    SecureField("输入这份备份的密码", text: $backupImportDecryptPassword)
+                                } header: {
+                                    Text("这是加密备份")
+                                } footer: {
+                                    Text("输对导出时设的密码才能导入。")
+                                }
+                                if let backupImportDecryptError {
+                                    Section {
+                                        Text(backupImportDecryptError)
+                                            .foregroundColor(.red)
+                                    }
+                                }
+                            }
+                            .navigationTitle("导入加密备份")
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("取消") {
+                                        cancelEncryptedBackupImport()
+                                    }
+                                    .disabled(backupImportDecryptBusy)
+                                }
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("解密导入") {
+                                        Task { await decryptAndImportEncryptedBackup() }
+                                    }
+                                    .disabled(backupImportDecryptPassword.isEmpty || backupImportDecryptBusy)
+                                }
+                            }
+                        }
+                    }
+            )
             .navigationTitle("lc.settings.restoreBackup".loc)
             .onAppear {
                 czfDirectCoverAppeared = true
@@ -3483,6 +3589,19 @@ struct LCDataManagementView : View {
                 Label("导出为单文件", systemImage: "archivebox")
             }
             .tint(LCThemeColor.accent)
+            // 第七十五版：单文件加密导出——先照「导出为单文件」
+            // 打 zip，再整体加密成一个文件。密码 sheet 挂在恢复
+            // 页的 background 叶子上（见 restoreBackupContent）。
+            Button {
+                pendingEncryptedExportFolderURL = folderURL
+                backupExportEncryptPassword = ""
+                backupExportEncryptPasswordConfirm = ""
+                backupExportEncryptError = nil
+                showBackupExportEncryptSheet = true
+            } label: {
+                Label("导出为单文件（加密）", systemImage: "lock")
+            }
+            .tint(.orange)
         }
     }
 
@@ -8934,6 +9053,57 @@ struct LCDataManagementView : View {
         }
     }
 
+    // 第七十五版：单文件加密导出——先照「导出为单文件」原样打
+    // zip，再用密码把整个 zip 流式加密成一个文件（CZFDataBackup
+    // Crypto，分块 AES-GCM、大文件不整读内存），走现有导出
+    // picker；中间 zip 在加密完当场删，加密产物由 picker 的
+    // onFinish 清。密码只在本函数参数里活一趟，不存任何地方。
+    func exportBackupAsSingleFileEncrypted(_ folderURL: URL, password: String) async {
+        let name = folderURL.lastPathComponent
+        await MainActor.run { restoreSheetNotice = "正在把「\(name)」打包并加密…" }
+        let fm = FileManager.default
+        let zipURL = fm.temporaryDirectory.appendingPathComponent("\(name).zip")
+        let encURL = fm.temporaryDirectory.appendingPathComponent("\(name)-加密.zip")
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try CZFBackupZipWriter.writeZip(of: folderURL, to: zipURL)
+                try CZFDataBackupCrypto.encryptFile(from: zipURL, to: encURL, password: password)
+            }.value
+        } catch let error as CZFBackupZipError {
+            try? fm.removeItem(at: zipURL)
+            try? fm.removeItem(at: encURL)
+            await MainActor.run {
+                restoreSheetNotice = nil
+                errorInfo = "打包失败：\(error.humanMessage)"
+                errorShow = true
+            }
+            return
+        } catch let error as CZFDataBackupCryptoError {
+            try? fm.removeItem(at: zipURL)
+            try? fm.removeItem(at: encURL)
+            await MainActor.run {
+                restoreSheetNotice = nil
+                errorInfo = "加密失败：\(error.humanMessage)"
+                errorShow = true
+            }
+            return
+        } catch {
+            try? fm.removeItem(at: zipURL)
+            try? fm.removeItem(at: encURL)
+            await MainActor.run {
+                restoreSheetNotice = nil
+                errorInfo = "打包失败：\(error.localizedDescription)"
+                errorShow = true
+            }
+            return
+        }
+        try? fm.removeItem(at: zipURL)
+        await MainActor.run {
+            restoreSheetNotice = nil
+            presentExportPicker(for: encURL, cleanupURL: encURL)
+        }
+    }
+
     func handleBackupZipImport(_ result: Result<URL, Error>) {
         guard case .success(let picked) = result else { return }
         Task { await importBackupZip(from: picked) }
@@ -8946,22 +9116,106 @@ struct LCDataManagementView : View {
     // 合格的移进本地 Backups 库——之后点列表里那一行走原有恢复
     // 流程（范围选择、锁定备份人脸关口都照旧）。验不过/解压失败
     // 只报错、不写任何数据；临时目录无论成败都清。
+    // 第七十五版：拷完先按文件头魔数认加密单文件——是就把临时
+    // 目录留给密码 sheet（decryptAndImportEncryptedBackup 解密
+    // 后汇入同一条后半段）；不是则与七十二版完全同一条路。
     func importBackupZip(from picked: URL) async {
         let fm = FileManager.default
         let tmpRoot = fm.temporaryDirectory.appendingPathComponent("CZFBackupZipImport-\(UUID().uuidString)")
-        defer { try? fm.removeItem(at: tmpRoot) }
+        // 加密路要把 tmpRoot 留给密码 sheet，本函数返回时不能删。
+        var keepTmpRoot = false
+        defer { if !keepTmpRoot { try? fm.removeItem(at: tmpRoot) } }
+        let localZip: URL
         do {
             try fm.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
             let scoped = picked.startAccessingSecurityScopedResource()
             defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
             try? fm.startDownloadingUbiquitousItem(at: picked)
-            let localZip = tmpRoot.appendingPathComponent("import.zip")
+            localZip = tmpRoot.appendingPathComponent("import.zip")
             try fm.copyItem(at: picked, to: localZip)
+        } catch {
+            await MainActor.run {
+                errorInfo = error.localizedDescription
+                errorShow = true
+            }
+            return
+        }
+        if CZFDataBackupCrypto.isEncryptedFile(at: localZip) {
+            keepTmpRoot = true
+            await MainActor.run {
+                pendingEncryptedImportTmpRoot = tmpRoot
+                pendingEncryptedImportPickedName = picked.lastPathComponent
+                backupImportDecryptPassword = ""
+                backupImportDecryptError = nil
+                backupImportDecryptBusy = false
+                showBackupImportDecryptSheet = true
+            }
+            return
+        }
+        await finishBackupZipImport(zipURL: localZip, tmpRoot: tmpRoot, pickedBaseName: picked.deletingPathExtension().lastPathComponent)
+    }
+
+    // 第七十五版：导入密码 sheet 点「取消」——清掉暂存的临时
+    // 目录与密码状态，不留任何东西。
+    func cancelEncryptedBackupImport() {
+        showBackupImportDecryptSheet = false
+        backupImportDecryptPassword = ""
+        backupImportDecryptError = nil
+        if let tmpRoot = pendingEncryptedImportTmpRoot {
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
+        pendingEncryptedImportTmpRoot = nil
+        pendingEncryptedImportPickedName = ""
+    }
+
+    // 第七十五版：加密单文件的解密步——check 先验分密码对错
+    // （错了留在 sheet 里重试），验过后流式解密到临时 zip，再
+    // 走 finishBackupZipImport 与明文导入完全同一条路（安全
+    // 解压+验收+移入）。任一失败零写入，临时目录收尾清。
+    func decryptAndImportEncryptedBackup() async {
+        guard let tmpRoot = pendingEncryptedImportTmpRoot, !backupImportDecryptBusy else { return }
+        backupImportDecryptBusy = true
+        let password = backupImportDecryptPassword
+        backupImportDecryptPassword = ""
+        let pickedName = pendingEncryptedImportPickedName
+        let encZip = tmpRoot.appendingPathComponent("import.zip")
+        let plainZip = tmpRoot.appendingPathComponent("decrypted.zip")
+        let outcome = await Task.detached(priority: .userInitiated) {
+            CZFDataBackupCrypto.decryptFile(from: encZip, to: plainZip, password: password)
+        }.value
+        backupImportDecryptBusy = false
+        switch outcome {
+        case .success:
+            pendingEncryptedImportTmpRoot = nil
+            pendingEncryptedImportPickedName = ""
+            showBackupImportDecryptSheet = false
+            await finishBackupZipImport(zipURL: plainZip, tmpRoot: tmpRoot, pickedBaseName: (pickedName as NSString).deletingPathExtension)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        case .wrongPassword:
+            backupImportDecryptError = "密码不对，再试一次"
+        case .corrupted:
+            cancelEncryptedBackupImport()
+            errorInfo = "这个文件已损坏，解不开"
+            errorShow = true
+        case .ioFailed(let message):
+            cancelEncryptedBackupImport()
+            errorInfo = message
+            errorShow = true
+        }
+    }
+
+    // 单文件导入的后半段（第七十二版从 importBackupZip 拆出，
+    // 明文 zip 与解密出的 zip 共用，行为与拆分前逐字一致）：
+    // 安全解压 → isValidBackupFolder 验收 → 移进本地 Backups
+    // 库。tmpRoot 由调用方负责清理。
+    func finishBackupZipImport(zipURL: URL, tmpRoot: URL, pickedBaseName: String) async {
+        let fm = FileManager.default
+        do {
             let extractDir = tmpRoot.appendingPathComponent("extracted")
             try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
             let extractResult: (code: Int32, errorCode: Int) = await Task.detached(priority: .userInitiated) {
                 var nsError: NSError?
-                let rc = czfExtractZipSecurely(localZip.path, extractDir.path, Progress(totalUnitCount: 0), &nsError)
+                let rc = czfExtractZipSecurely(zipURL.path, extractDir.path, Progress(totalUnitCount: 0), &nsError)
                 return (rc, nsError?.code ?? 0)
             }.value
             if extractResult.code == 2 {
@@ -8988,7 +9242,7 @@ struct LCDataManagementView : View {
                 candidateName = children[0].lastPathComponent
             } else if Self.isValidBackupFolder(extractDir) {
                 candidate = extractDir
-                candidateName = picked.deletingPathExtension().lastPathComponent
+                candidateName = pickedBaseName
             } else {
                 throw NSError(domain: "CZFBackupZipImport", code: 3, userInfo: [NSLocalizedDescriptionKey: "这个文件不是有效的数据备份（里面没有备份应有的内容）"])
             }
@@ -9008,13 +9262,24 @@ struct LCDataManagementView : View {
                 suffix += 1
             }
             let dest = backupsRoot.appendingPathComponent(destName)
-            if candidate == extractDir {
-                try fm.createDirectory(at: dest, withIntermediateDirectories: true)
-                for child in children {
-                    try fm.moveItem(at: child, to: dest.appendingPathComponent(child.lastPathComponent))
+            // 第七十五版（v73 体检 NOTE）：移入中途失败要回滚——
+            // destName 是上面刚挑中的空名、dest 在移入前不存在，
+            // 中途失败就把已建/已移入的半份删掉，不在 Backups 里
+            // 留残缺备份；原有备份不在这个名下，不会误伤。
+            do {
+                if candidate == extractDir {
+                    try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+                    for child in children {
+                        try fm.moveItem(at: child, to: dest.appendingPathComponent(child.lastPathComponent))
+                    }
+                } else {
+                    try fm.moveItem(at: candidate, to: dest)
                 }
-            } else {
-                try fm.moveItem(at: candidate, to: dest)
+            } catch {
+                if fm.fileExists(atPath: dest.path) {
+                    try? fm.removeItem(at: dest)
+                }
+                throw error
             }
             await MainActor.run {
                 backupFolderList = backupFolders(fromExternal: false)
@@ -9449,5 +9714,259 @@ enum CZFBackupZipWriter {
         writeU32(out, UInt32(compressed))
         writeU32(out, UInt32(uncompressed))
         central.append(record)
+    }
+}
+
+// MARK: - 第七十五版：数据备份单文件加密（流式分块 AES-GCM）
+//
+// 把「导出为单文件」的 zip 整体加密成一个文件（仍以 .zip 结尾
+// 命名，导入选择器照样能选；旧版本 App 拿到它只会按普通 zip
+// 导入、在解压那步按原有文案报「打不开/不是有效的压缩文件」
+// 失败，不会写坏任何数据）。数据可达 GB 级，全程流式分块、
+// 不整读内存。
+//
+// 文件格式（多字节整数全是小端）：
+//   文件头 95 字节：魔数「CZFEncryptedDataBackup」(22) + 版本(1)
+//   + PBKDF2 迭代数(4) + 盐(16) + check(32：派生密钥对固定串的
+//   HMAC，解密前先验、分「密码不对」与「文件损坏」) + 分块明文
+//   大小(4) + nonce 前缀(8) + 明文总长(8)。
+//   之后逐块：密文段长度(4) + 密文 + GCM tag(16)。第 i 块的
+//   nonce = 头里的随机前缀(8) + 块序号(4)，块序号同时作附加
+//   认证数据——块被调换、增删、改一字节，GCM 都打不开。
+// 口令派生与设置备份加密（第六十九版）同一条：PBKDF2-HMAC-
+// SHA256、600,000 次、随机 16 字节盐，直接复用
+// CZFSettingsBackupCrypto.pbkdf2SHA256。密码只在调用参数里
+// 活一趟，永不落盘。
+enum CZFDataBackupCryptoError: Error {
+    case ioFailed(String)
+
+    var humanMessage: String {
+        switch self {
+        case .ioFailed(let what): return what
+        }
+    }
+}
+
+enum CZFDataBackupCrypto {
+    static let magic = "CZFEncryptedDataBackup"
+    static let formatVersion: UInt8 = 1
+    static let iterations = 600_000
+    /// 每块明文 1 MiB：块数 = 体积 / 1MiB，GB 级也只有几千块。
+    static let chunkPlainSize = 1 << 20
+    private static let checkMessage = Data("CZFEncryptedDataBackup.check.v1".utf8)
+    private static var magicData: Data { Data(magic.utf8) }
+    /// 22 魔数 + 1 版本 + 4 迭代 + 16 盐 + 32 check + 4 块大小
+    /// + 8 nonce 前缀 + 8 明文总长。
+    private static let headerSize = 22 + 1 + 4 + 16 + 32 + 4 + 8 + 8
+
+    /// 导入侧识别：只读文件头 22 字节比魔数。
+    static func isEncryptedFile(at url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        return handle.readData(ofLength: magicData.count) == magicData
+    }
+
+    private static func deriveKey(password: String, salt: Data, iterations: Int) -> SymmetricKey {
+        SymmetricKey(data: CZFSettingsBackupCrypto.pbkdf2SHA256(password: Data(password.utf8), salt: salt, iterations: iterations))
+    }
+
+    private static func checkValue(for key: SymmetricKey) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: checkMessage, using: key))
+    }
+
+    /// 第 i 块的 nonce：随机前缀(8) + 块序号小端(4) = 12 字节。
+    private static func chunkNonce(prefix: Data, index: UInt64) -> AES.GCM.Nonce {
+        var data = prefix
+        data.append(leData(UInt32(truncatingIfNeeded: index)))
+        // 长度由构造保证是 12，try! 不会失败。
+        return try! AES.GCM.Nonce(data: data)
+    }
+
+    /// 块序号作附加认证数据：块与位置绑定，调换顺序也过不了。
+    private static func chunkAAD(index: UInt64) -> Data {
+        leData(index)
+    }
+
+    private static func leData<T: FixedWidthInteger>(_ v: T) -> Data {
+        var data = Data()
+        let le = v.littleEndian
+        for i in 0..<MemoryLayout<T>.size {
+            data.append(UInt8(truncatingIfNeeded: le >> (8 * i)))
+        }
+        return data
+    }
+
+    private static func readLE<T: FixedWidthInteger>(_ type: T.Type, from data: Data, at offset: Int) -> T {
+        var value: T = 0
+        for i in 0..<MemoryLayout<T>.size {
+            value |= T(data[offset + i]) << (8 * i)
+        }
+        return value
+    }
+
+    /// 把 src 文件流式加密写到 dst（同步、阻塞，调用方放后台
+    /// 线程）。失败抛 CZFDataBackupCryptoError 且删掉半成品 dst。
+    static func encryptFile(from src: URL, to dst: URL, password: String) throws {
+        let fm = FileManager.default
+        let total: UInt64
+        let inHandle: FileHandle
+        do {
+            let attrs = try fm.attributesOfItem(atPath: src.path)
+            total = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+            inHandle = try FileHandle(forReadingFrom: src)
+        } catch {
+            throw CZFDataBackupCryptoError.ioFailed("要加密的文件读不到：\(error.localizedDescription)")
+        }
+        defer { try? inHandle.close() }
+
+        let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        // nonce 前缀只要 8 字节随机：借 128 位随机源取前 8 字节。
+        let noncePrefix = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }.prefix(8)
+        let key = deriveKey(password: password, salt: salt, iterations: iterations)
+
+        if fm.fileExists(atPath: dst.path) {
+            try? fm.removeItem(at: dst)
+        }
+        guard fm.createFile(atPath: dst.path, contents: nil) else {
+            throw CZFDataBackupCryptoError.ioFailed("加密文件建不出来（空间不足？）")
+        }
+        let outHandle: FileHandle
+        do {
+            outHandle = try FileHandle(forWritingTo: dst)
+        } catch {
+            try? fm.removeItem(at: dst)
+            throw CZFDataBackupCryptoError.ioFailed("加密文件打不开：\(error.localizedDescription)")
+        }
+        do {
+            var header = Data()
+            header.append(magicData)
+            header.append(formatVersion)
+            header.append(leData(UInt32(iterations)))
+            header.append(salt)
+            header.append(checkValue(for: key))
+            header.append(leData(UInt32(chunkPlainSize)))
+            header.append(noncePrefix)
+            header.append(leData(total))
+            outHandle.write(header)
+
+            var index: UInt64 = 0
+            var remaining = total
+            while remaining > 0 {
+                let want = Int(min(UInt64(chunkPlainSize), remaining))
+                let chunk = inHandle.readData(ofLength: want)
+                guard chunk.count == want else {
+                    throw CZFDataBackupCryptoError.ioFailed("要加密的文件读不全")
+                }
+                let sealed = try AES.GCM.seal(chunk, using: key, nonce: chunkNonce(prefix: noncePrefix, index: index), authenticating: chunkAAD(index: index))
+                var payload = sealed.ciphertext
+                payload.append(sealed.tag)
+                outHandle.write(leData(UInt32(payload.count)))
+                outHandle.write(payload)
+                remaining -= UInt64(want)
+                index += 1
+            }
+            try outHandle.synchronize()
+            try outHandle.close()
+        } catch let error as CZFDataBackupCryptoError {
+            try? outHandle.close()
+            try? fm.removeItem(at: dst)
+            throw error
+        } catch {
+            try? outHandle.close()
+            try? fm.removeItem(at: dst)
+            throw CZFDataBackupCryptoError.ioFailed("加密失败：\(error.localizedDescription)")
+        }
+    }
+
+    enum DecryptOutcome {
+        case success
+        case wrongPassword
+        case corrupted
+        case ioFailed(String)
+    }
+
+    /// 流式解密 src 到 dst（同步、阻塞，调用方放后台线程）：
+    /// 先验 check 分密码对错，之后逐块验 GCM；任一失败删掉
+    /// 半成品 dst、零落地。
+    static func decryptFile(from src: URL, to dst: URL, password: String) -> DecryptOutcome {
+        let fm = FileManager.default
+        guard let inHandle = try? FileHandle(forReadingFrom: src) else {
+            return .ioFailed("文件打不开")
+        }
+        defer { try? inHandle.close() }
+        let header = inHandle.readData(ofLength: headerSize)
+        guard header.count == headerSize,
+              header.subdata(in: 0..<magicData.count) == magicData,
+              header[magicData.count] == formatVersion else {
+            return .corrupted
+        }
+        var offset = magicData.count + 1
+        let fileIterations = Int(readLE(UInt32.self, from: header, at: offset)); offset += 4
+        let salt = header.subdata(in: offset..<(offset + 16)); offset += 16
+        let expectedCheck = header.subdata(in: offset..<(offset + 32)); offset += 32
+        let fileChunkSize = Int(readLE(UInt32.self, from: header, at: offset)); offset += 4
+        let noncePrefix = header.subdata(in: offset..<(offset + 8)); offset += 8
+        let total = readLE(UInt64.self, from: header, at: offset)
+        guard fileIterations > 0, fileIterations <= 10_000_000,
+              fileChunkSize > 0, fileChunkSize <= 64 << 20 else {
+            return .corrupted
+        }
+        let key = deriveKey(password: password, salt: salt, iterations: fileIterations)
+        guard checkValue(for: key) == expectedCheck else {
+            return .wrongPassword
+        }
+
+        if fm.fileExists(atPath: dst.path) {
+            try? fm.removeItem(at: dst)
+        }
+        guard fm.createFile(atPath: dst.path, contents: nil),
+              let outHandle = try? FileHandle(forWritingTo: dst) else {
+            return .ioFailed("解密文件建不出来（空间不足？）")
+        }
+        // 失败统一收尾：关文件 + 删半成品，零落地。
+        func fail(_ outcome: DecryptOutcome) -> DecryptOutcome {
+            try? outHandle.close()
+            try? fm.removeItem(at: dst)
+            return outcome
+        }
+        var index: UInt64 = 0
+        var remaining = total
+        while remaining > 0 {
+            let lenData = inHandle.readData(ofLength: 4)
+            guard lenData.count == 4 else { return fail(.corrupted) }
+            let sealedLen = Int(readLE(UInt32.self, from: lenData, at: 0))
+            let expectedPlain = Int(min(UInt64(fileChunkSize), remaining))
+            // 密文段 = 明文 + 16 字节 tag，长度先对上才读整段。
+            guard sealedLen == expectedPlain + 16 else { return fail(.corrupted) }
+            let payload = inHandle.readData(ofLength: sealedLen)
+            guard payload.count == sealedLen else { return fail(.corrupted) }
+            let box: AES.GCM.SealedBox
+            do {
+                box = try AES.GCM.SealedBox(nonce: chunkNonce(prefix: noncePrefix, index: index),
+                                             ciphertext: payload.prefix(expectedPlain),
+                                             tag: payload.suffix(16))
+            } catch {
+                return fail(.corrupted)
+            }
+            let plain: Data
+            do {
+                plain = try AES.GCM.open(box, using: key, authenticating: chunkAAD(index: index))
+            } catch {
+                return fail(.corrupted)
+            }
+            guard plain.count == expectedPlain else { return fail(.corrupted) }
+            outHandle.write(plain)
+            remaining -= UInt64(expectedPlain)
+            index += 1
+        }
+        // 解完应恰好到文件尾：多一个字节都是被动过手脚。
+        guard inHandle.readData(ofLength: 1).isEmpty else { return fail(.corrupted) }
+        do {
+            try outHandle.synchronize()
+            try outHandle.close()
+        } catch {
+            return fail(.ioFailed("解密文件写不完：\(error.localizedDescription)"))
+        }
+        return .success
     }
 }
