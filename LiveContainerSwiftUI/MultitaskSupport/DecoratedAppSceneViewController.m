@@ -104,20 +104,24 @@
     UIImageConfiguration *minimizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
     minimizeImage = [minimizeImage imageWithConfiguration:minimizeConfig];
     UIBarButtonItem *minimizeButton = [[UIBarButtonItem alloc] initWithImage:minimizeImage style:UIBarButtonItemStylePlain target:self action:@selector(minimizeWindow)];
-    minimizeButton.tintColor = [UIColor systemYellowColor];
+    // 窗钮去彩（用户点单「红绿灯太花、像玩具」）：最小化/最大化/关闭
+    // 三钮原来分用系统黄/绿/红，改统一的次级标签灰——单色低调、
+    // 深浅色模式都跟着系统走。只改 tintColor：图标、动作、按钮
+    // 尺寸与点击区域一律不动。
+    minimizeButton.tintColor = [UIColor secondaryLabelColor];
     
     NSString *maximizeImageName = _isMaximized ? @"arrow.down.right.and.arrow.up.left.circle" : @"arrow.up.left.and.arrow.down.right.circle";
     UIImage *maximizeImage = [UIImage systemImageNamed:maximizeImageName];
     UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
     maximizeImage = [maximizeImage imageWithConfiguration:maximizeConfig];
     self.maximizeButton = [[UIBarButtonItem alloc] initWithImage:maximizeImage style:UIBarButtonItemStylePlain target:self action:@selector(maximizeWindow)];
-    self.maximizeButton.tintColor = [UIColor systemGreenColor];
+    self.maximizeButton.tintColor = [UIColor secondaryLabelColor];
     
     UIImage *closeImage = [UIImage systemImageNamed:@"xmark.circle"];
     UIImageConfiguration *closeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
     closeImage = [closeImage imageWithConfiguration:closeConfig];
     UIBarButtonItem *closeButton = [[UIBarButtonItem alloc] initWithImage:closeImage style:UIBarButtonItemStylePlain target:self action:@selector(closeWindow)];
-    closeButton.tintColor = [UIColor systemRedColor];
+    closeButton.tintColor = [UIColor secondaryLabelColor];
     
     NSArray *barButtonItems = @[closeButton, self.maximizeButton, minimizeButton];
     if([NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"]) {
