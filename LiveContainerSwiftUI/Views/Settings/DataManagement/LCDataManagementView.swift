@@ -5,6 +5,7 @@
 //  Created by s s on 2025/4/18.
 //
 
+import Compression
 import CryptoKit
 import SQLite3
 import SwiftUI
@@ -261,6 +262,8 @@ struct LCDataManagementView : View {
     // 不动原有列表口径。
     @State private var czfBackupSearchText = ""
     @State private var showBackupSelect = false
+    // 第七十二版：单文件（zip）备份导入的 fileImporter 开关。
+    @State private var showBackupZipImporter = false
     @State private var backupSelectedIDs = Set<String>()
     // 3.8.404：范围选择独立成页（CZFScopeChoiceView）——旧 dialog
     // 跟踪位随已死的 presentScopeAlert 一并删除；收尾改看“已选
@@ -600,6 +603,11 @@ struct LCDataManagementView : View {
             // 不碰备份列表身份（backupListVersion 防闪退机制不动）
             // 与恢复逻辑。
             .czfScrollDismissesKeyboard()
+            // 第七十二版：单文件备份导入选择器（只认 .zip，即行
+            // 左滑「导出为单文件」的产物）。
+            .fileImporter(isPresented: $showBackupZipImporter, allowedContentTypes: [UTType.zip]) { result in
+                handleBackupZipImport(result)
+            }
             .navigationTitle("lc.settings.restoreBackup".loc)
             .onAppear {
                 czfDirectCoverAppeared = true
@@ -650,6 +658,13 @@ struct LCDataManagementView : View {
                             presentExportPickerForAll()
                         } label: {
                             Label("一键导出全部", systemImage: "square.and.arrow.up")
+                        }
+                        // 第七十二版：单文件备份导入（与行左滑的
+                        // 「导出为单文件」成对）。
+                        Button {
+                            showBackupZipImporter = true
+                        } label: {
+                            Label("从单文件导入…", systemImage: "square.and.arrow.down")
                         }
                         Button(role: .destructive) {
                             showDeleteAllBackupsConfirm = true
@@ -3459,6 +3474,15 @@ struct LCDataManagementView : View {
                 Label(lockedBackupNames.contains(folderURL.lastPathComponent) ? "解锁" : "锁定", systemImage: lockedBackupNames.contains(folderURL.lastPathComponent) ? "lock.open" : "lock")
             }
             .tint(.orange)
+            // 第七十二版：把这份备份整个文件夹打包成一个 .zip
+            // 导出（比导出文件夹好搬运）；导回来走恢复页「全部」
+            // 菜单的「从单文件导入…」。
+            Button {
+                Task { await exportBackupAsSingleFile(folderURL) }
+            } label: {
+                Label("导出为单文件", systemImage: "archivebox")
+            }
+            .tint(LCThemeColor.accent)
         }
     }
 
@@ -8820,7 +8844,9 @@ struct LCDataManagementView : View {
     // 且弹窗与 picker 同一个 runloop 抢呈现位、弹窗会把 picker 静默吞掉
     // （用户点“好”后根本没出现选位置的界面，什么都没导出）；成功只在
     // delegate 的 didPickDocumentsAt 里报（那时系统已把文件拷到用户选的位置）。
-    func presentExportPicker(for url: URL) {
+    // cleanupURL（第七十二版）：picker 选完或取消后删掉这个临
+    // 时文件（单文件导出的临时 zip 用）；不传时行为与原来一致。
+    func presentExportPicker(for url: URL, cleanupURL: URL? = nil) {
         let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
         // 找到最顶层的 VC
         guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
@@ -8834,6 +8860,11 @@ struct LCDataManagementView : View {
             let destName = dest.deletingLastPathComponent().lastPathComponent
             self.successInfo = "已导出到「\(destName.isEmpty ? dest.lastPathComponent : destName)」"
             self.successShow = true
+        }
+        if let cleanupURL {
+            coordinator.onFinish = {
+                try? FileManager.default.removeItem(at: cleanupURL)
+            }
         }
         picker.delegate = coordinator
         exportPickerCoordinator = coordinator
@@ -8867,6 +8898,131 @@ struct LCDataManagementView : View {
         topVC.present(picker, animated: true)
     }
 
+    // 第七十二版：单文件导出——后台把备份文件夹流式打包成一个
+    // .zip（CZFBackupZipWriter），好了走现有导出 picker 让用户选
+    // 存放位置；picker 关掉后临时 zip 由 coordinator 的 onFinish
+    // 删除。原文件夹导出（行上的「导出」）一字不动。
+    func exportBackupAsSingleFile(_ folderURL: URL) async {
+        let name = folderURL.lastPathComponent
+        await MainActor.run { restoreSheetNotice = "正在把「\(name)」打包成单文件…" }
+        let fm = FileManager.default
+        let zipURL = fm.temporaryDirectory.appendingPathComponent("\(name).zip")
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try CZFBackupZipWriter.writeZip(of: folderURL, to: zipURL)
+            }.value
+        } catch let error as CZFBackupZipError {
+            try? fm.removeItem(at: zipURL)
+            await MainActor.run {
+                restoreSheetNotice = nil
+                errorInfo = "打包失败：\(error.humanMessage)"
+                errorShow = true
+            }
+            return
+        } catch {
+            try? fm.removeItem(at: zipURL)
+            await MainActor.run {
+                restoreSheetNotice = nil
+                errorInfo = "打包失败：\(error.localizedDescription)"
+                errorShow = true
+            }
+            return
+        }
+        await MainActor.run {
+            restoreSheetNotice = nil
+            presentExportPicker(for: zipURL, cleanupURL: zipURL)
+        }
+    }
+
+    func handleBackupZipImport(_ result: Result<URL, Error>) {
+        guard case .success(let picked) = result else { return }
+        Task { await importBackupZip(from: picked) }
+    }
+
+    // 第七十二版：单文件导入——先把选中的 zip 拷进临时目录，用
+    // czfExtractZipSecurely 安全解压（条目名带 ../、绝对路径、
+    // 链接跑出目录的整包拒绝，一个文件都不落地），再按现有恢复
+    // 流程的验收口径 isValidBackupFolder 验明是合法数据备份，
+    // 合格的移进本地 Backups 库——之后点列表里那一行走原有恢复
+    // 流程（范围选择、锁定备份人脸关口都照旧）。验不过/解压失败
+    // 只报错、不写任何数据；临时目录无论成败都清。
+    func importBackupZip(from picked: URL) async {
+        let fm = FileManager.default
+        let tmpRoot = fm.temporaryDirectory.appendingPathComponent("CZFBackupZipImport-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmpRoot) }
+        do {
+            try fm.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+            let scoped = picked.startAccessingSecurityScopedResource()
+            defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+            try? fm.startDownloadingUbiquitousItem(at: picked)
+            let localZip = tmpRoot.appendingPathComponent("import.zip")
+            try fm.copyItem(at: picked, to: localZip)
+            let extractDir = tmpRoot.appendingPathComponent("extracted")
+            try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+            let extractResult: (code: Int32, message: String?) = await Task.detached(priority: .userInitiated) {
+                var nsError: NSError?
+                let rc = czfExtractZipSecurely(localZip.path, extractDir.path, Progress(totalUnitCount: 0), &nsError)
+                return (rc, nsError?.localizedDescription)
+            }.value
+            if extractResult.code == 2 {
+                throw NSError(domain: "CZFBackupZipImport", code: 2, userInfo: [NSLocalizedDescriptionKey: "这个文件包含不安全的路径，不是正常的备份文件，已拒绝导入"])
+            }
+            if extractResult.code != 0 {
+                throw NSError(domain: "CZFBackupZipImport", code: 1, userInfo: [NSLocalizedDescriptionKey: "解压失败：文件可能已损坏，或手机空间不足"])
+            }
+            // 找备份文件夹：我们的单文件产物里是恰一个顶层文件夹；
+            // 若 zip 里直接是备份内容（manifest 在根），文件夹名
+            // 取 zip 文件名。
+            let children = try fm.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: [.isDirectoryKey])
+            let candidate: URL
+            let candidateName: String
+            if children.count == 1,
+               (try? children[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                candidate = children[0]
+                candidateName = children[0].lastPathComponent
+            } else if Self.isValidBackupFolder(extractDir) {
+                candidate = extractDir
+                candidateName = picked.deletingPathExtension().lastPathComponent
+            } else {
+                throw NSError(domain: "CZFBackupZipImport", code: 3, userInfo: [NSLocalizedDescriptionKey: "这个文件不是有效的数据备份（里面没有备份应有的内容）"])
+            }
+            guard Self.isValidBackupFolder(candidate) else {
+                throw NSError(domain: "CZFBackupZipImport", code: 3, userInfo: [NSLocalizedDescriptionKey: "这个文件不是有效的数据备份（里面没有备份应有的内容）"])
+            }
+            // 移进本地 Backups 库；重名时加序号，不覆盖已有备份。
+            guard let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                throw NSError(domain: "CZFBackupZipImport", code: 4, userInfo: [NSLocalizedDescriptionKey: "本地备份目录找不到"])
+            }
+            let backupsRoot = docsURL.appendingPathComponent("Backups")
+            try fm.createDirectory(at: backupsRoot, withIntermediateDirectories: true)
+            var destName = candidateName
+            var suffix = 2
+            while fm.fileExists(atPath: backupsRoot.appendingPathComponent(destName).path) {
+                destName = "\(candidateName)-\(suffix)"
+                suffix += 1
+            }
+            let dest = backupsRoot.appendingPathComponent(destName)
+            if candidate == extractDir {
+                try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+                for child in children {
+                    try fm.moveItem(at: child, to: dest.appendingPathComponent(child.lastPathComponent))
+                }
+            } else {
+                try fm.moveItem(at: candidate, to: dest)
+            }
+            await MainActor.run {
+                backupFolderList = backupFolders(fromExternal: false)
+                refreshBackupSizes()
+                restoreSheetNotice = "已导入备份「\(destName)」，点它就能恢复"
+            }
+        } catch {
+            await MainActor.run {
+                errorInfo = error.localizedDescription
+                errorShow = true
+            }
+        }
+    }
+
 }
 
 // 备份导出 picker 的 delegate：UIDocumentPickerViewController 的
@@ -8876,15 +9032,21 @@ struct LCDataManagementView : View {
 // 的回调在系统把文件拷到用户选的位置之后才触发；取消静默，不报成功。
 final class CZFExportPickerCoordinator: NSObject, UIDocumentPickerDelegate {
     var onPick: ((URL) -> Void)?
+    // 第七十二版：选完/取消都会调一次的收尾（单文件导出删临时
+    // zip 用）；不设时与原来行为一致。
+    var onFinish: (() -> Void)?
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         if let url = urls.first {
             onPick?(url)
         }
+        onFinish?()
     }
 
     // 用户取消导出：不报成功，静默。
-    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {}
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        onFinish?()
+    }
 }
 
 // 文件夹选择器（选 iCloud Drive 里的文件夹，授权后用 bookmark 长期访问）
@@ -8995,5 +9157,291 @@ struct CZFScopeChoiceView: View {
         }
         .navigationTitle(isBackup ? "备份范围" : "恢复范围")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 第七十二版：数据备份单文件打包（流式 zip 写入）
+//
+// 把一份文件夹式数据备份打包成一个标准 zip：条目 = 备份文件夹名
+// 打头（解压出来就是原备份文件夹），导入侧解压后按现有
+// isValidBackupFolder 口径验收。写入全程流式：文件逐块（256KB）
+// 过 Compression 的 raw deflate（COMPRESSION_ZLIB）+ 数据描述符，
+// 大文件不整读入内存。只写经典 zip 格式：单个文件、总大小、条目
+// 数任一超过经典格式上限（4GiB / 65535 条）时明确抛错，不产出
+// 坏包（超限时用户可改用原来的文件夹导出）。
+enum CZFBackupZipError: Error {
+    case tooLarge(String)
+    case ioFailed(String)
+
+    var humanMessage: String {
+        switch self {
+        case .tooLarge(let what): return "\(what)超过单文件格式上限，请改用原来的文件夹导出"
+        case .ioFailed(let what): return what
+        }
+    }
+}
+
+enum CZFBackupZipWriter {
+    private static let crcTable: [UInt32] = (0..<256).map { i in
+        var c = UInt32(i)
+        for _ in 0..<8 {
+            c = (c & 1) != 0 ? (0xEDB88320 ^ (c >> 1)) : (c >> 1)
+        }
+        return c
+    }
+
+    private static func updateCRC(_ crc: UInt32, _ data: Data) -> UInt32 {
+        var c = crc
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            for byte in raw {
+                c = crcTable[Int((c ^ UInt32(byte)) & 0xFF)] ^ (c >> 8)
+            }
+        }
+        return c
+    }
+
+    private struct CentralRecord {
+        var name: String
+        var method: UInt16
+        var flags: UInt16
+        var dosTime: UInt16
+        var dosDate: UInt16
+        var crc: UInt32
+        var compressedSize: UInt64
+        var uncompressedSize: UInt64
+        var externalAttrs: UInt32
+        var localHeaderOffset: UInt64
+    }
+
+    private static func dosDateTime(_ date: Date) -> (time: UInt16, date: UInt16) {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone.current
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let year = max(1980, c.year ?? 1980)
+        let dosTime = UInt16(((c.hour ?? 0) << 11) | ((c.minute ?? 0) << 5) | ((c.second ?? 0) / 2))
+        let dosDate = UInt16(((year - 1980) << 9) | ((c.month ?? 1) << 5) | (c.day ?? 1))
+        return (dosTime, dosDate)
+    }
+
+    private static func writeU16(_ out: FileHandle, _ v: UInt16) {
+        var x = v.littleEndian
+        out.write(Data(bytes: &x, count: 2))
+    }
+
+    private static func writeU32(_ out: FileHandle, _ v: UInt32) {
+        var x = v.littleEndian
+        out.write(Data(bytes: &x, count: 4))
+    }
+
+    private static func writeLocalHeader(_ out: FileHandle, record: CentralRecord, sizesInHeader: Bool) {
+        writeU32(out, 0x04034b50)
+        writeU16(out, 20) // version needed
+        writeU16(out, record.flags)
+        writeU16(out, record.method)
+        writeU16(out, record.dosTime)
+        writeU16(out, record.dosDate)
+        writeU32(out, sizesInHeader ? record.crc : 0)
+        writeU32(out, sizesInHeader ? UInt32(record.compressedSize) : 0)
+        writeU32(out, sizesInHeader ? UInt32(record.uncompressedSize) : 0)
+        let nameData = Data(record.name.utf8)
+        writeU16(out, UInt16(nameData.count))
+        writeU16(out, 0) // extra
+        out.write(nameData)
+    }
+
+    /// 把 folderURL 整个文件夹打包成 zip 写到 outURL（同步、阻塞，
+    /// 调用方放后台线程）。条目名以文件夹名打头。
+    static func writeZip(of folderURL: URL, to outURL: URL) throws {
+        let fm = FileManager.default
+        let folderName = folderURL.lastPathComponent
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+        guard let enumerator = fm.enumerator(at: folderURL, includingPropertiesForKeys: keys, options: []) else {
+            throw CZFBackupZipError.ioFailed("备份文件夹读不到")
+        }
+        var items: [(url: URL, rel: String)] = []
+        for case let url as URL in enumerator {
+            let rel = String(url.path.dropFirst(folderURL.path.count + 1))
+            if !rel.isEmpty { items.append((url, rel)) }
+        }
+        items.sort { $0.rel < $1.rel }
+        if items.count + 1 > 65535 {
+            throw CZFBackupZipError.tooLarge("备份里的文件数量")
+        }
+
+        if fm.fileExists(atPath: outURL.path) {
+            try fm.removeItem(at: outURL)
+        }
+        guard fm.createFile(atPath: outURL.path, contents: nil) else {
+            throw CZFBackupZipError.ioFailed("打包文件建不出来（空间不足？）")
+        }
+        let out: FileHandle
+        do {
+            out = try FileHandle(forWritingTo: outURL)
+        } catch {
+            throw CZFBackupZipError.ioFailed("打包文件打不开：\(error.localizedDescription)")
+        }
+        defer { try? out.close() }
+
+        var central: [CentralRecord] = []
+        func appendStoredEntry(name: String, content: Data?, externalAttrs: UInt32, mtime: Date) throws {
+            let dt = dosDateTime(mtime)
+            var record = CentralRecord(name: name, method: 0, flags: 0x0800, dosTime: dt.time, dosDate: dt.date,
+                                       crc: 0, compressedSize: 0, uncompressedSize: 0,
+                                       externalAttrs: externalAttrs, localHeaderOffset: out.offsetInFile)
+            if let content {
+                record.crc = updateCRC(0xFFFF_FFFF, content) ^ 0xFFFF_FFFF
+                record.compressedSize = UInt64(content.count)
+                record.uncompressedSize = UInt64(content.count)
+            }
+            writeLocalHeader(out, record: record, sizesInHeader: true)
+            if let content { out.write(content) }
+            central.append(record)
+        }
+
+        // 顶层文件夹本身一条目录条目
+        let folderMtime = (try? fm.attributesOfItem(atPath: folderURL.path))?[.modificationDate] as? Date ?? Date()
+        try appendStoredEntry(name: folderName + "/", content: nil, externalAttrs: (0o40755 << 16), mtime: folderMtime)
+
+        for item in items {
+            let values = try item.url.resourceValues(forKeys: Set(keys))
+            let mtime = values.contentModificationDate ?? Date()
+            let entryName = folderName + "/" + item.rel
+            if values.isDirectory == true {
+                try appendStoredEntry(name: entryName + "/", content: nil, externalAttrs: (0o40755 << 16), mtime: mtime)
+            } else if values.isSymbolicLink == true {
+                let target = try fm.destinationOfSymbolicLink(atPath: item.url.path)
+                try appendStoredEntry(name: entryName, content: Data(target.utf8), externalAttrs: (0o120777 << 16), mtime: mtime)
+            } else if values.isRegularFile == true {
+                try appendFileEntry(out: out, central: &central, fileURL: item.url, entryName: entryName, mtime: mtime)
+            }
+            // 其它类型（socket/fifo 等）备份里不该有，跳过不打包。
+        }
+
+        // 中央目录
+        let cdOffset = out.offsetInFile
+        for record in central {
+            if record.localHeaderOffset > 0xFFFF_FFFF || cdOffset > 0xFFFF_FFFF {
+                throw CZFBackupZipError.tooLarge("备份体积")
+            }
+            writeU32(out, 0x02014b50)
+            writeU16(out, (3 << 8) | 20) // version made by: Unix + 2.0
+            writeU16(out, 20)
+            writeU16(out, record.flags)
+            writeU16(out, record.method)
+            writeU16(out, record.dosTime)
+            writeU16(out, record.dosDate)
+            writeU32(out, record.crc)
+            writeU32(out, UInt32(record.compressedSize))
+            writeU32(out, UInt32(record.uncompressedSize))
+            let nameData = Data(record.name.utf8)
+            writeU16(out, UInt16(nameData.count))
+            writeU16(out, 0) // extra
+            writeU16(out, 0) // comment
+            writeU16(out, 0) // disk
+            writeU16(out, 0) // internal attrs
+            writeU32(out, record.externalAttrs)
+            writeU32(out, UInt32(record.localHeaderOffset))
+            out.write(nameData)
+        }
+        let cdSize = out.offsetInFile - cdOffset
+        writeU32(out, 0x06054b50)
+        writeU16(out, 0)
+        writeU16(out, 0)
+        writeU16(out, UInt16(central.count))
+        writeU16(out, UInt16(central.count))
+        writeU32(out, UInt32(cdSize))
+        writeU32(out, UInt32(cdOffset))
+        writeU16(out, 0)
+        try out.synchronize()
+    }
+
+    /// 普通文件一条 deflate 条目：本地头尺寸留空（flags 带数据描
+    /// 述符位），逐块压缩写出，最后补数据描述符。
+    private static func appendFileEntry(out: FileHandle, central: inout [CentralRecord], fileURL: URL, entryName: String, mtime: Date) throws {
+        let dt = dosDateTime(mtime)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let size = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
+        if size > 0xFFFF_FFFF {
+            throw CZFBackupZipError.tooLarge("备份里的单个文件")
+        }
+        let perms = (attrs?[.posixPermissions] as? NSNumber)?.uint32Value ?? 0o644
+        var record = CentralRecord(name: entryName, method: 8, flags: 0x0808, dosTime: dt.time, dosDate: dt.date,
+                                   crc: 0, compressedSize: 0, uncompressedSize: 0,
+                                   externalAttrs: ((0o100000 | perms) << 16), localHeaderOffset: out.offsetInFile)
+        if size == 0 {
+            record.method = 0
+            record.flags = 0x0800
+            writeLocalHeader(out, record: record, sizesInHeader: true)
+            central.append(record)
+            return
+        }
+        writeLocalHeader(out, record: record, sizesInHeader: false)
+
+        let inHandle: FileHandle
+        do {
+            inHandle = try FileHandle(forReadingFrom: fileURL)
+        } catch {
+            throw CZFBackupZipError.ioFailed("备份文件读不到：\(fileURL.lastPathComponent)")
+        }
+        defer { try? inHandle.close() }
+
+        let chunkSize = 256 * 1024
+        let srcBuf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: chunkSize)
+        let dstBuf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: chunkSize)
+        defer {
+            srcBuf.deallocate()
+            dstBuf.deallocate()
+        }
+        var stream = compression_stream(dst_ptr: dstBuf.baseAddress!, dst_size: 0,
+                                        src_ptr: UnsafePointer(srcBuf.baseAddress!), src_size: 0,
+                                        state: nil)
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+            throw CZFBackupZipError.ioFailed("压缩器起不来")
+        }
+        defer { compression_stream_destroy(&stream) }
+
+        var crc: UInt32 = 0xFFFF_FFFF
+        var uncompressed: UInt64 = 0
+        var compressed: UInt64 = 0
+        var inputDone = false
+        var reachedEnd = false
+        while !reachedEnd {
+            if stream.src_size == 0 && !inputDone {
+                let chunk = inHandle.readData(ofLength: chunkSize)
+                if chunk.isEmpty {
+                    inputDone = true
+                } else {
+                    chunk.copyBytes(to: srcBuf)
+                    stream.src_ptr = UnsafePointer(srcBuf.baseAddress!)
+                    stream.src_size = chunk.count
+                    crc = updateCRC(crc, chunk)
+                    uncompressed += UInt64(chunk.count)
+                }
+            }
+            stream.dst_ptr = dstBuf.baseAddress!
+            stream.dst_size = chunkSize
+            // COMPRESSION_STREAM_CONTINUE 在 Swift 里没有同名常量，值就是 0。
+            let streamFlags: Int32 = inputDone ? Int32(bitPattern: COMPRESSION_STREAM_FINALIZE.rawValue) : 0
+            let status = compression_stream_process(&stream, streamFlags)
+            let produced = chunkSize - stream.dst_size
+            if produced > 0 {
+                out.write(Data(bytes: dstBuf.baseAddress!, count: produced))
+                compressed += UInt64(produced)
+            }
+            if status == COMPRESSION_STATUS_END {
+                reachedEnd = true
+            } else if status != COMPRESSION_STATUS_OK {
+                throw CZFBackupZipError.ioFailed("压缩失败：\(fileURL.lastPathComponent)")
+            }
+        }
+        record.crc = crc ^ 0xFFFF_FFFF
+        record.compressedSize = compressed
+        record.uncompressedSize = uncompressed
+        // 数据描述符
+        writeU32(out, 0x08074b50)
+        writeU32(out, record.crc)
+        writeU32(out, UInt32(compressed))
+        writeU32(out, UInt32(uncompressed))
+        central.append(record)
     }
 }

@@ -248,3 +248,152 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
     // 当成解包成功。之前无条件 return 0，坏包一路往下报的全是错的错。
     return (r == ARCHIVE_EOF) ? 0 : 1;
 }
+
+// 第七十二版：备份单文件导入专用安全解压（声明见 unarchive.h）。
+// 第 1 遍只读条目头做整包校验，任一条目不合格整包拒绝、什么都不
+// 落地：
+//   - 条目名为空、绝对路径（/ 开头）、任一路径分量是 ..
+//   - 拼到解压目录后标准化仍跑出解压目录（兜底上面分量检查的
+//     边角写法）
+//   - 符号链接/硬链接的目标是绝对路径，或相对条目所在目录解析
+//     后跑出解压目录
+// 第 2 遍才真正解压：与 extract 同款流式 copy_data，但写盘选项
+// 加 SECURE_NODOTDOT / SECURE_NOABSOLUTEPATHS / SECURE_SYMLINKS，
+// 就算校验有漏网，libarchive 自己也会拒绝写出目录外的文件。
+static BOOL czfResolvedPathIsInside(NSString *resolvedPath, NSString *destStd) {
+    return [resolvedPath isEqualToString:destStd] || [resolvedPath hasPrefix:[destStd stringByAppendingString:@"/"]];
+}
+
+int czfExtractZipSecurely(NSString* fileToExtract, NSString* extractionPath, NSProgress* progress, NSError** error) {
+    NSString *destStd = [extractionPath stringByStandardizingPath];
+    struct archive *a;
+    struct archive_entry *entry;
+    int r;
+
+    // 第 1 遍：整包校验。
+    a = archive_read_new();
+    archive_read_support_format_all(a);
+    archive_read_support_filter_all(a);
+    if ((r = archive_read_open_filename(a, fileToExtract.fileSystemRepresentation, 10240))) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: @"文件打不开或不是有效的压缩文件"}];
+        }
+        archive_read_free(a);
+        return 1;
+    }
+    while ((r = archive_read_next_header(a, &entry)) != ARCHIVE_EOF) {
+        if (r < ARCHIVE_OK) {
+            if (error) {
+                const char *msg = archive_error_string(a);
+                *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: msg ? [NSString stringWithUTF8String:msg] : @"文件已损坏"}];
+            }
+            archive_read_close(a);
+            archive_read_free(a);
+            return 1;
+        }
+        const char *rawName = archive_entry_pathname(entry);
+        NSString *name = rawName ? [NSString stringWithUTF8String:rawName] : nil;
+        BOOL unsafe = NO;
+        if (name.length == 0 || [name hasPrefix:@"/"]) {
+            unsafe = YES;
+        }
+        if (!unsafe) {
+            for (NSString *component in [name componentsSeparatedByString:@"/"]) {
+                if ([component isEqualToString:@".."]) { unsafe = YES; break; }
+            }
+        }
+        if (!unsafe) {
+            NSString *joined = [[extractionPath stringByAppendingPathComponent:name] stringByStandardizingPath];
+            if (!czfResolvedPathIsInside(joined, destStd)) unsafe = YES;
+        }
+        if (!unsafe) {
+            mode_t fileType = archive_entry_filetype(entry);
+            const char *rawLink = NULL;
+            if (fileType == AE_IFLNK) rawLink = archive_entry_symlink(entry);
+            if (fileType == AE_IFREG && archive_entry_hardlink(entry)) rawLink = archive_entry_hardlink(entry);
+            if (rawLink) {
+                NSString *target = [NSString stringWithUTF8String:rawLink];
+                if (target.length == 0 || [target hasPrefix:@"/"]) {
+                    unsafe = YES;
+                } else {
+                    // 链接目标相对链接所在目录解析（硬链接目标相对
+                    // 解压根解析，libarchive 的口径）。
+                    NSString *baseDir = (fileType == AE_IFLNK) ? [name stringByDeletingLastPathComponent] : @"";
+                    NSString *resolved = [[[extractionPath stringByAppendingPathComponent:baseDir] stringByAppendingPathComponent:target] stringByStandardizingPath];
+                    if (!czfResolvedPathIsInside(resolved, destStd)) unsafe = YES;
+                }
+            }
+        }
+        if (unsafe) {
+            if (error) {
+                *error = [NSError errorWithDomain:@"CZFZipExtract" code:2 userInfo:@{NSLocalizedDescriptionKey: @"包含不安全的路径"}];
+            }
+            archive_read_close(a);
+            archive_read_free(a);
+            return 2;
+        }
+        if (progress) progress.totalUnitCount += archive_entry_size(entry);
+    }
+    archive_read_close(a);
+    archive_read_free(a);
+
+    // 第 2 遍：带 SECURE 标志流式解压（与 extract 同款两段式）。
+    int flags = ARCHIVE_EXTRACT_TIME;
+    flags |= ARCHIVE_EXTRACT_PERM;
+    flags |= ARCHIVE_EXTRACT_ACL;
+    flags |= ARCHIVE_EXTRACT_FFLAGS;
+    flags |= ARCHIVE_EXTRACT_SECURE_NODOTDOT;
+    flags |= ARCHIVE_EXTRACT_SECURE_NOABSOLUTEPATHS;
+    flags |= ARCHIVE_EXTRACT_SECURE_SYMLINKS;
+
+    a = archive_read_new();
+    archive_read_support_format_all(a);
+    archive_read_support_filter_all(a);
+    if ((r = archive_read_open_filename(a, fileToExtract.fileSystemRepresentation, 10240))) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: @"文件打不开或不是有效的压缩文件"}];
+        }
+        archive_read_free(a);
+        return 1;
+    }
+    struct archive *ext = archive_write_disk_new();
+    archive_write_disk_set_options(ext, flags);
+    archive_write_disk_set_standard_lookup(ext);
+
+    while ((r = archive_read_next_header(a, &entry)) != ARCHIVE_EOF) {
+        if (r < ARCHIVE_OK)
+            fprintf(stderr, "%s\n", archive_error_string(a));
+        if (r < ARCHIVE_WARN)
+            break;
+        NSString* currentFile = [NSString stringWithUTF8String:archive_entry_pathname(entry)];
+        NSString* fullOutputPath = [extractionPath stringByAppendingPathComponent:currentFile];
+        archive_entry_set_pathname(entry, fullOutputPath.fileSystemRepresentation);
+        r = archive_write_header(ext, entry);
+        if (r < ARCHIVE_OK) {
+            fprintf(stderr, "%s\n", archive_error_string(ext));
+            if (r < ARCHIVE_WARN) break;
+        } else if (archive_entry_size(entry) > 0) {
+            r = copy_data(a, ext, progress);
+            if (r < ARCHIVE_OK)
+                fprintf(stderr, "%s\n", archive_error_string(ext));
+            if (r < ARCHIVE_WARN)
+                break;
+        }
+        r = archive_write_finish_entry(ext);
+        if (r < ARCHIVE_OK)
+            fprintf(stderr, "%s\n", archive_error_string(ext));
+        if (r < ARCHIVE_WARN)
+            break;
+    }
+    archive_read_close(a);
+    archive_read_free(a);
+    archive_write_close(ext);
+    archive_write_free(ext);
+    if (r != ARCHIVE_EOF) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: @"解压失败，文件可能已损坏或手机空间不足"}];
+        }
+        return 1;
+    }
+    return 0;
+}
