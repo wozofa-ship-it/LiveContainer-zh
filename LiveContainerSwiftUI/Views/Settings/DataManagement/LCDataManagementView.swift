@@ -9437,9 +9437,16 @@ struct CZFScopeChoiceView: View {
 // 打头（解压出来就是原备份文件夹），导入侧解压后按现有
 // isValidBackupFolder 口径验收。写入全程流式：文件逐块（256KB）
 // 过 Compression 的 raw deflate（COMPRESSION_ZLIB）+ 数据描述符，
-// 大文件不整读入内存。只写经典 zip 格式：单个文件、总大小、条目
-// 数任一超过经典格式上限（4GiB / 65535 条）时明确抛错，不产出
-// 坏包（超限时用户可改用原来的文件夹导出）。
+// 大文件不整读入内存。
+//
+// 第七十七版：经典 zip 的 4GiB / 65535 条上限拆掉，改 Zip64——
+// 小备份仍写经典格式、产物与第七十二版逐字一致；只有真接近上限
+// 才启用 Zip64 结构：单个文件未压缩大小达到 zip64SizeThreshold
+// （经典上限前 1MiB）时，该条目本地头尺寸填 0xFFFFFFFF 并带
+// Zip64 扩展、数据描述符改 8 字节尺寸、版本置 45；中央目录按
+// 字段逐个判断，超 32 位的字段填饱和值并把真值写进该条的
+// Zip64 扩展；条目数、中央目录大小/偏移任一超经典上限时，
+// 经典结尾前补 Zip64 结尾记录与定位符、经典字段填饱和值。
 enum CZFBackupZipError: Error {
     case tooLarge(String)
     case ioFailed(String)
@@ -9482,7 +9489,14 @@ enum CZFBackupZipWriter {
         var uncompressedSize: UInt64
         var externalAttrs: UInt32
         var localHeaderOffset: UInt64
+        /// 本条是否按 Zip64 写（写本地头时已定，中央目录照此办）。
+        var zip64: Bool = false
     }
+
+    /// Zip64 启用阈值：单文件未压缩大小达到这个数就按 Zip64 条目
+    /// 写。比经典上限 0xFFFFFFFF 低 1MiB，给 deflate 对不可压缩
+    /// 数据的微小膨胀留余量（压缩后大小写本地头时还不知道）。
+    private static let zip64SizeThreshold: UInt64 = 0xFFFF_FFFF - 0x10_0000
 
     private static func dosDateTime(_ date: Date) -> (time: UInt16, date: UInt16) {
         var cal = Calendar(identifier: .gregorian)
@@ -9504,20 +9518,52 @@ enum CZFBackupZipWriter {
         out.write(Data(bytes: &x, count: 4))
     }
 
+    private static func writeU64(_ out: FileHandle, _ v: UInt64) {
+        var x = v.littleEndian
+        out.write(Data(bytes: &x, count: 8))
+    }
+
+    private static func appendU16(_ data: inout Data, _ v: UInt16) {
+        var x = v.littleEndian
+        data.append(Data(bytes: &x, count: 2))
+    }
+
+    private static func appendU64(_ data: inout Data, _ v: UInt64) {
+        var x = v.littleEndian
+        data.append(Data(bytes: &x, count: 8))
+    }
+
     private static func writeLocalHeader(_ out: FileHandle, record: CentralRecord, sizesInHeader: Bool) {
         writeU32(out, 0x04034b50)
-        writeU16(out, 20) // version needed
+        writeU16(out, record.zip64 ? 45 : 20) // version needed
         writeU16(out, record.flags)
         writeU16(out, record.method)
         writeU16(out, record.dosTime)
         writeU16(out, record.dosDate)
-        writeU32(out, sizesInHeader ? record.crc : 0)
-        writeU32(out, sizesInHeader ? UInt32(record.compressedSize) : 0)
-        writeU32(out, sizesInHeader ? UInt32(record.uncompressedSize) : 0)
         let nameData = Data(record.name.utf8)
-        writeU16(out, UInt16(nameData.count))
-        writeU16(out, 0) // extra
-        out.write(nameData)
+        if record.zip64 && !sizesInHeader {
+            // Zip64 条目走数据描述符：尺寸字段填 0xFFFFFFFF 占位，
+            // 本地头 Zip64 扩展先写 0（真值在数据描述符与中央
+            // 目录里），读家据此按 8 字节读描述符。字段顺序与
+            // 经典格式一致：固定段、文件名、扩展字段。
+            writeU32(out, 0)
+            writeU32(out, 0xFFFF_FFFF)
+            writeU32(out, 0xFFFF_FFFF)
+            writeU16(out, UInt16(nameData.count))
+            writeU16(out, 20) // extra 总长：标签(2)+长度(2)+两项尺寸(16)
+            out.write(nameData)
+            writeU16(out, 0x0001)
+            writeU16(out, 16)
+            writeU64(out, 0)
+            writeU64(out, 0)
+        } else {
+            writeU32(out, sizesInHeader ? record.crc : 0)
+            writeU32(out, sizesInHeader ? UInt32(record.compressedSize) : 0)
+            writeU32(out, sizesInHeader ? UInt32(record.uncompressedSize) : 0)
+            writeU16(out, UInt16(nameData.count))
+            writeU16(out, 0) // extra
+            out.write(nameData)
+        }
     }
 
     /// 把 folderURL 整个文件夹打包成 zip 写到 outURL（同步、阻塞，
@@ -9535,9 +9581,7 @@ enum CZFBackupZipWriter {
             if !rel.isEmpty { items.append((url, rel)) }
         }
         items.sort { $0.rel < $1.rel }
-        if items.count + 1 > 65535 {
-            throw CZFBackupZipError.tooLarge("备份里的文件数量")
-        }
+        // 条目数不再预检：超 65535 由 Zip64 结尾记录承接（第七十七版）。
 
         if fm.fileExists(atPath: outURL.path) {
             try fm.removeItem(at: outURL)
@@ -9577,6 +9621,11 @@ enum CZFBackupZipWriter {
             let values = try item.url.resourceValues(forKeys: Set(keys))
             let mtime = values.contentModificationDate ?? Date()
             let entryName = folderName + "/" + item.rel
+            // 仅剩的经典格式真上限：条目名长度是 16 位字段，
+            // Zip64 也不扩它（文件系统路径远到不了，防崩兜底）。
+            if entryName.utf8.count > 0xFFFF {
+                throw CZFBackupZipError.tooLarge("备份里的文件路径")
+            }
             if values.isDirectory == true {
                 try appendStoredEntry(name: entryName + "/", content: nil, externalAttrs: (0o40755 << 16), mtime: mtime)
             } else if values.isSymbolicLink == true {
@@ -9588,40 +9637,74 @@ enum CZFBackupZipWriter {
             // 其它类型（socket/fifo 等）备份里不该有，跳过不打包。
         }
 
-        // 中央目录
+        // 中央目录：逐字段判断——超 32 位（或本条本就是 Zip64
+        // 条目）的字段填饱和值、真值按「未压缩、压缩、本地头
+        // 偏移」的固定顺序写进该条的 Zip64 扩展；全都装得下时
+        // 与第七十二版经典格式逐字一致。
         let cdOffset = out.offsetInFile
         for record in central {
-            if record.localHeaderOffset > 0xFFFF_FFFF || cdOffset > 0xFFFF_FFFF {
-                throw CZFBackupZipError.tooLarge("备份体积")
+            let uncompInExtra = record.zip64 || record.uncompressedSize >= 0xFFFF_FFFF
+            let compInExtra = record.zip64 || record.compressedSize >= 0xFFFF_FFFF
+            let offsetInExtra = record.localHeaderOffset >= 0xFFFF_FFFF
+            let entryZip64 = uncompInExtra || compInExtra || offsetInExtra
+            var extra = Data()
+            if entryZip64 {
+                var body = Data()
+                if uncompInExtra { appendU64(&body, record.uncompressedSize) }
+                if compInExtra { appendU64(&body, record.compressedSize) }
+                if offsetInExtra { appendU64(&body, record.localHeaderOffset) }
+                appendU16(&extra, 0x0001)
+                appendU16(&extra, UInt16(body.count))
+                extra.append(body)
             }
             writeU32(out, 0x02014b50)
-            writeU16(out, (3 << 8) | 20) // version made by: Unix + 2.0
-            writeU16(out, 20)
+            writeU16(out, (3 << 8) | (entryZip64 ? 45 : 20)) // version made by: Unix
+            writeU16(out, entryZip64 ? 45 : 20)
             writeU16(out, record.flags)
             writeU16(out, record.method)
             writeU16(out, record.dosTime)
             writeU16(out, record.dosDate)
             writeU32(out, record.crc)
-            writeU32(out, UInt32(record.compressedSize))
-            writeU32(out, UInt32(record.uncompressedSize))
+            writeU32(out, compInExtra ? 0xFFFF_FFFF : UInt32(record.compressedSize))
+            writeU32(out, uncompInExtra ? 0xFFFF_FFFF : UInt32(record.uncompressedSize))
             let nameData = Data(record.name.utf8)
             writeU16(out, UInt16(nameData.count))
-            writeU16(out, 0) // extra
+            writeU16(out, UInt16(extra.count))
             writeU16(out, 0) // comment
             writeU16(out, 0) // disk
             writeU16(out, 0) // internal attrs
             writeU32(out, record.externalAttrs)
-            writeU32(out, UInt32(record.localHeaderOffset))
+            writeU32(out, offsetInExtra ? 0xFFFF_FFFF : UInt32(record.localHeaderOffset))
             out.write(nameData)
+            if !extra.isEmpty { out.write(extra) }
         }
         let cdSize = out.offsetInFile - cdOffset
+        // 条目数 / 中央目录大小 / 偏移任一达到经典饱和值：先写
+        // Zip64 结尾记录与定位符，经典结尾里对应字段填饱和值。
+        if central.count >= 0xFFFF || cdSize >= 0xFFFF_FFFF || cdOffset >= 0xFFFF_FFFF {
+            let zip64EOCDOffset = out.offsetInFile
+            writeU32(out, 0x06064b50)
+            writeU64(out, 44) // 本记录在签名与本字段之后的字节数
+            writeU16(out, (3 << 8) | 45) // version made by: Unix + 4.5
+            writeU16(out, 45)
+            writeU32(out, 0) // disk
+            writeU32(out, 0) // 中央目录起始盘
+            writeU64(out, UInt64(central.count))
+            writeU64(out, UInt64(central.count))
+            writeU64(out, cdSize)
+            writeU64(out, cdOffset)
+            writeU32(out, 0x07064b50)
+            writeU32(out, 0) // Zip64 结尾所在盘
+            writeU64(out, zip64EOCDOffset)
+            writeU32(out, 1) // 总盘数
+        }
         writeU32(out, 0x06054b50)
         writeU16(out, 0)
         writeU16(out, 0)
-        writeU16(out, UInt16(central.count))
-        writeU16(out, UInt16(central.count))
-        writeU32(out, UInt32(cdSize))
-        writeU32(out, UInt32(cdOffset))
+        writeU16(out, central.count >= 0xFFFF ? 0xFFFF : UInt16(central.count))
+        writeU16(out, central.count >= 0xFFFF ? 0xFFFF : UInt16(central.count))
+        writeU32(out, cdSize >= 0xFFFF_FFFF ? 0xFFFF_FFFF : UInt32(cdSize))
+        writeU32(out, cdOffset >= 0xFFFF_FFFF ? 0xFFFF_FFFF : UInt32(cdOffset))
         writeU16(out, 0)
         try out.synchronize()
     }
@@ -9632,13 +9715,13 @@ enum CZFBackupZipWriter {
         let dt = dosDateTime(mtime)
         let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
         let size = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
-        if size > 0xFFFF_FFFF {
-            throw CZFBackupZipError.tooLarge("备份里的单个文件")
-        }
         let perms = (attrs?[.posixPermissions] as? NSNumber)?.uint32Value ?? 0o644
         var record = CentralRecord(name: entryName, method: 8, flags: 0x0808, dosTime: dt.time, dosDate: dt.date,
                                    crc: 0, compressedSize: 0, uncompressedSize: 0,
                                    externalAttrs: ((0o100000 | perms) << 16), localHeaderOffset: out.offsetInFile)
+        // 单文件达到阈值起按 Zip64 条目写（第七十七版；此前是
+        // 超 4GiB 直接抛错）。空文件走下面的存储分支、与此无关。
+        record.zip64 = size >= zip64SizeThreshold
         if size == 0 {
             record.method = 0
             record.flags = 0x0800
@@ -9708,11 +9791,16 @@ enum CZFBackupZipWriter {
         record.crc = crc ^ 0xFFFF_FFFF
         record.compressedSize = compressed
         record.uncompressedSize = uncompressed
-        // 数据描述符
+        // 数据描述符（Zip64 条目尺寸用 8 字节，与本地头扩展对应）
         writeU32(out, 0x08074b50)
         writeU32(out, record.crc)
-        writeU32(out, UInt32(compressed))
-        writeU32(out, UInt32(uncompressed))
+        if record.zip64 {
+            writeU64(out, compressed)
+            writeU64(out, uncompressed)
+        } else {
+            writeU32(out, UInt32(compressed))
+            writeU32(out, UInt32(uncompressed))
+        }
         central.append(record)
     }
 }
