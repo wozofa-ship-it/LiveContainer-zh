@@ -1328,6 +1328,8 @@ struct CZFContainerFileEntry: Identifiable {
     // 大小/时间读不到时为 nil，行上显示“—”，不许崩。
     let size: Int64?
     let modificationDate: Date?
+    // 第八十二版：文件夹的直接子项数，数不到为 nil（行上只显示时间）。
+    let childCount: Int?
     var id: String { url.path }
 }
 
@@ -1366,6 +1368,22 @@ struct CZFContainerDirView: View {
     @State private var errorText: String?
     @State private var shareItem: CZFContainerShareItem?
     @State private var hasLoaded = false
+    // 第八十二版：当前层搜索字（只滤本层显示，不动 entries 本身）与
+    // 文件夹大小统计的目标行。
+    @State private var czfSearchText = ""
+    @State private var czfSizeTarget: CZFContainerFileEntry?
+
+    // 搜索只派生显示数组：大小写不敏感、只比名字、只滤当前层；
+    // 搜索态下每行的点按行为（进下层/预览/分享）与不搜时逐字一致。
+    private var czfTrimmedSearch: String {
+        czfSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var czfVisibleEntries: [CZFContainerFileEntry] {
+        let query = czfTrimmedSearch
+        guard !query.isEmpty else { return entries }
+        return entries.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
 
     var body: some View {
         List {
@@ -1382,26 +1400,60 @@ struct CZFContainerDirView: View {
                 Text("这个文件夹是空的。")
                     .foregroundStyle(.gray)
             } else {
-                ForEach(entries) { entry in
-                    if entry.isDirectory {
-                        NavigationLink {
-                            CZFContainerDirView(url: entry.url, title: entry.name)
-                        } label: {
-                            czfRow(for: entry)
+                // 第八十二版：当前层搜索框（CZFLocalIpaFolderView 本地
+                // 搜索同款：放大镜 + 输入框 + 清除钮；不挂 .searchable，
+                // 免与外层导航的搜索栏相抢）。
+                Section {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField("搜索当前文件夹", text: $czfSearchText)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        if !czfSearchText.isEmpty {
+                            Button { czfSearchText = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("清除")
                         }
-                    } else if let kind = CZFContainerPreviewKind.previewKind(for: entry.url) {
-                        NavigationLink {
-                            CZFContainerFilePreviewView(url: entry.url, name: entry.name, kind: kind, fileSize: entry.size)
-                        } label: {
-                            czfRow(for: entry)
+                    }
+                }
+                if czfVisibleEntries.isEmpty {
+                    Text("没有名字带「\(czfTrimmedSearch)」的项目。")
+                        .foregroundStyle(.gray)
+                } else {
+                    ForEach(czfVisibleEntries) { entry in
+                        if entry.isDirectory {
+                            NavigationLink {
+                                CZFContainerDirView(url: entry.url, title: entry.name)
+                            } label: {
+                                czfRow(for: entry)
+                            }
+                            // 第八十二版：长按文件夹行看总大小（统计页见
+                            // 下方 CZFContainerFolderSizeView，后台算、可取消）。
+                            .contextMenu {
+                                Button {
+                                    czfSizeTarget = entry
+                                } label: {
+                                    Label("查看文件夹大小", systemImage: "ruler")
+                                }
+                            }
+                        } else if let kind = CZFContainerPreviewKind.previewKind(for: entry.url) {
+                            NavigationLink {
+                                CZFContainerFilePreviewView(url: entry.url, name: entry.name, kind: kind, fileSize: entry.size)
+                            } label: {
+                                czfRow(for: entry)
+                            }
+                        } else {
+                            Button {
+                                shareItem = CZFContainerShareItem(url: entry.url)
+                            } label: {
+                                czfRow(for: entry)
+                            }
+                            .foregroundStyle(.primary)
                         }
-                    } else {
-                        Button {
-                            shareItem = CZFContainerShareItem(url: entry.url)
-                        } label: {
-                            czfRow(for: entry)
-                        }
-                        .foregroundStyle(.primary)
                     }
                 }
             }
@@ -1410,6 +1462,11 @@ struct CZFContainerDirView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $shareItem) { item in
             ActivityViewController(activityItems: [item.url])
+        }
+        // 第八十二版：文件夹大小统计页（sheet 挂在本页，浏览器根的
+        // 安全作用域在弹层期间仍由根视图持有，与预览页同口径）。
+        .sheet(item: $czfSizeTarget) { entry in
+            CZFContainerFolderSizeView(url: entry.url, name: entry.name)
         }
         .onAppear {
             // 只读一次：从子文件夹返回时不重扫，列表不闪、位置不跳。
@@ -1447,6 +1504,11 @@ struct CZFContainerDirView: View {
     private func czfSubtitle(for entry: CZFContainerFileEntry) -> String {
         let dateText = entry.modificationDate.map { Self.czfDateFormatter.string(from: $0) } ?? "—"
         if entry.isDirectory {
+            // 第八十二版：文件夹显示条目数（数不到就只显示时间，与文件
+            // 行大小读不到显示“—”同口径，不许崩）。
+            if let childCount = entry.childCount {
+                return "\(childCount) 项 · \(dateText)"
+            }
             return dateText
         }
         let sizeText = entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
@@ -1494,12 +1556,19 @@ struct CZFContainerDirView: View {
             let values = try? itemURL.resourceValues(forKeys: Set(keys))
             let isSymlink = values?.isSymbolicLink ?? false
             let isDirectory = !isSymlink && (values?.isDirectory ?? false)
+            // 第八十二版：文件夹顺带数一层子项数（只取名字计数、不读
+            // 内容；数不到留 nil）。符号链接已按文件处理、不进这一步。
+            var childCount: Int? = nil
+            if isDirectory {
+                childCount = try? FileManager.default.contentsOfDirectory(atPath: itemURL.path).count
+            }
             result.append(CZFContainerFileEntry(
                 url: itemURL,
                 name: itemURL.lastPathComponent,
                 isDirectory: isDirectory,
                 size: values?.fileSize.map { Int64($0) },
-                modificationDate: values?.contentModificationDate
+                modificationDate: values?.contentModificationDate,
+                childCount: childCount
             ))
         }
         return result.sorted {
@@ -1520,6 +1589,181 @@ struct CZFContainerDirView: View {
             return "没有权限打开这个文件夹。"
         }
         return "读取文件夹失败：\(error.localizedDescription)"
+    }
+}
+
+// MARK: - 第八十二版：文件夹大小统计（浏览器补强，只读）
+//
+// 长按文件夹行 →「查看文件夹大小」：后台递归累加该文件夹下所有
+// 文件大小，能取消、算完按路径缓存（只存内存、本次会话内有效，
+// 不落盘）。遍历纪律与列目录同口径：符号链接按文件计它自身大小、
+// 绝不跟进目录（防链接环）；文件夹本身不计大小、只数文件。防卡
+// 界面与防跑飞：条目上限 20 万、深度上限 64 层，任一触顶即停并标
+// truncated——界面明说「只统计了前面一部分、数字不完整」，不许
+// 拿不完整数字装完整。统计全程只读（enumerator + resourceValues），
+// 与浏览器零写入红线一致。
+
+/// 统计结果：总字节数 + 文件数 + 是否被上限截断。
+struct CZFContainerFolderSizeResult {
+    let totalBytes: Int64
+    let fileCount: Int
+    let truncated: Bool
+}
+
+/// 本次会话的统计缓存：同路径再看直接出结果，不重扫。
+final class CZFContainerFolderSizeCache {
+    static let shared = CZFContainerFolderSizeCache()
+    private var storage: [String: CZFContainerFolderSizeResult] = [:]
+    private let lock = NSLock()
+
+    func cachedResult(for path: String) -> CZFContainerFolderSizeResult? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage[path]
+    }
+
+    func store(_ result: CZFContainerFolderSizeResult, for path: String) {
+        lock.lock()
+        storage[path] = result
+        lock.unlock()
+    }
+}
+
+final class CZFContainerFolderSizeModel: ObservableObject {
+    @Published var scannedCount = 0
+    @Published var result: CZFContainerFolderSizeResult?
+    @Published var failed = false
+    private var task: Task<Void, Never>?
+
+    func start(url: URL) {
+        if let cached = CZFContainerFolderSizeCache.shared.cachedResult(for: url.path) {
+            result = cached
+            return
+        }
+        let path = url.path
+        task = Task.detached(priority: .utility) { [weak self] in
+            let computed = Self.czfComputeSize(of: url) { count in
+                Task { @MainActor [weak self] in
+                    self?.scannedCount = count
+                }
+            }
+            let wasCancelled = Task.isCancelled
+            await MainActor.run { [weak self] in
+                guard let self, !wasCancelled else { return }
+                if let computed {
+                    CZFContainerFolderSizeCache.shared.store(computed, for: path)
+                    self.result = computed
+                } else {
+                    self.failed = true
+                }
+            }
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+    }
+
+    // 递归累加：取消或根目录读不了（enumerator 建不出来）返回 nil，
+    // 由调用方按 Task.isCancelled 区分取消与失败。进度每 500 项报
+    // 一次，避免主线程被进度刷新淹没。
+    nonisolated private static func czfComputeSize(of root: URL, onProgress: @escaping @Sendable (Int) -> Void) -> CZFContainerFolderSizeResult? {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: []) else {
+            return nil
+        }
+        let maxEntries = 200_000
+        let maxDepth = 64
+        var total: Int64 = 0
+        var fileCount = 0
+        var scanned = 0
+        var truncated = false
+        while let item = enumerator.nextObject() as? URL {
+            if Task.isCancelled { return nil }
+            if enumerator.level > maxDepth {
+                enumerator.skipDescendants()
+                truncated = true
+                continue
+            }
+            scanned += 1
+            if scanned > maxEntries {
+                truncated = true
+                break
+            }
+            let values = try? item.resourceValues(forKeys: Set(keys))
+            if values?.isSymbolicLink ?? false {
+                // 符号链接按文件对待：计自身大小，绝不跟进它指向的目录。
+                enumerator.skipDescendants()
+                if let size = values?.fileSize { total += Int64(size) }
+                fileCount += 1
+            } else if values?.isDirectory ?? false {
+                // 文件夹本身不计大小，只往下走。
+            } else {
+                if let size = values?.fileSize { total += Int64(size) }
+                fileCount += 1
+            }
+            if scanned % 500 == 0 { onProgress(scanned) }
+        }
+        return CZFContainerFolderSizeResult(totalBytes: total, fileCount: fileCount, truncated: truncated)
+    }
+}
+
+/// 文件夹大小统计页：计算中显示已扫描项数 + 取消钮；算完显示总
+/// 大小与文件数，截断时橙字明说不完整；读不了给人话失败提示。
+/// 关页即取消后台任务（onDisappear），不留尾巴。
+struct CZFContainerFolderSizeView: View {
+    let url: URL
+    let name: String
+    @StateObject private var model = CZFContainerFolderSizeModel()
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            Group {
+                if let result = model.result {
+                    VStack(spacing: 10) {
+                        Text(ByteCountFormatter.string(fromByteCount: result.totalBytes, countStyle: .file))
+                            .font(.title2)
+                            .bold()
+                        Text("共 \(result.fileCount) 个文件")
+                            .foregroundStyle(.gray)
+                        if result.truncated {
+                            Text("这个文件夹太大了，只统计了前面一部分，上面的数字不完整。")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .padding()
+                } else if model.failed {
+                    Text("统计失败：这个文件夹读不了。")
+                        .foregroundStyle(.orange)
+                        .padding()
+                } else {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在统计文件夹大小…")
+                        Text("已扫描 \(model.scannedCount) 项")
+                            .font(.caption)
+                            .foregroundStyle(.gray)
+                        Button("取消") {
+                            model.cancel()
+                            dismiss()
+                        }
+                    }
+                    .padding()
+                }
+            }
+            .navigationTitle(name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+        .onAppear { model.start(url: url) }
+        .onDisappear { model.cancel() }
     }
 }
 
