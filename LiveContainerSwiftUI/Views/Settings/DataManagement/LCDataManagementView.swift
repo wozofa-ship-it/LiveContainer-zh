@@ -112,6 +112,104 @@ enum LCDataManagementInitialSheet {
     case backupScope
 }
 
+/// 第六十九版：设置备份加密信封——导出的 JSON 备份可选用密码
+/// 加密。信封本身仍是 JSON（导入选择器照样能选），结构：
+/// format（魔数）/ version / kdf / iterations / salt（Base64）/
+/// check（Base64：派生密钥对固定串的 HMAC，用来在解密前先分
+/// 「密码不对」与「文件坏了」）/ ciphertext（Base64：AES-GCM
+/// 的 combined 形式 = nonce + 密文 + tag）。密钥由口令经
+/// PBKDF2-HMAC-SHA256（随机 16 字节盐、600,000 次迭代，OWASP
+/// 现行口径）派生 32 字节，再走 AES-256-GCM。PBKDF2 用
+/// CryptoKit 的 HMAC 手工实现（只需第 1 个分组出 32 字节），
+/// 已用标准向量在 Mac 上验过。信封的键没有一个带 CZF 前缀，
+/// 旧版本导入它只会应用 0 项、不会写坏任何设置；新版本在
+/// importCZFSettings 里按魔数先拦截、走解密路。
+enum CZFSettingsBackupCrypto {
+    static let formatMagic = "CZFEncryptedSettingsBackup"
+    static let formatVersion = 1
+    static let kdfName = "PBKDF2-HMAC-SHA256"
+    static let iterations = 600_000
+    static let encryptedFileName = "CZFSettingsBackup-加密.json"
+    private static let checkMessage = Data("CZFEncryptedSettingsBackup.check.v1".utf8)
+
+    static func isEncryptedBackup(_ dict: [String: Any]) -> Bool {
+        (dict["format"] as? String) == formatMagic
+    }
+
+    /// PBKDF2-HMAC-SHA256，输出 32 字节（dkLen = 哈希长，只需分组 1）。
+    static func pbkdf2SHA256(password: Data, salt: Data, iterations: Int) -> Data {
+        let key = SymmetricKey(data: password)
+        var block = salt
+        block.append(contentsOf: [0, 0, 0, 1])
+        var u = Data(HMAC<SHA256>.authenticationCode(for: block, using: key))
+        var result = [UInt8](u)
+        if iterations > 1 {
+            for _ in 2...iterations {
+                u = Data(HMAC<SHA256>.authenticationCode(for: u, using: key))
+                let ub = [UInt8](u)
+                for i in result.indices { result[i] ^= ub[i] }
+            }
+        }
+        return Data(result)
+    }
+
+    private static func deriveKey(password: String, salt: Data, iterations: Int) -> SymmetricKey {
+        SymmetricKey(data: pbkdf2SHA256(password: Data(password.utf8), salt: salt, iterations: iterations))
+    }
+
+    private static func checkValue(for key: SymmetricKey) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: checkMessage, using: key))
+    }
+
+    /// 加密一份设置备份 JSON 字节，返回信封 JSON 字节；失败返回 nil。
+    static func encrypt(plainData: Data, password: String) -> Data? {
+        // 随机盐：借 SymmetricKey 的系统安全随机源取 16 字节。
+        let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        let key = deriveKey(password: password, salt: salt, iterations: iterations)
+        guard let sealed = try? AES.GCM.seal(plainData, using: key),
+              let combined = sealed.combined else { return nil }
+        let envelope: [String: Any] = [
+            "format": formatMagic,
+            "version": formatVersion,
+            "kdf": kdfName,
+            "iterations": iterations,
+            "salt": salt.base64EncodedString(),
+            "check": checkValue(for: key).base64EncodedString(),
+            "ciphertext": combined.base64EncodedString()
+        ]
+        return try? JSONSerialization.data(withJSONObject: envelope, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    enum DecryptOutcome {
+        case success(Data)
+        case wrongPassword
+        case corrupted
+    }
+
+    /// 解密信封：先验 check 分密码对错（盐/校验值被改也会落到
+    /// wrongPassword，属可行范围内的近似），check 过了但 GCM
+    /// 打不开或字段缺失/格式不对按文件损坏报。
+    static func decrypt(envelope: [String: Any], password: String) -> DecryptOutcome {
+        guard let salt = (envelope["salt"] as? String).flatMap({ Data(base64Encoded: $0) }),
+              let checkB64 = envelope["check"] as? String,
+              let expectedCheck = Data(base64Encoded: checkB64),
+              let cipherB64 = envelope["ciphertext"] as? String,
+              let combined = Data(base64Encoded: cipherB64) else {
+            return .corrupted
+        }
+        let iters = (envelope["iterations"] as? NSNumber)?.intValue ?? iterations
+        guard iters > 0, iters <= 10_000_000 else { return .corrupted }
+        let key = deriveKey(password: password, salt: salt, iterations: iters)
+        guard checkValue(for: key) == expectedCheck else { return .wrongPassword }
+        do {
+            let box = try AES.GCM.SealedBox(combined: combined)
+            return .success(try AES.GCM.open(box, using: key))
+        } catch {
+            return .corrupted
+        }
+    }
+}
+
 struct LCDataManagementView : View {
     @State var folderPaths : [LCFolderPath]
     @State var filzaInstalled = false
@@ -254,6 +352,17 @@ struct LCDataManagementView : View {
     @State private var showSettingsImporter = false
     @State private var settingsTransferMessage: String?
     @State private var showSettingsTransferAlert = false
+    // 第六十九版：设置备份加密——导出设密码 sheet 与导入解密
+    // sheet 的状态。密码只活在这些 @State 里、用完即清，永不
+    // 落盘、不进 UserDefaults、不进备份内容。
+    @State private var showExportEncryptSheet = false
+    @State private var exportEncryptPassword = ""
+    @State private var exportEncryptPasswordConfirm = ""
+    @State private var exportEncryptError: String?
+    @State private var showImportDecryptSheet = false
+    @State private var importDecryptPassword = ""
+    @State private var importDecryptError: String?
+    @State private var pendingEncryptedEnvelope: [String: Any]?
     @State private var showScheduleBackup = false
     @State private var scheduleEnabled = false
     @State private var scheduleHour = 3
@@ -912,10 +1021,66 @@ struct LCDataManagementView : View {
                         Text("导入设置")
                     }
                 }
+                // 第六十九版：加密导出入口——sheet 挂在按钮自身上，
+                // 避开与本 Section 已有 .sheet/.fileImporter 同视图叠加。
+                Button {
+                    exportEncryptPassword = ""
+                    exportEncryptPasswordConfirm = ""
+                    exportEncryptError = nil
+                    showExportEncryptSheet = true
+                } label: {
+                    HStack {
+                        LCSettingsIcon(systemName: "lock.square", color: .orange)
+                        Text("导出设置（加密）")
+                    }
+                }
+                .sheet(isPresented: $showExportEncryptSheet) {
+                    NavigationView {
+                        Form {
+                            Section {
+                                SecureField("设置密码", text: $exportEncryptPassword)
+                                SecureField("再输一遍密码", text: $exportEncryptPasswordConfirm)
+                            } header: {
+                                Text("给这份设置备份设个密码")
+                            } footer: {
+                                Text("密码只用来加密这一份文件，不会存下来。忘了密码，这份备份就再也解不开了。")
+                            }
+                            if let exportEncryptError {
+                                Section {
+                                    Text(exportEncryptError)
+                                        .foregroundColor(.red)
+                                }
+                            }
+                        }
+                        .navigationTitle("导出加密备份")
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("取消") {
+                                    showExportEncryptSheet = false
+                                }
+                            }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("加密导出") {
+                                    if exportEncryptPassword.isEmpty {
+                                        exportEncryptError = "密码不能为空"
+                                    } else if exportEncryptPassword != exportEncryptPasswordConfirm {
+                                        exportEncryptError = "两遍密码不一样"
+                                    } else {
+                                        let pw = exportEncryptPassword
+                                        exportEncryptPassword = ""
+                                        exportEncryptPasswordConfirm = ""
+                                        showExportEncryptSheet = false
+                                        exportCZFSettingsEncrypted(password: pw)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             } header: {
                 Text("设置备份")
             } footer: {
-                Text("把节点列表、每个 App 的 VPN 标记、窗口位置、手势灵敏度等 CZF 设置，连同 App 排序、固定区图标顺序与快捷行图标顺序、定时备份/定时清理设置、已添加源，一起打包成一个 JSON 文件（CZFSettingsBackup.json）。点「导出设置」直接存：本地文稿根目录一份，你在下面选的备份文件夹里自动也一份；改了 App 排序、每次备份 App 时那份都会自动刷新。换机或重装后导入即可恢复；App 排序与固定区顺序导入后直接生效，其余设置重启 LiveContainer 后生效。")
+                Text("把节点列表、每个 App 的 VPN 标记、窗口位置、手势灵敏度等 CZF 设置，连同 App 排序、固定区图标顺序与快捷行图标顺序、定时备份/定时清理设置、已添加源，一起打包成一个 JSON 文件（CZFSettingsBackup.json）。点「导出设置」直接存：本地文稿根目录一份，你在下面选的备份文件夹里自动也一份；改了 App 排序、每次备份 App 时那份都会自动刷新。换机或重装后导入即可恢复；App 排序与固定区顺序导入后直接生效，其余设置重启 LiveContainer 后生效。想多一层保护可用「导出设置（加密）」：同一份设置用你设的密码加密存成 CZFSettingsBackup-加密.json，「导入设置」选它时会先让你输密码；密码忘了谁也解不开。")
             }
             .fileImporter(isPresented: $showSettingsImporter, allowedContentTypes: [UTType.json]) { result in
                 switch result {
@@ -933,6 +1098,43 @@ struct LCDataManagementView : View {
                 Button("lc.common.ok".loc) {}
             } message: {
                 Text(settingsTransferMessage ?? "")
+            }
+            // 第六十九版：导入选到加密备份时的密码 sheet（拦截点在
+            // importCZFSettings）。密码不对留在 sheet 里重试。
+            .sheet(isPresented: $showImportDecryptSheet) {
+                NavigationView {
+                    Form {
+                        Section {
+                            SecureField("输入这份备份的密码", text: $importDecryptPassword)
+                        } header: {
+                            Text("这是加密备份")
+                        } footer: {
+                            Text("输对导出时设的密码才能导入。")
+                        }
+                        if let importDecryptError {
+                            Section {
+                                Text(importDecryptError)
+                                    .foregroundColor(.red)
+                            }
+                        }
+                    }
+                    .navigationTitle("导入加密备份")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") {
+                                showImportDecryptSheet = false
+                                pendingEncryptedEnvelope = nil
+                                importDecryptPassword = ""
+                            }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("解密导入") {
+                                decryptAndImportEncryptedSettings()
+                            }
+                            .disabled(importDecryptPassword.isEmpty)
+                        }
+                    }
+                }
             }
 
             Section {
@@ -1962,8 +2164,10 @@ struct LCDataManagementView : View {
         }
     }
 
-    @discardableResult
-    static func writeCZFSettingsBackup() -> (local: URL?, externalFolderName: String?, externalWriteFailed: Bool) {
+    /// 第六十九版：设置备份的载荷字节（明文 JSON）单独抽出——
+    /// 明文导出与加密导出共用同一份载荷构造，口径永远一致；
+    /// writeCZFSettingsBackup 的行为与抽出前逐字不变。
+    static func czfSettingsBackupPayloadData() -> Data? {
         let skip: Set<String> = ["CZFUpdatableAppCount", "CZFLastSourceAutoRefresh"]
         // 定时打开的按日标记（CZFSchedMinLastDate-<bid>）不进备份：
         // 带进备份、恢复后当天定时打开被跳过一次。按前缀跳过，
@@ -1992,7 +2196,12 @@ struct LCDataManagementView : View {
                 payload[key] = value
             }
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else {
+        return try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    @discardableResult
+    static func writeCZFSettingsBackup() -> (local: URL?, externalFolderName: String?, externalWriteFailed: Bool) {
+        guard let data = Self.czfSettingsBackupPayloadData() else {
             return (nil, nil, false)
         }
         let fm = FileManager.default
@@ -2574,6 +2783,56 @@ struct LCDataManagementView : View {
         showSettingsTransferAlert = true
     }
 
+    /// 第六十九版：导出加密设置备份——载荷与明文导出同一份
+    /// （czfSettingsBackupPayloadData），加密后写
+    /// CZFSettingsBackup-加密.json：本地文稿根目录一份、选了
+    /// 备份文件夹的话那边也一份，与明文导出口径相同。明文那份
+    /// CZFSettingsBackup.json 及其自动刷新一概不碰。密码只在
+    /// 本函数参数里活一趟，不存任何地方。PBKDF2 60 万次迭代
+    /// 放后台跑，不冻界面。
+    func exportCZFSettingsEncrypted(password: String) {
+        Task.detached {
+            guard let plain = Self.czfSettingsBackupPayloadData(),
+                  let encrypted = CZFSettingsBackupCrypto.encrypt(plainData: plain, password: password) else {
+                await MainActor.run {
+                    settingsTransferMessage = "导出失败：加密设置备份没能生成"
+                    showSettingsTransferAlert = true
+                }
+                return
+            }
+            let fm = FileManager.default
+            let fileName = CZFSettingsBackupCrypto.encryptedFileName
+            var localOK = false
+            var extName: String? = nil
+            var extFailed = false
+            if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+                localOK = (try? encrypted.write(to: docs.appendingPathComponent(fileName), options: .atomic)) != nil
+            }
+            if let extURL = Self.externalBackupFolderURL() {
+                do {
+                    try encrypted.write(to: extURL.appendingPathComponent(fileName), options: .atomic)
+                    extName = extURL.lastPathComponent
+                } catch {
+                    extFailed = true
+                }
+            }
+            await MainActor.run {
+                if localOK {
+                    if let extName {
+                        settingsTransferMessage = "加密设置备份已存好（\(fileName)）：本地文稿根目录一份，你选的备份文件夹「\(extName)」里也一份。导入时要输这次设的密码，忘了就恢复不了"
+                    } else if extFailed {
+                        settingsTransferMessage = "加密设置备份已存到本地文稿根目录（\(fileName)），但写进你选的备份文件夹失败了（iCloud 未同步或文件夹不可用），仅本地有这份。导入时要输这次设的密码"
+                    } else {
+                        settingsTransferMessage = "加密设置备份已存到本地文稿根目录（\(fileName)）。导入时要输这次设的密码，忘了就恢复不了"
+                    }
+                } else {
+                    settingsTransferMessage = "导出失败：加密设置备份写不进去"
+                }
+                showSettingsTransferAlert = true
+            }
+        }
+    }
+
     /// 设置字典写回（不弹提示，供手动导入和恢复共用）：
     /// App Group 表先判——App Group 里的 CZF 键若按 CZF 前缀
     /// 走会误写标准库，界面读 App Group 就等于没恢复；再判
@@ -2720,6 +2979,18 @@ struct LCDataManagementView : View {
             }
             return
         }
+        // 第六十九版：加密信封先拦截——按魔数认出是加密备份就
+        // 存下信封、弹密码框，解密走 decryptAndImportEncryptedSettings；
+        // 未加密的老备份照旧直走下面的 applySettingsDictionary，一字不变。
+        if CZFSettingsBackupCrypto.isEncryptedBackup(dict) {
+            await MainActor.run {
+                pendingEncryptedEnvelope = dict
+                importDecryptPassword = ""
+                importDecryptError = nil
+                showImportDecryptSheet = true
+            }
+            return
+        }
         let (count, sortRestored) = Self.applySettingsDictionary(dict)
         // 优5（3.8.277）：恢复/导入后热生效的范围变了——手势、
         // 多任务栏、节点无需重启即生效（节点在核心运行时自动
@@ -2731,6 +3002,55 @@ struct LCDataManagementView : View {
                 ? "已导入 \(count) 项设置，App 排序已直接恢复；\(hotNote)"
                 : "已导入 \(count) 项设置；\(hotNote)"
             showSettingsTransferAlert = true
+        }
+    }
+
+    /// 第六十九版：加密设置备份输完密码后的解密 + 导入——解密
+    /// 在后台跑（PBKDF2 迭代耗时），解出的明文字节按普通设置
+    /// 备份解析、走与未加密导入完全同一条 applySettingsDictionary，
+    /// 不半导入：解密或解析任一步失败都不写任何设置。密码不对
+    /// 留在 sheet 里报错重试；文件损坏关 sheet 走总提示。
+    func decryptAndImportEncryptedSettings() {
+        guard let envelope = pendingEncryptedEnvelope else { return }
+        let password = importDecryptPassword
+        Task.detached {
+            switch CZFSettingsBackupCrypto.decrypt(envelope: envelope, password: password) {
+            case .wrongPassword:
+                await MainActor.run {
+                    importDecryptError = "密码不对，再试一次"
+                }
+            case .corrupted:
+                await MainActor.run {
+                    showImportDecryptSheet = false
+                    pendingEncryptedEnvelope = nil
+                    importDecryptPassword = ""
+                    settingsTransferMessage = "导入失败：这个加密备份文件已损坏，解不开"
+                    showSettingsTransferAlert = true
+                }
+            case .success(let plain):
+                guard let dict = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
+                    await MainActor.run {
+                        showImportDecryptSheet = false
+                        pendingEncryptedEnvelope = nil
+                        importDecryptPassword = ""
+                        settingsTransferMessage = "导入失败：这个加密备份文件已损坏，解不开"
+                        showSettingsTransferAlert = true
+                    }
+                    return
+                }
+                let (count, sortRestored) = Self.applySettingsDictionary(dict)
+                // 热生效说明与未加密导入同文（优5 口径）。
+                let hotNote = "手势、多任务栏、节点、分组已直接生效（核心在跑时节点自动重连），定时、窗口模式与窗口位置下次打开 App 时生效"
+                await MainActor.run {
+                    showImportDecryptSheet = false
+                    pendingEncryptedEnvelope = nil
+                    importDecryptPassword = ""
+                    settingsTransferMessage = sortRestored
+                        ? "已导入 \(count) 项设置，App 排序已直接恢复；\(hotNote)"
+                        : "已导入 \(count) 项设置；\(hotNote)"
+                    showSettingsTransferAlert = true
+                }
+            }
         }
     }
 
