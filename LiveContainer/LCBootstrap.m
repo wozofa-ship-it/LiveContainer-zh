@@ -768,6 +768,17 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             double czfLongitude = spoofedLongitude.doubleValue;
             if (czfLatitude >= -90.0 && czfLatitude <= 90.0 && czfLongitude >= -180.0 && czfLongitude <= 180.0) {
                 LocationSpoofHookInit(czfLatitude, czfLongitude);
+                // 朝向伪造（第七十八版）：虚拟定位区里的独立
+                // 子开关，与定位同 plist 下发；开关开且角度合
+                // 法（钩子内再验 0<=deg<360）才启用，没设/
+                // 非法就不调——heading 与没有这个功能时逐字
+                // 一致。运行中改值由钩子按 plist mtime 重读。
+                if ([guestContainerInfo[@"spoofHeading"] boolValue]) {
+                    NSNumber *spoofedHeading = czfValidatedPlistValue(guestContainerInfo[@"spoofedHeading"], NSNumber.class);
+                    if (spoofedHeading != nil) {
+                        LocationSpoofSetHeading(true, spoofedHeading.doubleValue);
+                    }
+                }
             }
         }
     }

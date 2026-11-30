@@ -118,6 +118,14 @@ class LCContainer : ObservableObject, Hashable {
     public var spoofedLatitude: Double?
     public var spoofedLongitude: Double?
 
+    // 朝向伪造（第七十八版）：虚拟定位的子开关，角度按
+    // CLHeading 口径（0=北、90=东，0<=deg<360）；随 plist
+    // 下发，客端在虚拟定位钩子内一并处理（LocationSpoof
+    // 的 heading 属性 + didUpdateHeading 回调），没开/没
+    // 填时 heading 透传真实值、行为与旧版逐字一致。
+    @Published var spoofHeading : Bool = false
+    public var spoofedHeading: Double?
+
     static func czfRandomRegion() -> String {
         ["US", "JP", "GB", "DE", "FR", "KR", "AU", "CA"].randomElement() ?? "US"
     }
@@ -365,6 +373,8 @@ class LCContainer : ObservableObject, Hashable {
         spoofedLatitude = plistInfo["spoofedLatitude"] as? Double
         spoofedLongitude = plistInfo["spoofedLongitude"] as? Double
         spoofLocation = plistInfo["spoofLocation"] as? Bool ?? false
+        spoofedHeading = plistInfo["spoofedHeading"] as? Double
+        spoofHeading = plistInfo["spoofHeading"] as? Bool ?? false
         // 3.8.572（L103）：开旗必须在读值之后——原来上面先开
         // spoofIdentifierForVendor 再读 spoofedIdentifier，didSet
         // 开旗时刚生成的 UUID 会被下一行 nil（plist 里没这个键
@@ -412,7 +422,8 @@ class LCContainer : ObservableObject, Hashable {
             "isolateAppGroup" : isolateAppGroup,
             "spoofIdentifierForVendor": spoofIdentifierForVendor,
             "spoofDeviceFingerprint": spoofDeviceFingerprint,
-            "spoofLocation": spoofLocation
+            "spoofLocation": spoofLocation,
+            "spoofHeading": spoofHeading
         ]
         if let spoofedIdentifier {
             infoDict!["spoofedIdentifierForVendor"] = spoofedIdentifier
@@ -461,6 +472,9 @@ class LCContainer : ObservableObject, Hashable {
         }
         if let spoofedLongitude {
             infoDict!["spoofedLongitude"] = spoofedLongitude
+        }
+        if let spoofedHeading {
+            infoDict!["spoofedHeading"] = spoofedHeading
         }
         
         // 3.8.900（L573-5）：与 L573-4 同根的写侧——外置容器写

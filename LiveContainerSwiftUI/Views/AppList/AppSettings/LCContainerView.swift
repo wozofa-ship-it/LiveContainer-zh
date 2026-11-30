@@ -43,6 +43,7 @@ struct LCContainerView : View {
     @State private var typingProxyPort: String = ""
     @State private var typingLatitude: String = ""
     @State private var typingLongitude: String = ""
+    @State private var typingHeading: String = ""
     @State private var inUse = false
     @State private var runningLC : String? = nil
     
@@ -248,9 +249,12 @@ struct LCContainerView : View {
 
                 // 3.8.754（功能⑤第一阶段）：每容器虚拟定位——独立
                 // 开关，与指纹伪装互不依赖；经纬度手填或点城市
-                // 预设，存进容器 plist，下次启动这个容器的 App
-                // 时客端钩子才读（不做运行中热切换）。标题硬编
-                // 码中文（复制容器/浏览文件同款先例，0 新 key）。
+                // 预设，存进容器 plist，客端钩子启动时读、运行
+                // 中按 plist 文件变化重读（第七十八版热切换；
+                // 本页在容器在用时仍拒存，见 saveContainer）。
+                // 第七十八版同区加朝向伪造（子开关+角度）。
+                // 标题硬编码中文（复制容器/浏览文件同款先例，
+                // 0 新 key）。
                 Section {
                     Toggle(isOn: Binding(
                         get: { container.spoofLocation },
@@ -317,6 +321,55 @@ struct LCContainerView : View {
                             }
                         } label: {
                             Text("在地图上选点")
+                        }
+                        // 第七十八版：朝向伪造——虚拟定位的子开关，
+                        // 角度按指南针读数（0=北、90=东）；开开关
+                        // 时没填过角度默认给 0（北）。存法与定位
+                        // 开关同款：在用拒存就把开关拨回旧值。
+                        Toggle(isOn: Binding(
+                            get: { container.spoofHeading },
+                            set: { newValue in
+                                let oldValue = container.spoofHeading
+                                container.spoofHeading = newValue
+                                if newValue && container.spoofedHeading == nil {
+                                    container.spoofedHeading = 0
+                                    typingHeading = "0"
+                                }
+                                if !saveContainer() {
+                                    container.spoofHeading = oldValue
+                                }
+                            }
+                        )) {
+                            Text("伪造朝向")
+                        }
+                        if container.spoofHeading {
+                            HStack {
+                                Text("朝向（度）")
+                                Spacer()
+                                TextField("0 到 359，如 90", text: $typingHeading)
+                                    .multilineTextAlignment(.trailing)
+                                    .keyboardType(.numbersAndPunctuation)
+                                    .autocapitalization(.none)
+                                    .disableAutocorrection(true)
+                                    .onSubmit {
+                                        saveHeading()
+                                    }
+                            }
+                            HStack {
+                                Text("方向")
+                                Spacer()
+                                Button("北") { applyHeadingPreset(0) }
+                                    .buttonStyle(.borderless)
+                                Button("东") { applyHeadingPreset(90) }
+                                    .buttonStyle(.borderless)
+                                Button("南") { applyHeadingPreset(180) }
+                                    .buttonStyle(.borderless)
+                                Button("西") { applyHeadingPreset(270) }
+                                    .buttonStyle(.borderless)
+                            }
+                            Text("朝向按指南针读数：0 是北、90 是东、180 是南、270 是西。这个容器里的 App 读到的指南针方向就是这个值；关掉开关就恢复真实朝向。")
+                                .font(.footnote)
+                                .foregroundStyle(.gray)
                         }
                         Text("开启后，这个容器里的 App 读到的定位就是上面这组坐标。改完下次打开那个 App 时生效。经纬度没填对时不会生效，App 读到的还是真实定位。")
                             .font(.footnote)
@@ -531,6 +584,7 @@ struct LCContainerView : View {
             typingProxyPort = container.spoofedProxyPort > 0 ? "\(container.spoofedProxyPort)" : ""
             typingLatitude = container.spoofedLatitude.map { "\($0)" } ?? ""
             typingLongitude = container.spoofedLongitude.map { "\($0)" } ?? ""
+            typingHeading = container.spoofedHeading.map { "\($0)" } ?? ""
             settingsBundle = delegate.getSettingsBundle()
             runningLC = LCSharedUtils.getContainerUsingLCScheme(withFolderName: container.folderName)
             inUse = runningLC != nil
@@ -563,6 +617,9 @@ struct LCContainerView : View {
             }
             if typingLatitude != (container.spoofedLatitude.map { "\($0)" } ?? "") || typingLongitude != (container.spoofedLongitude.map { "\($0)" } ?? "") {
                 saveLocation(silent: true)
+            }
+            if container.spoofHeading, typingHeading != (container.spoofedHeading.map { "\($0)" } ?? "") {
+                saveHeading(silent: true)
             }
         }
         
@@ -662,6 +719,32 @@ struct LCContainerView : View {
         typingLatitude = "\(lat)"
         typingLongitude = "\(lon)"
         saveLocation()
+    }
+
+    func saveHeading(silent: Bool = false) {
+        // 第七十八版：朝向 0<=deg<360 才存（Double("nan") 的
+        // 范围 contains 恒 false 会被自然拒掉；客端与钩子内
+        // 还有同口径校验）。拒存时内存值与输入框还原，与
+        // saveLocation 同款。
+        let text = typingHeading.trimmingCharacters(in: .whitespaces)
+        guard let deg = Double(text), (0.0..<360.0).contains(deg) else {
+            if !silent {
+                errorInfo = "朝向不对：填 0 到 359 之间的数字（0 是北、90 是东、180 是南、270 是西）"
+                errorShow = true
+            }
+            return
+        }
+        let oldHeading = container.spoofedHeading
+        container.spoofedHeading = deg
+        if !saveContainer(showError: !silent) {
+            container.spoofedHeading = oldHeading
+            typingHeading = oldHeading.map { "\($0)" } ?? ""
+        }
+    }
+
+    func applyHeadingPreset(_ deg: Double) {
+        typingHeading = "\(Int(deg))"
+        saveHeading()
     }
 
     // 3.8.566（L97）：拒存时返回 false——名字先改内存再调保存，
@@ -941,6 +1024,8 @@ struct LCContainerView : View {
         let spoofLocation: Bool
         let spoofedLatitude: Double?
         let spoofedLongitude: Double?
+        let spoofHeading: Bool
+        let spoofedHeading: Double?
     }
 
     func duplicateContainer() async {
@@ -1007,7 +1092,9 @@ struct LCContainerView : View {
                 spoofedProxyPort: container.spoofedProxyPort,
                 spoofLocation: container.spoofLocation,
                 spoofedLatitude: container.spoofedLatitude,
-                spoofedLongitude: container.spoofedLongitude
+                spoofedLongitude: container.spoofedLongitude,
+                spoofHeading: container.spoofHeading,
+                spoofedHeading: container.spoofedHeading
             )
         }
         // 后台整拷文件夹到同根新 UUID 夹（FileManager.copyItem）；
@@ -1068,6 +1155,10 @@ struct LCContainerView : View {
             c.spoofLocation = src.spoofLocation
             c.spoofedLatitude = src.spoofedLatitude
             c.spoofedLongitude = src.spoofedLongitude
+            // 第七十八版：朝向与定位同款（用户自填配置、不
+            // 是设备身份），两种身份选择都照抄。
+            c.spoofHeading = src.spoofHeading
+            c.spoofedHeading = src.spoofedHeading
             c.isolateAppGroup = src.isolateAppGroup
             c.spoofIdentifierForVendor = czfNewIdentity ? true : src.spoofIdentifierForVendor
             c.spoofDeviceFingerprint = czfNewIdentity ? true : src.spoofDeviceFingerprint
