@@ -116,9 +116,16 @@ static void czfRefreshSpoofValuesIfNeeded(void) {
             czfLocationSpoofEnabled = NO;
         }
         double heading = headingNum != nil ? headingNum.doubleValue : -1.0;
-        if ([info[@"spoofHeading"] boolValue] && heading >= 0.0 && heading < 360.0) {
+        // 第八十版（v79 体检 NOTE-1）：校验与冷启
+        // LocationSpoofSetHeading 同口径——360 归一到 0 启用；
+        // 此前热重读路只有 0<=deg<360，plist 被外部写成恰 360
+        // 时冷启按 0 度启用、热重读却关掉，两路不一致。缺键
+        // 时 heading 为 -1、NaN 时范围比较恒 false 且 != 360，
+        // 都落 else 关启用，与原行为一致。
+        BOOL headingValid = (heading >= 0.0 && heading < 360.0) || heading == 360.0;
+        if ([info[@"spoofHeading"] boolValue] && headingValid) {
             czfHeadingSpoofEnabled = YES;
-            czfSpoofedHeading = heading;
+            czfSpoofedHeading = (heading == 360.0) ? 0.0 : heading;
         } else {
             czfHeadingSpoofEnabled = NO;
         }

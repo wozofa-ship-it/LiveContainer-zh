@@ -250,8 +250,10 @@ struct LCContainerView : View {
                 // 3.8.754（功能⑤第一阶段）：每容器虚拟定位——独立
                 // 开关，与指纹伪装互不依赖；经纬度手填或点城市
                 // 预设，存进容器 plist，客端钩子启动时读、运行
-                // 中按 plist 文件变化重读（第七十八版热切换；
-                // 本页在容器在用时仍拒存，见 saveContainer）。
+                // 中按 plist 文件变化重读（第七十八版热切换）。
+                // 第八十版：本区保存在容器在用时走定位专用合并
+                // 写（saveContainerForLocation），改完即时生效；
+                // 本页其余设置项在用时仍拒存，见 saveContainer。
                 // 第七十八版同区加朝向伪造（子开关+角度）。
                 // 标题硬编码中文（复制容器/浏览文件同款先例，
                 // 0 新 key）。
@@ -259,10 +261,11 @@ struct LCContainerView : View {
                     Toggle(isOn: Binding(
                         get: { container.spoofLocation },
                         set: { newValue in
-                            // 同指纹开关：在用时拒存，开关拨回旧值。
+                            // 第八十版：定位组走 saveContainerForLocation
+                            // ——在用时合并写即时生效；写失败才拨回旧值。
                             let oldValue = container.spoofLocation
                             container.spoofLocation = newValue
-                            if !saveContainer() {
+                            if !saveContainerForLocation() {
                                 container.spoofLocation = oldValue
                             }
                         }
@@ -325,7 +328,8 @@ struct LCContainerView : View {
                         // 第七十八版：朝向伪造——虚拟定位的子开关，
                         // 角度按指南针读数（0=北、90=东）；开开关
                         // 时没填过角度默认给 0（北）。存法与定位
-                        // 开关同款：在用拒存就把开关拨回旧值。
+                        // 开关同款（第八十版起走定位保存路，在用
+                        // 时合并写即时生效）；写失败把开关拨回旧值。
                         Toggle(isOn: Binding(
                             get: { container.spoofHeading },
                             set: { newValue in
@@ -335,7 +339,7 @@ struct LCContainerView : View {
                                     container.spoofedHeading = 0
                                     typingHeading = "0"
                                 }
-                                if !saveContainer() {
+                                if !saveContainerForLocation() {
                                     container.spoofHeading = oldValue
                                 }
                             }
@@ -371,7 +375,7 @@ struct LCContainerView : View {
                                 .font(.footnote)
                                 .foregroundStyle(.gray)
                         }
-                        Text("开启后，这个容器里的 App 读到的定位就是上面这组坐标。改完下次打开那个 App 时生效。经纬度没填对时不会生效，App 读到的还是真实定位。")
+                        Text("开启后，这个容器里的 App 读到的定位就是上面这组坐标。容器没在运行时，改完下次打开那个 App 时生效；正在运行时改，定位马上换成新值、不用重开。经纬度没填对时不会生效，App 读到的还是真实定位。")
                             .font(.footnote)
                             .foregroundStyle(.gray)
                     }
@@ -693,6 +697,9 @@ struct LCContainerView : View {
         // 客端装钩前还有一遍同样的校验）。提交路（onSubmit/
         // 预设）非法时报错、保留输入框内容供修正；离页路静默
         // 丢弃，与 saveProxy 同款。拒存时内存值与输入框还原。
+        // 第八十版：保存改走 saveContainerForLocation——不在用
+        // 时整份保存（原行为），在用时只合并定位键、即时生效，
+        // 写失败同样回滚。
         let latText = typingLatitude.trimmingCharacters(in: .whitespaces)
         let lonText = typingLongitude.trimmingCharacters(in: .whitespaces)
         guard let lat = Double(latText), let lon = Double(lonText),
@@ -707,7 +714,7 @@ struct LCContainerView : View {
         let oldLon = container.spoofedLongitude
         container.spoofedLatitude = lat
         container.spoofedLongitude = lon
-        if !saveContainer(showError: !silent) {
+        if !saveContainerForLocation(showError: !silent) {
             container.spoofedLatitude = oldLat
             container.spoofedLongitude = oldLon
             typingLatitude = oldLat.map { "\($0)" } ?? ""
@@ -736,7 +743,7 @@ struct LCContainerView : View {
         }
         let oldHeading = container.spoofedHeading
         container.spoofedHeading = deg
-        if !saveContainer(showError: !silent) {
+        if !saveContainerForLocation(showError: !silent) {
             container.spoofedHeading = oldHeading
             typingHeading = oldHeading.map { "\($0)" } ?? ""
         }
@@ -790,7 +797,43 @@ struct LCContainerView : View {
         }
         return true
     }
-    
+
+    // 第八十版：定位组的保存路——容器不在用时直接走原
+    // saveContainer 整份保存，行为逐字不变；在用时只把定位五键
+    // 合并写回 plist（LCContainer.czfMergeWriteLocationKeysToPlist），
+    // 客端钩子按 mtime 热重读（第七十八版），写完即时生效。拒存
+    // 的收窄只限定位组：名字/隔离/指纹/代理等其余设置项仍走
+    // saveContainer 的在用拒存，一字未动。非静默路在用写成功时
+    // 给「已即时生效」成功提示；写失败按既有保存失败文案报错
+    // 并返回 false，调用方照旧回滚内存值与输入框。
+    @discardableResult
+    func saveContainerForLocation(showError: Bool = true) -> Bool {
+        if LCSharedUtils.getContainerUsingLCScheme(withFolderName: container.folderName) == nil {
+            return saveContainer(showError: showError)
+        }
+        // 与 saveContainer 同款第二道闸：plist 读坏了不许存
+        //（合并写内部读不到盘面同样会拒，这里先拦、口径一致）。
+        if container.czfPlistReadFailed {
+            if showError {
+                errorInfo = "容器配置文件读取失败，本次修改没有保存，请先检查容器数据是否完好。"
+                errorShow = true
+            }
+            return false
+        }
+        if container.czfMergeWriteLocationKeysToPlist() {
+            if showError {
+                successInfo = "已保存。这个容器里的 App 正在运行，定位已即时生效，不用重开。"
+                successShow = true
+            }
+            return true
+        }
+        if showError {
+            errorInfo = "容器配置保存失败，刚才的修改没有存住，请重试。"
+            errorShow = true
+        }
+        return false
+    }
+
     // 3.8.753（新功能④）：浏览文件的根路径——与 openDataFolder 同一
     // 路径来源：本地/共享容器用 containerURL（本地 = dataPath/<夹名>、
     // 共享 = lcGroupDataPath/<夹名>）；外置容器只认书签解析出的

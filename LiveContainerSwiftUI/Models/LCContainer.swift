@@ -510,7 +510,64 @@ class LCContainer : ObservableObject, Hashable {
             czfPlistWriteFailed = true
         }
     }
-    
+
+    // 第八十版：定位专用合并写——容器正在运行时，整份保存被
+    // saveContainer 的在用拦截拒掉（防的是多开客端与设置页同时
+    // 改同一份配置的数据竞争）；但虚拟定位自第七十八版起有钩子
+    // 按 plist mtime 热重读，改定位不需要重启客端。本方法只把
+    // 定位五键（spoofLocation/spoofedLatitude/spoofedLongitude/
+    // spoofHeading/spoofedHeading）按模型现值合并写回盘上现有
+    // plist：先整份读盘、只动这五键、其余键（含 appIdentifier/
+    // keychainGroupId 与指纹伪装各键）逐字保留，再按
+    // makeLCContainerInfoPlist 同款二进制格式 + .atomic 原子写
+    // 回（写一半被钩子读到的残缺内容不会出现，钩子侧读失败还
+    // 有不更新 mtime 下次重试的兜底）。可选键与全量写同口径：
+    // 模型非空才写、为空删键。读不到盘上 plist（缺失/损坏）直
+    // 接失败，绝不新建只含定位键的残缺 plist。
+    // 双向一致性：模型定位字段由调用方在保存前已赋值（与
+    // saveLocation/saveHeading/开关同款顺序），写后内存
+    // infoDict 同步为合并后的盘面内容；之后正常 saveContainer
+    // 全量重写用的仍是同一组模型值，不会把旧定位盖回去。
+    @discardableResult
+    func czfMergeWriteLocationKeysToPlist() -> Bool {
+        // 外置容器写盘先拿 scope，与 makeLCContainerInfoPlist 同款。
+        let czfDidAccess = storageBookMark != nil && bookmarkResolved && containerURL.startAccessingSecurityScopedResource()
+        defer { if czfDidAccess { containerURL.stopAccessingSecurityScopedResource() } }
+        guard var merged = NSDictionary(contentsOf: infoDictUrl) as? [String : Any] else {
+            print("[CZF] 容器 plist 合并写失败（读不到现有 plist）：\(infoDictUrl.path)")
+            czfPlistWriteFailed = true
+            return false
+        }
+        merged["spoofLocation"] = spoofLocation
+        merged["spoofHeading"] = spoofHeading
+        if let spoofedLatitude {
+            merged["spoofedLatitude"] = spoofedLatitude
+        } else {
+            merged.removeValue(forKey: "spoofedLatitude")
+        }
+        if let spoofedLongitude {
+            merged["spoofedLongitude"] = spoofedLongitude
+        } else {
+            merged.removeValue(forKey: "spoofedLongitude")
+        }
+        if let spoofedHeading {
+            merged["spoofedHeading"] = spoofedHeading
+        } else {
+            merged.removeValue(forKey: "spoofedHeading")
+        }
+        do {
+            let plistData = try PropertyListSerialization.data(fromPropertyList: merged as Any, format: .binary, options: 0)
+            try plistData.write(to: infoDictUrl, options: .atomic)
+            infoDict = merged
+            czfPlistWriteFailed = false
+            return true
+        } catch {
+            print("[CZF] 容器 plist 合并写失败：\(infoDictUrl.path)，原因：\(error.localizedDescription)")
+            czfPlistWriteFailed = true
+            return false
+        }
+    }
+
     func reloadInfoPlist() {
         // 3.8.900（L573-6）：与 L573-4 同根——容器页 onAppear 每次
         // 都调这里，外置容器裸读读不到就把 infoDict 置 nil，
