@@ -1691,27 +1691,82 @@ struct CZFVPNRouteRuleImportView: View {
         }
     }
 
-    /// 文本解码：UTF-8 优先、UTF-16 兜底；带 NUL 的二进制与
+    /// 文本解码：UTF-8 优先、UTF-16 兜底；真二进制与
     /// 空文件当场人话报错，不硬解。
+    /// 第九十三版（v92 体检 NOTE-2）：判定顺序调整——旧版无
+    /// BOM 时先查前 8192 字节有无 NUL，有就直接判死，结果无
+    /// BOM 的 UTF-16（必然满身 NUL）被误杀。新版：带 NUL 先
+    /// 试无 BOM 的 UTF-16（见 czfDecodeBareUTF16），解出可读
+    /// 文本就按文本走；解码失败或解出大量乱码控制符才判
+    /// 「不是文本规则文件」。带 BOM 的 UTF-16 与 UTF-8 两条
+    /// 路径的结果与旧版逐字不变。
     private func decodeText(_ data: Data) -> String? {
         if data.isEmpty {
             errorText = "文件是空的，没有可导入的规则。"
             return nil
         }
         let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-        if !isUTF16 {
-            if data.prefix(8192).contains(0) {
-                errorText = "这个文件不是文本规则文件，读不出来。"
-                return nil
+        if isUTF16 {
+            if let text = String(data: data, encoding: .utf16) {
+                return text
             }
+        } else if data.prefix(8192).contains(0) {
+            if let text = czfDecodeBareUTF16(data) {
+                return text
+            }
+            errorText = "这个文件不是文本规则文件，读不出来。"
+            return nil
+        } else {
             if let text = String(data: data, encoding: .utf8) {
                 return text
             }
-        }
-        if let text = String(data: data, encoding: .utf16) {
-            return text
+            if let text = String(data: data, encoding: .utf16) {
+                return text
+            }
         }
         errorText = "这个文件的文字编码认不出来，请换成 UTF-8 的文本文件。"
         return nil
+    }
+
+    /// 无 BOM 的 UTF-16 解码（第九十三版）：先按前段字节的
+    /// NUL 分布猜字节序——以 ASCII 为主的文本，LE 时奇数位
+    /// 多为 0、BE 时偶数位多为 0；猜测顺序外两种字节序都会
+    /// 试，解出且通过可读性校验才算数。
+    private func czfDecodeBareUTF16(_ data: Data) -> String? {
+        let sample = [UInt8](data.prefix(8192))
+        let pairCount = sample.count / 2
+        var zeroAtEven = 0
+        var zeroAtOdd = 0
+        for pair in 0..<pairCount {
+            if sample[pair * 2] == 0 { zeroAtEven += 1 }
+            if sample[pair * 2 + 1] == 0 { zeroAtOdd += 1 }
+        }
+        let orders: [String.Encoding] = zeroAtOdd >= zeroAtEven
+            ? [.utf16LittleEndian, .utf16BigEndian]
+            : [.utf16BigEndian, .utf16LittleEndian]
+        for encoding in orders {
+            guard let text = String(data: data, encoding: encoding) else { continue }
+            if czfIsReadableDecodedText(text) { return text }
+        }
+        return nil
+    }
+
+    /// 解码结果可读性校验（第九十三版）：可疑标量 = 控制符
+    /// （除制表/换行/回车）+ 私有使用区字符，占比超过 5% 判
+    /// 乱码。正常规则文本（含中文域名）这两类都是 0；真二
+    /// 进制偶数字节虽多半能解成某些字符，但孤代理项先让解
+    /// 码失败、私有区字符也会成片出现，过不了这一关。
+    private func czfIsReadableDecodedText(_ text: String) -> Bool {
+        if text.isEmpty { return false }
+        var suspicious = 0
+        var total = 0
+        for scalar in text.unicodeScalars {
+            total += 1
+            let value = scalar.value
+            if value == 9 || value == 10 || value == 13 { continue }
+            if scalar.properties.generalCategory == .control { suspicious += 1; continue }
+            if value >= 0xE000 && value <= 0xF8FF { suspicious += 1 }
+        }
+        return total > 0 && suspicious * 20 <= total
     }
 }

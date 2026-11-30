@@ -773,6 +773,10 @@ struct CZFAppGridCell: View {
             // 不渲染；`app.version` 是 `LCAppModel` 公开计算属性。
             // 第九十版（可读性）：副行原来裸 .secondary、无阴影，
             // 压在背景图深色区域看不清——补与名字同款晕影。
+            // 第九十三版（v92 体检 NOTE-1）：副行当时只补了主层
+            // （radius 4），缺名字那层宽幅弱影（radius 8/0.6）——
+            // 本版补齐，与名字严格同款双层；晕影色随明暗与系统
+            // 底同向，无背景图时观感不变的口径照旧。
             let czfCaptionText = (czfShowAppVersion && app.version != "?") ? app.version : ""
             if !czfCaptionText.isEmpty {
                 Text(czfCaptionText)
@@ -780,6 +784,7 @@ struct CZFAppGridCell: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
+                    .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
                     .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
             }
         }
@@ -1321,10 +1326,19 @@ struct CZFAppGridSettingsView: View {
     // 0.12。与 LCAppListView 共用同一把键，CZF 前缀进备份。
     @AppStorage("CZFAppBackgroundEnabled") private var czfBackgroundEnabled = true
     @AppStorage("CZFAppBackgroundDimPercent") private var czfBackgroundDimPercent = 12
+    // 显示用钳位值（第九十三版，v92 体检 NOTE-3）：备份恢复可能
+    // 带入越界存量值（如 150），渲染侧本来就钳 0–100，但标签与
+    // 滑杆原先照原值显示——标签写「150%」、滑杆顶格，与实际
+    // 效果不一致。这里只钳显示：标签与滑杆绑定 get 都走钳位
+    // 值；set 不经钳位层回写存量，用户真拖动滑杆时才以 0–100
+    // 内的新值写回。
+    private var czfBackgroundDimClamped: Int {
+        min(100, max(0, czfBackgroundDimPercent))
+    }
     // Slider 要 Double 绑定，键存 Int 百分比，中间转一层。
     private var czfBackgroundDimBinding: Binding<Double> {
         Binding(
-            get: { Double(czfBackgroundDimPercent) },
+            get: { Double(czfBackgroundDimClamped) },
             set: { czfBackgroundDimPercent = Int($0.rounded()) }
         )
     }
@@ -1407,7 +1421,7 @@ struct CZFAppGridSettingsView: View {
                             HStack {
                                 Text("遮罩强度")
                                 Spacer()
-                                Text("\(czfBackgroundDimPercent)%")
+                                Text("\(czfBackgroundDimClamped)%")
                                     .foregroundColor(.secondary)
                             }
                             Slider(value: czfBackgroundDimBinding, in: 0...100, step: 1)
