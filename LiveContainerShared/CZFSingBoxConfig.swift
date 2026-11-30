@@ -236,6 +236,125 @@ public enum CZFRouteRuleSupport {
     }
 }
 
+// MARK: - 分流规则导入（功能③第四阶段）
+
+/// Shadowrocket / Surge 风格规则文本的导入解析（纯函数，不读
+/// 存储、不碰文件）。本模型只有域名规则（精确 / 含子域名）与
+/// 三种动作，翻不动的行如实分两类计数并留样本，绝不硬塞：
+/// 「不支持」= 认得出的规则类型但本模型没有对应能力
+/// （DOMAIN-KEYWORD、IP-CIDR、GEOIP、FINAL 等）；「无法识别」
+/// = 格式不成行或域名不合法的坏行。
+public enum CZFRouteRuleImportSupport {
+
+    public struct Report {
+        /// 非空、非注释、非分节头（[Rule] 这类）的行数。
+        public var totalRuleLines = 0
+        /// 解析成功的规则（未去重、与文本同序）。
+        public var rules: [CZFUserRouteRule] = []
+        public var unsupportedCount = 0
+        public var unsupportedSamples: [String] = []
+        public var unrecognizedCount = 0
+        public var unrecognizedSamples: [String] = []
+
+        public init() {}
+
+        public var proxyCount: Int { rules.filter { $0.action == .proxy }.count }
+        public var directCount: Int { rules.filter { $0.action == .direct }.count }
+        public var blockCount: Int { rules.filter { $0.action == .block }.count }
+
+        mutating func noteUnsupported(_ line: String) {
+            unsupportedCount += 1
+            if unsupportedSamples.count < 5 { unsupportedSamples.append(line) }
+        }
+
+        mutating func noteUnrecognized(_ line: String) {
+            unrecognizedCount += 1
+            if unrecognizedSamples.count < 5 { unrecognizedSamples.append(line) }
+        }
+    }
+
+    /// 策略名 → 动作：DIRECT 直连、REJECT 开头（REJECT /
+    /// REJECT-DROP 等）拦截、其余一律走节点——PROXY 本身、节点
+    /// 名、策略组名在本模型里都只能落到走节点，不自创动作；
+    /// 缺第三段（规则清单文件常见，只写类型与域名）默认走节点。
+    static func actionFromPolicy(_ raw: String?) -> CZFUserRouteRule.Action {
+        guard let raw = raw else { return .proxy }
+        let p = raw.trimmingCharacters(in: .whitespaces).uppercased()
+        if p.isEmpty { return .proxy }
+        if p == "DIRECT" { return .direct }
+        if p.hasPrefix("REJECT") { return .block }
+        return .proxy
+    }
+
+    /// 行首类型词是否长得像个规则类型（大写字母 / 数字 / 连字符
+    /// 且含字母）：像、但不是 DOMAIN 系的，归「不支持」；连类型
+    /// 词都不成形的行归「无法识别」。
+    static func isRuleTypeToken(_ token: String) -> Bool {
+        guard !token.isEmpty else { return false }
+        var hasLetter = false
+        for ch in token {
+            if ch.isLetter { hasLetter = true }
+            guard ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-") else { return false }
+        }
+        return hasLetter
+    }
+
+    public static func parse(_ text: String) -> Report {
+        var report = Report()
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            if line.hasPrefix("#") || line.hasPrefix("//") { continue }
+            if line.hasPrefix("[") && line.hasSuffix("]") { continue }
+            report.totalRuleLines += 1
+            let parts = line.components(separatedBy: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            let type = (parts.first ?? "").uppercased()
+            switch type {
+            case "DOMAIN", "DOMAIN-SUFFIX":
+                guard parts.count >= 2,
+                      let domain = CZFRouteRuleSupport.sanitizedDomain(parts[1]) else {
+                    report.noteUnrecognized(line)
+                    continue
+                }
+                let action = actionFromPolicy(parts.count >= 3 ? parts[2] : nil)
+                let match: CZFUserRouteRule.Match = type == "DOMAIN" ? .exact : .suffix
+                report.rules.append(CZFUserRouteRule(domain: domain, match: match, action: action))
+            default:
+                if parts.count >= 2 && isRuleTypeToken(type) {
+                    report.noteUnsupported(line)
+                } else {
+                    report.noteUnrecognized(line)
+                }
+            }
+        }
+        return report
+    }
+
+    /// 导入落库口径：只追加、绝不覆盖。与已有规则重复（域名 +
+    /// 匹配方式 + 动作全同）的跳过，导入文本内部自己重复的同
+    /// 样只留第一条；返回实际新增与重复跳过条数。
+    public static func newRules(from parsed: [CZFUserRouteRule],
+                                existing: [CZFUserRouteRule]) -> (added: [CZFUserRouteRule], duplicateCount: Int) {
+        func key(_ r: CZFUserRouteRule) -> String {
+            r.domain + "|" + r.match.rawValue + "|" + r.action.rawValue
+        }
+        var seen = Set(existing.map(key))
+        var added: [CZFUserRouteRule] = []
+        var duplicateCount = 0
+        for rule in parsed {
+            let k = key(rule)
+            if seen.contains(k) {
+                duplicateCount += 1
+            } else {
+                seen.insert(k)
+                added.append(rule)
+            }
+        }
+        return (added, duplicateCount)
+    }
+}
+
 // MARK: - 配置生成
 
 public enum CZFSingBoxConfig {

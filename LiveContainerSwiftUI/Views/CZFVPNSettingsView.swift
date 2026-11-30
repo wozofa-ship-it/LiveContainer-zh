@@ -7,6 +7,7 @@
 
 import SwiftUI
 import LiveContainerShared
+import UniformTypeIdentifiers
 
 struct CZFVPNSettingsView: View {
     @EnvironmentObject private var sharedModel: SharedModel
@@ -1307,6 +1308,7 @@ struct CZFVPNRouteRuleListSection: View {
     var onChange: () -> Void
     @State private var editingIndex: Int? = nil
     @State private var showEditor = false
+    @State private var showImport = false
 
     var body: some View {
         Section {
@@ -1335,6 +1337,15 @@ struct CZFVPNRouteRuleListSection: View {
             Button("加一条规则") {
                 editingIndex = nil
                 showEditor = true
+            }
+            Button("导入规则") {
+                showImport = true
+            }
+            .sheet(isPresented: $showImport) {
+                CZFVPNRouteRuleImportView(existingRules: rules) { added in
+                    rules.append(contentsOf: added)
+                    onChange()
+                }
             }
         } header: {
             Text("规则（从上往下匹配，先命中先算）")
@@ -1459,5 +1470,248 @@ struct CZFVPNRouteRuleEditorView: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+    }
+}
+
+/// 分流规则导入（第九十一版）：像小火箭那样导入规则文件——
+/// 文件选择 / 粘贴文本两种来源，后台解析（万行级不卡界面），
+/// 先预览计数与跳过样本、点确认才落库；只追加不覆盖，与已有
+/// 规则重复的自动跳过，导入的规则与手写规则完全同权。解析与
+/// 去重走共享层纯函数 CZFRouteRuleImportSupport。
+struct CZFVPNRouteRuleImportView: View {
+    @Environment(\.presentationMode) private var presentationMode
+    let existingRules: [CZFUserRouteRule]
+    var onImport: ([CZFUserRouteRule]) -> Void
+
+    @State private var pasteText = ""
+    @State private var showFileImporter = false
+    @State private var errorText: String? = nil
+    @State private var isParsing = false
+    @State private var report: CZFRouteRuleImportSupport.Report? = nil
+    @State private var pendingAdded: [CZFUserRouteRule] = []
+    @State private var duplicateCount = 0
+    @State private var doneText: String? = nil
+
+    private static var fileTypes: [UTType] {
+        var types: [UTType] = [.plainText, .text]
+        if let conf = UTType(filenameExtension: "conf") { types.append(conf) }
+        if let list = UTType(filenameExtension: "list") { types.append(list) }
+        return types
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                if let done = doneText {
+                    Section {
+                        Text("导入完成")
+                        Text(done)
+                            .font(.footnote)
+                            .foregroundStyle(.gray)
+                    } footer: {
+                        Text("新规则已经加到列表末尾，和手写的规则一样能改、能删。规则在核心启动时读取：把核心停掉再打开一次才生效。")
+                    }
+                } else if let r = report {
+                    previewSections(r)
+                } else {
+                    inputSections
+                }
+            }
+            .navigationTitle("导入规则")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(doneText == nil ? "取消" : "完成") {
+                        presentationMode.wrappedValue.dismiss()
+                    }
+                }
+            }
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: Self.fileTypes) { result in
+                handleFile(result)
+            }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    // MARK: 输入阶段
+
+    @ViewBuilder
+    private var inputSections: some View {
+        Section {
+            Button("从文件选择规则文件") {
+                showFileImporter = true
+            }
+        } footer: {
+            Text("支持小火箭（Shadowrocket）风格的规则文件：每行一条、逗号分隔，如 DOMAIN-SUFFIX,google.com,PROXY。DIRECT 是直连、REJECT 是拦截、其余策略名都按走节点算。")
+        }
+        Section {
+            TextEditor(text: $pasteText)
+                .frame(minHeight: 140)
+                .autocorrectionDisabled(true)
+            Button("解析粘贴的内容") {
+                startParse(pasteText)
+            }
+            .disabled(isParsing || pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } header: {
+            Text("或者粘贴规则文本")
+        }
+        if isParsing {
+            Section {
+                HStack {
+                    ProgressView()
+                    Text("正在解析…")
+                        .foregroundStyle(.gray)
+                }
+            }
+        }
+        if let error = errorText {
+            Section {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    // MARK: 预览阶段
+
+    @ViewBuilder
+    private func previewSections(_ r: CZFRouteRuleImportSupport.Report) -> some View {
+        Section {
+            countRow("规则文本行数", r.totalRuleLines)
+            countRow("解析成功", r.rules.count)
+            countRow("其中走节点", r.proxyCount)
+            countRow("其中直连", r.directCount)
+            countRow("其中拦截", r.blockCount)
+            countRow("与已有规则重复（跳过）", duplicateCount)
+            countRow("实际新增", pendingAdded.count)
+        } header: {
+            Text("导入预览")
+        } footer: {
+            if r.rules.isEmpty {
+                Text("没有解析出可导入的规则。检查一下是不是小火箭的规则格式：每行一条、逗号分隔。")
+            } else {
+                Text("导入只会追加到列表末尾，不会覆盖、不会删掉已有的规则。")
+            }
+        }
+        if r.unsupportedCount > 0 {
+            Section {
+                ForEach(r.unsupportedSamples, id: \.self) { line in
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(.gray)
+                        .lineLimit(2)
+                }
+            } header: {
+                Text("不支持、将跳过（\(r.unsupportedCount) 条）")
+            } footer: {
+                Text("关键词、IP 段这类规则目前没有对应的分流能力，只能跳过，不会硬塞进来。上面是前几条样本。")
+            }
+        }
+        if r.unrecognizedCount > 0 {
+            Section {
+                ForEach(r.unrecognizedSamples, id: \.self) { line in
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(.gray)
+                        .lineLimit(2)
+                }
+            } header: {
+                Text("无法识别、将跳过（\(r.unrecognizedCount) 条）")
+            } footer: {
+                Text("这些行格式不对或域名不合法，认不出来，只能跳过。上面是前几条样本。")
+            }
+        }
+        Section {
+            Button("确认导入") {
+                doImport(r)
+            }
+            .disabled(pendingAdded.isEmpty)
+            Button("重新选择") {
+                report = nil
+                errorText = nil
+            }
+        }
+    }
+
+    private func countRow(_ title: String, _ value: Int) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text("\(value)")
+                .foregroundStyle(.gray)
+        }
+    }
+
+    // MARK: 动作
+
+    private func doImport(_ r: CZFRouteRuleImportSupport.Report) {
+        onImport(pendingAdded)
+        doneText = "新增 \(pendingAdded.count) 条 · 重复跳过 \(duplicateCount) 条 · 不支持 \(r.unsupportedCount) 条 · 无法识别 \(r.unrecognizedCount) 条"
+    }
+
+    private func startParse(_ text: String) {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            errorText = "内容是空的，没有可导入的规则。"
+            return
+        }
+        errorText = nil
+        isParsing = true
+        let existing = existingRules
+        Task.detached(priority: .userInitiated) {
+            let parsed = CZFRouteRuleImportSupport.parse(text)
+            let dedup = CZFRouteRuleImportSupport.newRules(from: parsed.rules, existing: existing)
+            await MainActor.run {
+                report = parsed
+                pendingAdded = dedup.added
+                duplicateCount = dedup.duplicateCount
+                isParsing = false
+            }
+        }
+    }
+
+    private func handleFile(_ result: Result<URL, Error>) {
+        switch result {
+        case .failure:
+            errorText = "没能打开这个文件，请换一个试试。"
+        case .success(let url):
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else {
+                errorText = "这个文件读不出来，请换一个试试。"
+                return
+            }
+            guard data.count <= 20 * 1024 * 1024 else {
+                errorText = "文件太大了（超过 20 MB），不像规则文件。"
+                return
+            }
+            if let text = decodeText(data) {
+                startParse(text)
+            }
+        }
+    }
+
+    /// 文本解码：UTF-8 优先、UTF-16 兜底；带 NUL 的二进制与
+    /// 空文件当场人话报错，不硬解。
+    private func decodeText(_ data: Data) -> String? {
+        if data.isEmpty {
+            errorText = "文件是空的，没有可导入的规则。"
+            return nil
+        }
+        let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        if !isUTF16 {
+            if data.prefix(8192).contains(0) {
+                errorText = "这个文件不是文本规则文件，读不出来。"
+                return nil
+            }
+            if let text = String(data: data, encoding: .utf8) {
+                return text
+            }
+        }
+        if let text = String(data: data, encoding: .utf16) {
+            return text
+        }
+        errorText = "这个文件的文字编码认不出来，请换成 UTF-8 的文本文件。"
+        return nil
     }
 }
