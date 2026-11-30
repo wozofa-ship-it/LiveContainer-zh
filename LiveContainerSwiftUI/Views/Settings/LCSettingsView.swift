@@ -151,8 +151,8 @@ struct LCSettingsView: View {
     @State private var czfShowAuthorSheet = false
     @State private var czfVersionTapCount = 0
     @State private var czfVersionTapWorkItem: DispatchWorkItem?
-    // 第十五版：日志导出的待分享文件（非 nil 时弹系统分享表）。
-    @State private var czfLogExportURL: URL?
+    // 第十五版的日志导出待分享文件 State（czfLogExportURL）
+    // 已随导出日志入口在第八十八版迁入 CZFSettingsTroubleshootView。
     private func startUpdateCheck() {
         guard !updateChecking else { return }
         updateChecking = true
@@ -488,8 +488,8 @@ struct LCSettingsView: View {
         }
     }
 
-    // 3.8.694（B1）：搜不到时空态——查询非空且 12 区全不匹配时，
-    // 12 区全被过滤门藏掉、只剩版本页脚，看着像页面坏了；补一行
+    // 3.8.694（B1）：搜不到时空态——查询非空且各区全不匹配时，
+    // 各区全被过滤门藏掉、只剩版本页脚，看着像页面坏了；补一行
     // footnote 空态文案（硬编码中文，本地文件夹“没有匹配的 IPA”、
     // 插件页“没有找到匹配的插件”同款先例，0 新 key）。关键词表
     // 与下面 czfFilteredSettingsSections 同一份，改一处两处同步。
@@ -501,8 +501,7 @@ struct LCSettingsView: View {
             && !czfSettingsSectionMatches("JIT 启用工具 地址 UDID StikDebug SideJITServer")
             && !czfSettingsSectionMatches("模拟器 32位 emulator")
             && !czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 主题色 颜色 色盘 dark mode appearance theme color")
-            && !czfSettingsSectionMatches("下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download")
-            && !czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App")
+            && !czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App 下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download")
             && !czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification")
             && !czfSettingsSectionMatches("存储管理 数据管理 存储 数据 备份 恢复 定时备份 选择备份 backup storage")
             && !czfSettingsSectionMatches("后台保活 保活 白名单")
@@ -519,8 +518,7 @@ struct LCSettingsView: View {
         if czfSettingsSectionMatches("JIT 启用工具 地址 UDID StikDebug SideJITServer") { jitSection }
         if czfSettingsSectionMatches("模拟器 32位 emulator") { emulatorSection }
         if czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 主题色 颜色 色盘 dark mode appearance theme color") { interfaceSection }
-        if czfSettingsSectionMatches("下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download") { downloadSection }
-        if czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App") { miscSection }
+        if czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App 下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download") { miscSection }
         if czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification") { notificationSection }
         if czfSettingsSectionMatches("存储管理 数据管理 存储 数据 备份 恢复 定时备份 选择备份 backup storage") { storageSection }
         if czfSettingsSectionMatches("后台保活 保活 白名单") { keepAliveSection }
@@ -759,42 +757,10 @@ struct LCSettingsView: View {
         }
     }
 
-    @ViewBuilder private var downloadSection: some View {
-        // 3.8.670（F-3）：仅 Wi-Fi 下载——与界面区同款 Toggle +
-        // 图标 + .loc 标题 + .footnote 说明结构；只对新起的下载
-        // 会话生效，进行中任务不受影响；无 Wi-Fi 时系统挂起任务
-        // 等 Wi-Fi（不报错、不重下），连上后自动续跑。
-        Section{
-            Toggle(isOn: $czfDownloadWiFiOnly) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        LCSettingsIcon(systemName: "wifi", color: LCThemeColor.accent)
-                        Text("lc.settings.downloadWiFiOnly".loc)
-                    }
-                    Text("lc.settings.downloadWiFiOnly.desc".loc)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            // 3.8.672（F-2）：下载完成后自动安装——与仅 Wi-Fi 开关
-            // 同款 Toggle + 图标 + .loc 标题 + .footnote 说明结构；
-            // 只对源页下载完成那一步生效，安装路本身不动。
-            Toggle(isOn: $czfDownloadAutoInstall) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        LCSettingsIcon(systemName: "square.and.arrow.down", color: .green)
-                        Text("lc.settings.downloadAutoInstall".loc)
-                    }
-                    Text("lc.settings.downloadAutoInstall.desc".loc)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        } header: {
-            // 段名硬编码中文（模拟器区“模拟器”同款先例），不新增 key。
-            Text("下载")
-        }
-    }
+    // 第八十八版（化繁为简）：原「下载」段（仅 Wi-Fi 下载 /
+    // 下载后自动安装 2 个开关）已并入杂项段「更多设置」折叠
+    // 组（见 miscSection），本段删除；两开关本体与绑定键逐字
+    // 未动，搜索关键词已并入杂项段关键词表（两处同步）。
 
     @ViewBuilder private var miscSection: some View {
         // 杂项区：原来 5 个开关各占一个 Section、每段带一段
@@ -910,6 +876,36 @@ struct LCSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                // 第八十八版（化繁为简）：下载段原来单独占一段
+                // （只有 2 个开关），并进这个折叠组——两个开关
+                // 本就是设一次很少再动的低频项。Toggle 本体、
+                // 绑定键（CZFDownloadWiFiOnly/CZFDownloadAutoInstall）
+                // 与说明文案逐字未动，只是换了摆放位置；原下载
+                // 段的搜索关键词已并入杂项段关键词（两处表同步），
+                // 搜“下载/Wi-Fi/自动安装”照样定位到本段、折叠组
+                // 搜索时自动展开。
+                Toggle(isOn: $czfDownloadWiFiOnly) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            LCSettingsIcon(systemName: "wifi", color: LCThemeColor.accent)
+                            Text("lc.settings.downloadWiFiOnly".loc)
+                        }
+                        Text("lc.settings.downloadWiFiOnly.desc".loc)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: $czfDownloadAutoInstall) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            LCSettingsIcon(systemName: "square.and.arrow.down", color: .green)
+                            Text("lc.settings.downloadAutoInstall".loc)
+                        }
+                        Text("lc.settings.downloadAutoInstall.desc".loc)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         } header: {
             Text("杂项设置")
@@ -998,6 +994,10 @@ struct LCSettingsView: View {
     }
 
     @ViewBuilder private var storageSection: some View {
+        // 第八十八版（化繁为简）：本段原来没有段名，两行链接
+        // 裸夹在通知段与保活段之间、看着像通知段的尾巴；补
+        // 段名「存储与数据」把分组边界立起来。两行链接本体、
+        // 目标页与显隐条件逐字未动，只加段名。
         Section {
             if sharedModel.multiLCStatus != 2 {
                 NavigationLink {
@@ -1017,6 +1017,8 @@ struct LCSettingsView: View {
                     Text("lc.settings.dataManagement".loc)
                 }
             }
+        } header: {
+            Text("存储与数据")
         }
     }
 
@@ -1182,53 +1184,24 @@ struct LCSettingsView: View {
                 // 3.8.450：三条作者链接搬到版本页脚——点“解剖自我 🅥
                 // LiveContainer 版本号”弹出作者 sheet，不再藏在更新里。
             }
-            // 第十二版：关于分组末尾追加一行「错误对照与自助排查」
-            // 入口（内置离线页 LCErrorGuideView）。只追加，不动
-            // 上面任何现有行的顺序与构成。
+            // 第八十八版（化繁为简）：错误对照 / 导出日志 /
+            // 环境自检三件排障工具原来平铺在关于段（3 行 + 1 行
+            // 说明文字），收进二级页「排障工具」，关于段只剩
+            // 检查更新与这一行入口。三件工具本体在下面
+            // CZFSettingsTroubleshootView 里逐字保留（目标页、
+            // 导出动作与分享口径全未动）；关于段搜索关键词仍
+            // 保留错误/日志/自检等词，搜得到本段、点一行就进。
             NavigationLink {
-                LCErrorGuideView()
+                CZFSettingsTroubleshootView()
             } label: {
-                HStack {
-                    LCSettingsIcon(systemName: "cross.case", color: LCThemeColor.accent)
-                    Text("错误对照与自助排查")
-                }
-            }
-            // 第十五版：关于分组末尾再追加一行「导出日志」
-            // （借鉴 TreeNB 排障体验第二项）。LCLogExporter 只读
-            // 汇集已落盘日志拼成文本文件，走系统分享发出来定位
-            // 问题；分享文件在活动真正结束后才删（L27 口径，
-            // 走 ActivityViewController 的 completion）。只加
-            // 入口，不动上面任何现有行的顺序与构成。
-            Button {
-                czfLogExportURL = LCLogExporter.makeExportFile()
-            } label: {
-                HStack {
-                    LCSettingsIcon(systemName: "square.and.arrow.up", color: LCThemeColor.accent)
-                    Text("导出日志")
-                }
-            }
-            .sheet(isPresented: Binding(get: { czfLogExportURL != nil }, set: { if !$0 { czfLogExportURL = nil } })) {
-                if let exportURL = czfLogExportURL {
-                    ActivityViewController(activityItems: [exportURL]) { _, _, _, _ in
-                        try? FileManager.default.removeItem(at: exportURL)
-                        czfLogExportURL = nil
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        LCSettingsIcon(systemName: "cross.case", color: LCThemeColor.accent)
+                        Text("排障工具")
                     }
-                }
-            }
-            Text("把运行日志汇成一个文件发出来，方便定位问题。日志里可能含源地址等信息（密码、token 已自动抹掉），请只发给信任的人。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            // 第十七版：关于分组末尾再追加一行「环境自检」
-            // 入口（新页 LCEnvironmentCheckView，借鉴 TreeNB
-            // 排障体验第四项）。把诊断页的关键状态加只读探针
-            // 收成一页红绿勾速览；原诊断页保留、一字未改。
-            // 只追加，不动上面任何现有行的顺序与构成。
-            NavigationLink {
-                LCEnvironmentCheckView()
-            } label: {
-                HStack {
-                    LCSettingsIcon(systemName: "checklist", color: .green)
-                    Text("环境自检")
+                    Text("错误对照、导出日志、环境自检")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
         } header: {
@@ -1902,12 +1875,79 @@ struct LCSettingsView: View {
                 }
                 
                 onSideStoreCertificateCallback(certificateData: certData, password: password)
-                
+
             } else {
                 // #19：URLComponents 解析失败同样提示
                 errorInfo = "证书链接无效，请检查链接参数后重试"
                 errorShow = true
             }
         }
+    }
+}
+
+// 第八十八版（化繁为简）：排障工具二级页——承接原关于段平铺
+// 的三件工具（第十二版错误对照、第十五版导出日志、第十七版
+// 环境自检），三件本体逐字搬入：目标页、导出动作
+// （LCLogExporter.makeExportFile）、分享表与删文件口径
+// （ActivityViewController completion 里删、L27 口径）全未动；
+// 只是从关于段平铺改为从「排障工具」一行点入。页面用 Form
+// 与设置页同款分组观感，标题走导航栏。
+struct CZFSettingsTroubleshootView: View {
+    // 第十五版：日志导出的待分享文件（非 nil 时弹系统分享表），
+    // 随导出日志入口从 LCSettingsView 迁入本页。
+    @State private var czfLogExportURL: URL?
+
+    var body: some View {
+        Form {
+            Section {
+                // 第十二版：错误对照与自助排查（内置离线页
+                // LCErrorGuideView），原关于段入口逐字搬入。
+                NavigationLink {
+                    LCErrorGuideView()
+                } label: {
+                    HStack {
+                        LCSettingsIcon(systemName: "cross.case", color: LCThemeColor.accent)
+                        Text("错误对照与自助排查")
+                    }
+                }
+                // 第十五版：导出日志（借鉴 TreeNB 排障体验
+                // 第二项）。LCLogExporter 只读汇集已落盘日志
+                // 拼成文本文件，走系统分享发出来定位问题；
+                // 分享文件在活动真正结束后才删（L27 口径，
+                // 走 ActivityViewController 的 completion）。
+                Button {
+                    czfLogExportURL = LCLogExporter.makeExportFile()
+                } label: {
+                    HStack {
+                        LCSettingsIcon(systemName: "square.and.arrow.up", color: LCThemeColor.accent)
+                        Text("导出日志")
+                    }
+                }
+                .sheet(isPresented: Binding(get: { czfLogExportURL != nil }, set: { if !$0 { czfLogExportURL = nil } })) {
+                    if let exportURL = czfLogExportURL {
+                        ActivityViewController(activityItems: [exportURL]) { _, _, _, _ in
+                            try? FileManager.default.removeItem(at: exportURL)
+                            czfLogExportURL = nil
+                        }
+                    }
+                }
+                Text("把运行日志汇成一个文件发出来，方便定位问题。日志里可能含源地址等信息（密码、token 已自动抹掉），请只发给信任的人。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                // 第十七版：环境自检（LCEnvironmentCheckView，
+                // 借鉴 TreeNB 排障体验第四项），原关于段入口
+                // 逐字搬入；第八十七版横幅仍直推本页、不经此处。
+                NavigationLink {
+                    LCEnvironmentCheckView()
+                } label: {
+                    HStack {
+                        LCSettingsIcon(systemName: "checklist", color: .green)
+                        Text("环境自检")
+                    }
+                }
+            }
+        }
+        .navigationTitle("排障工具")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
