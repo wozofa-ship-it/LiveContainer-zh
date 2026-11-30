@@ -495,18 +495,35 @@ final class ShareExtensionViewModel: ObservableObject {
     }
 
     func shouldShowInstallAction() -> Bool {
-        guard case .file(let fileURL) = payload.kind else {
+        switch payload.kind {
+        case .file(let fileURL):
+            let ext = fileURL.pathExtension.lowercased()
+            return ext == "ipa" || ext == "tipa"
+        case .url(let url):
+            // 第九十六版：IPA 直链也给安装入口——路径以 .ipa/.tipa
+            // 结尾的 http(s) 链接（如发布页的资产直链）。此前 .url
+            // 载荷只走“在客 App 里打开”，分享下载链接进来没有
+            // 安装入口；认领侧主 App 对 .file 条目本就走
+            // installFromUrl（与 App 页“从 URL 安装”同一入口，
+            // 无书签条目预检跳过），扩展只需把链接写成 .file 条目。
+            let ext = url.pathExtension.lowercased()
+            return ext == "ipa" || ext == "tipa"
+        default:
             return false
         }
-        let ext = fileURL.pathExtension.lowercased()
-        return ext == "ipa" || ext == "tipa"
     }
 
     func installSharedFileInLiveContainer(context: NSExtensionContext?) async {
         if isLaunching || inboxNotice != nil {
             return
         }
-        guard case .file(let fileURL) = payload.kind else {
+        switch payload.kind {
+        case .file, .url:
+            break
+        default:
+            return
+        }
+        guard shouldShowInstallAction() else {
             return
         }
         isLaunching = true
@@ -515,15 +532,37 @@ final class ShareExtensionViewModel: ObservableObject {
         do {
             // 3.8.404：只把文件 bookmark 写进 App Group 收件箱，
             // 不再拼 livecontainer://install 链接、不再尝试打开主 App。
-            let bookmark = try storeBookmark(for: fileURL)
-            let entry = CZFShareInboxEntry(
-                kind: .file,
-                date: Self.czfInboxDateString(),
-                fileName: fileURL.lastPathComponent,
-                fileExtension: fileURL.pathExtension.lowercased(),
-                fileURLString: fileURL.absoluteString,
-                bookmarkBase64: bookmark.base64EncodedString()
-            )
+            let entry: CZFShareInboxEntry
+            switch payload.kind {
+            case .file(let fileURL):
+                // 第九十六版：书签改 try?——文件数据兜底的暂存文件
+                // 在 App Group 内、主 App 同组可直读，书签建不出
+                // 也不该拦安装；无书签条目认领侧预检跳过、
+                // installFromUrl 直接用 fileURLString。普通文件
+                // 分享书签照常能建，成功路行为不变。
+                let bookmark = try? storeBookmark(for: fileURL)
+                entry = CZFShareInboxEntry(
+                    kind: .file,
+                    date: Self.czfInboxDateString(),
+                    fileName: fileURL.lastPathComponent,
+                    fileExtension: fileURL.pathExtension.lowercased(),
+                    fileURLString: fileURL.absoluteString,
+                    bookmarkBase64: bookmark?.base64EncodedString()
+                )
+            case .url(let url):
+                // 第九十六版：IPA 直链写 .file 条目（无书签），
+                // 主 App 认领后走 installFromUrl 下载安装。
+                entry = CZFShareInboxEntry(
+                    kind: .file,
+                    date: Self.czfInboxDateString(),
+                    fileName: url.lastPathComponent,
+                    fileExtension: url.pathExtension.lowercased(),
+                    fileURLString: url.absoluteString,
+                    bookmarkBase64: nil
+                )
+            default:
+                return
+            }
             try writeInboxEntry(entry)
             finishWithInboxNotice("已收进 LiveContainer，打开 App 安装", context: context)
         } catch {
