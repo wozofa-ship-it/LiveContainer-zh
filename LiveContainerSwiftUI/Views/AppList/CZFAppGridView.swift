@@ -1288,6 +1288,19 @@ struct CZFAppGridSettingsView: View {
     // 读同一键，默认开 = 现状逐字不变。
     @AppStorage("CZFShowAppName") private var czfShowAppName = true
     @AppStorage("CZFShowAppVersion") private var czfShowAppVersion = true
+    // 背景开关与遮罩强度（第八十九版）：只对 App 页（源页背景
+    // 是另一份存储，本版不动）。开关默认开 = 现状不变，关掉
+    // 只隐藏不删图；遮罩强度 0–100（%），默认 12 = 原写死
+    // 0.12。与 LCAppListView 共用同一把键，CZF 前缀进备份。
+    @AppStorage("CZFAppBackgroundEnabled") private var czfBackgroundEnabled = true
+    @AppStorage("CZFAppBackgroundDimPercent") private var czfBackgroundDimPercent = 12
+    // Slider 要 Double 绑定，键存 Int 百分比，中间转一层。
+    private var czfBackgroundDimBinding: Binding<Double> {
+        Binding(
+            get: { Double(czfBackgroundDimPercent) },
+            set: { czfBackgroundDimPercent = Int($0.rounded()) }
+        )
+    }
 
     var body: some View {
         NavigationView {
@@ -1355,6 +1368,23 @@ struct CZFAppGridSettingsView: View {
                     }
                     Button("选择背景图片") {
                         showBackgroundPicker = true
+                    }
+                    // 背景开关与遮罩滑杆（第八十九版）：只 App 页、
+                    // 只在已有背景图时出现——没图先选图，不出
+                    // 摆设控件；关掉开关只隐藏、图还在，随时能
+                    // 开回来。源页背景是另一份存储，本版不动，
+                    // 不露这两件。
+                    if !isSource && hasBackgroundImage {
+                        Toggle("显示背景图", isOn: $czfBackgroundEnabled)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("遮罩强度")
+                                Spacer()
+                                Text("\(czfBackgroundDimPercent)%")
+                                    .foregroundColor(.secondary)
+                            }
+                            Slider(value: czfBackgroundDimBinding, in: 0...100, step: 1)
+                        }
                     }
                     if hasBackgroundImage {
                         Button("清除背景", role: .destructive) {

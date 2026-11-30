@@ -1923,7 +1923,27 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // 图片存 Documents，onAppear/onChange 重读。
     @AppStorage(CZFAppBackground.versionKey) private var czfBackgroundVersion = 0
     @State private var czfBackgroundImage: UIImage?
-    
+    // 背景开关与遮罩强度（第八十九版）：开关默认开——已有用户
+    // 设了图在显示，默认关等于改现状；关掉只隐藏不删图，清除
+    // 背景仍走 CZFAppBackground.clear()。遮罩强度 0–100（%），
+    // 默认 12 = 原写死的 0.12；罩色跟随明暗（浅色白罩、深色
+    // 黑罩）。两键与网格设置 sheet「背景」段共用，CZF 前缀
+    // 标准库、进设置备份。开关本体不在本视图，只声明让变化
+    // 时 body 重算（同第八十五版图标文字两开关的口径）。
+    @AppStorage("CZFAppBackgroundEnabled") private var czfBackgroundEnabled = true
+    @AppStorage("CZFAppBackgroundDimPercent") private var czfBackgroundDimPercent = 12
+    @Environment(\.colorScheme) private var colorScheme
+    // 遮罩色与不透明度拆成两个小计算属性，别在一行里堆复合
+    // 表达式（v83 的 CI type-check 超时教训）。百分比先钳到
+    // 0–100（备份恢复可能带越界值），再换算成 0–1。
+    private var czfBackgroundDimColor: Color {
+        colorScheme == .dark ? Color.black : Color.white
+    }
+    private var czfBackgroundDimOpacity: Double {
+        let clamped = min(100, max(0, czfBackgroundDimPercent))
+        return Double(clamped) / 100.0
+    }
+
     @State private var isViewAppeared = false
     
     @ObservedObject var searchContext: SearchContext = SearchContext()
@@ -3311,12 +3331,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         // 铺到顶栏区，顶栏走超薄材质（czfWallpaperToolbarBackground）
         // 透出壁纸、两页一致。
         .background {
-            if let bg = czfBackgroundImage {
+            // 第八十九版：加背景开关门（关掉只隐藏、图还在）；
+            // 遮罩由写死黑 0.12 改为强度键 + 明暗罩色，默认
+            // 12% 与原强度一致（深色黑罩时与旧观感逐字相同）。
+            if czfBackgroundEnabled, let bg = czfBackgroundImage {
                 Image(uiImage: bg)
                     .resizable()
                     .scaledToFill()
                     .ignoresSafeArea()
-                    .overlay(Color.black.opacity(0.12))
+                    .overlay(czfBackgroundDimColor.opacity(czfBackgroundDimOpacity))
             }
         }
         // 切换行已收进设置（3.8.419，建议第 3 条）：原来钉在顶部的
