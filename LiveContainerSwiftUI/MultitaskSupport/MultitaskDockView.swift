@@ -1900,11 +1900,33 @@ extension Notification.Name {
     private static var czfEdgeBandTop: CGFloat { czfEdgeBandValues.top }
     private static var czfEdgeBandBottom: CGFloat { czfEdgeBandValues.bottom }
     private static var czfEdgeBandValues: (top: CGFloat, bottom: CGFloat) {
+        let base: (top: CGFloat, bottom: CGFloat)
         switch czfEdgeSensitivity {
-        case 0: return (0.88, 0.93)
-        case 2: return (0.78, 1.00)
-        default: return (0.83, 0.98)
+        case 0: base = (0.88, 0.93)
+        case 2: base = (0.78, 1.00)
+        default: base = (0.83, 0.98)
         }
+        return czfShiftedEdgeBand(base)
+    }
+    // 启用带整体平移（第七十一版）：App Group 键 CZFEdgeBandOffset
+    // 存平移量（占屏高比例，负 = 上移，设置页多任务组可调）；
+    // 键不存在 / 为 0 时档位表原样返回，带与旧版逐像素一致。
+    // TweakLoader 侧读同一个键、同款平移公式算中档带（它那边
+    // 没有档位、恒中档），两边中档恒同值——单一数据源，不再靠
+    // 两边各写一份常量对齐。平移后钳回屏内且保带宽（顶出界
+    // 整带回拉），三档各自的带宽（宽窄关系）不变。
+    private static var czfEdgeBandOffset: CGFloat {
+        guard let v = LCUtils.appGroupUserDefault.object(forKey: "CZFEdgeBandOffset") as? Double, v.isFinite else { return 0 }
+        return CGFloat(min(max(v, -0.60), 0.02))
+    }
+    private static func czfShiftedEdgeBand(_ values: (top: CGFloat, bottom: CGFloat)) -> (top: CGFloat, bottom: CGFloat) {
+        let d = czfEdgeBandOffset
+        if d == 0 { return values }
+        var top = values.top + d
+        var bottom = values.bottom + d
+        if top < 0 { bottom -= top; top = 0 }
+        if bottom > 1 { top -= bottom - 1; bottom = 1 }
+        return (top, bottom)
     }
     // 灵敏度档位：0 低 1 中（默认）2 高（设置页可调）
     private static var czfEdgeSensitivity: Int {
@@ -1915,11 +1937,13 @@ extension Notification.Name {
     // 作废；灵敏度档仍调触发距离（czfThresholdScale），带宽
     // 由档位按上面普通带同款三档走。App 面板往里拖仍用普通带，不动。
     private static var czfEdgeOutwardBandValues: (top: CGFloat, bottom: CGFloat) {
+        let base: (top: CGFloat, bottom: CGFloat)
         switch czfEdgeSensitivity {
-        case 0: return (0.88, 0.93)
-        case 2: return (0.78, 1.00)
-        default: return (0.83, 0.98)
+        case 0: base = (0.88, 0.93)
+        case 2: base = (0.78, 1.00)
+        default: base = (0.83, 0.98)
         }
+        return czfShiftedEdgeBand(base)
     }
     private static var czfEdgeOutwardBandTop: CGFloat { czfEdgeOutwardBandValues.top }
     private static var czfEdgeOutwardBandBottom: CGFloat { czfEdgeOutwardBandValues.bottom }

@@ -1057,6 +1057,8 @@ struct LCDataManagementView : View {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("取消") {
                                     showExportEncryptSheet = false
+                                    exportEncryptPassword = ""
+                                    exportEncryptPasswordConfirm = ""
                                 }
                             }
                             ToolbarItem(placement: .confirmationAction) {

@@ -337,6 +337,34 @@ static BOOL CZFTouchOnSliderOrProgress(UITouch *touch) {
 @end
 
 // 左缘往外 flick 判据（灵敏修法，不动高度带）：
+// 启用带平移（第七十一版）：本文件手势恒用中档带（0.83–0.98），
+// 宿主 MultitaskDockView 同款平移——两边都读 App Group 键
+// CZFEdgeBandOffset（占屏高比例，负 = 上移；经 NSUserDefaults
+// 的 lcSharedDefaults 通道，宿主设置页写、两边读同一个键），
+// 同一个平移公式，中档带恒同值，不再靠两边各写一份常量对齐。
+// 键不存在 / 为 0 时带就是原来的 0.83–0.98，逐像素不变；
+// 平移后钳回屏内且保带宽（顶出界整带回拉），与宿主
+// czfShiftedEdgeBand 同款。本版只动「读带位置」这一处，
+// 阈值/方向/超时等手势判定一字不改。
+static CGFloat CZFEdgeBandOffsetValue(void) {
+    NSNumber *v = [[NSUserDefaults lcSharedDefaults] objectForKey:@"CZFEdgeBandOffset"];
+    if (![v isKindOfClass:NSNumber.class]) return 0;
+    CGFloat d = v.doubleValue;
+    if (d < -0.60) d = -0.60;
+    if (d > 0.02) d = 0.02;
+    return d;
+}
+static BOOL CZFEdgeBandContains(CGFloat y, CGFloat height) {
+    CGFloat top = 0.83, bottom = 0.98;
+    CGFloat d = CZFEdgeBandOffsetValue();
+    if (d != 0) {
+        top += d; bottom += d;
+        if (top < 0) { bottom -= top; top = 0; }
+        if (bottom > 1) { top -= (bottom - 1); bottom = 1; }
+    }
+    return y >= height * top && y <= height * bottom;
+}
+
 // 贴边起手（往外弹带 ≤20pt，见 kCZFEdgeOutwardMax）+ 净左移
 // （仅作方向确认，≥2pt）+ 左向速度 ≥300pt/s。旧判据 dx ≤ -8
 // 是写错的根因：手指起于边缘、往外没有行程——拇指贴边时
@@ -505,17 +533,17 @@ static BOOL CZFPanFallback(NSInteger startEdge, CGPoint translation, CGFloat end
         // 高度 83%–98%（2026-11-15 用户红圈定，只留红线处）；
         // 其余一律不接，App 完全不受影响；
         // 全局变量只归观察 pan 写，不碰
-        BOOL inBand = (loc.y >= height * 0.83 && loc.y <= height * 0.98);
+        BOOL inBand = CZFEdgeBandContains(loc.y, height);
         return inBand && (loc.x <= kCZFEdgeTouchMax || loc.x >= width - 20);
     }
     // 在途不改写（见本函数头 L47 注释）：新手势才记起手位置。
     if (czfStartStateLocked) return YES;
-    gCZFStartInBand = (loc.y >= height * 0.83 && loc.y <= height * 0.98);
+    gCZFStartInBand = CZFEdgeBandContains(loc.y, height);
     // 2026-11-15 用户红圈定：往外弹带与普通带合一，只留红线处
     // 83%–98%——2026-11-04 放宽到 0.55–0.93 的好用值就此作废；
     // 拦截器分支（上面）仍只认普通带——放宽取消区会误取消
     // App 触摸，往外弹不需要取消 App 触摸，故不动它。
-    gCZFStartInOutwardBand = (loc.y >= height * 0.83 && loc.y <= height * 0.98);
+    gCZFStartInOutwardBand = CZFEdgeBandContains(loc.y, height);
     // 面板只认贴边起手（见文件头 kCZFEdgeTouchMax 注释）
     gCZFStartAtEdge = (loc.x <= kCZFEdgeTouchMax);
     // 全部接收、只记录起手位置；是否触发在 handler 按起手+位移判定
@@ -734,8 +762,8 @@ static void CZFFunnelObserve(UIWindow *window, UIEvent *event) {
                 // 字段留着不动结构。触发起手带见各分支（往里拖
                 // 20pt、往外弹 20pt）。
                 CGFloat winHeight = window.bounds.size.height;
-                if (loc.x <= 96 && loc.y >= winHeight * 0.83 && loc.y <= winHeight * 0.98) {
-                    BOOL inOldBand = (loc.y >= winHeight * 0.83 && loc.y <= winHeight * 0.98);
+                if (loc.x <= 96 && CZFEdgeBandContains(loc.y, winHeight)) {
+                    BOOL inOldBand = CZFEdgeBandContains(loc.y, winHeight);
                     // 后三位记最后一段位移的起点（终结时算 flick
                     // 速度用）：起手时最后一段就是起手本身。
                     gCZFTouchStates[key] = @[ @(loc.x), @(loc.y), @NO, @(inOldBand), @(loc.x), @(loc.y), @(touch.timestamp) ];

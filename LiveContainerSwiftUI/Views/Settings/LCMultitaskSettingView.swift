@@ -33,6 +33,11 @@ struct LCMultitaskSettingView: View {
     // 边缘手势（CZF）：总开关 + 灵敏度三档，宿主判定侧读取
     @AppStorage("CZFEdgeGesturesEnabled") var edgeGesturesEnabled = true
     @AppStorage("CZFEdgeSensitivity") var edgeSensitivity = 1
+    // 启用带位置（CZF，第七十一版）：启用带整体平移量（占屏高
+    // 比例，负 = 上移）；0 = 默认位置（屏幕底部一带），与旧版
+    // 一致。键在 App Group：宿主判定与客侧 TweakLoader 读同一
+    // 个键、同款公式算带，两边恒同值。带宽仍由灵敏度档决定。
+    @AppStorage("CZFEdgeBandOffset", store: LCUtils.appGroupUserDefault) var edgeBandOffset: Double = 0
     // 最小化省电（CZF）：两条都有开关，默认都开，关了即回旧行为。
     // 键在 appGroup，ObjC 侧（Decorated）和 Swift 侧（DockManager）
     // 按“键不存在 = 开”同款读法，@AppStorage 初始值 true 与之对齐。
@@ -222,11 +227,27 @@ struct LCMultitaskSettingView: View {
                             Text("手势灵敏度")
                         }
                     }
+                    VStack(alignment: .leading, spacing: LCTheme.Spacing.m) {
+                        HStack {
+                            LCSettingsIcon(systemName: "arrow.up.and.down", color: LCThemeColor.accent)
+                            Text("启用带位置")
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text(edgeBandOffset == 0 ? "默认" : (edgeBandOffset < 0 ? "上移 \(Int(-edgeBandOffset * 100))%" : "下移 \(Int(edgeBandOffset * 100))%"))
+                                .foregroundColor(.secondary)
+                                .font(.caption)
+                        }
+                        Slider(value: $edgeBandOffset, in: -0.60...0.02, step: 0.01) {
+                            Text("启用带位置")
+                        }
+                        .tint(LCThemeColor.accent)
+                    }
+                    .padding(.vertical, 4)
                 }
             } header: {
                 Text("窗口与手势")
             } footer: {
-                Text("记住窗口位置：关掉 App 窗口时记下它的大小、位置和全屏状态，下次打开自动还原。手势灵敏度影响宿主侧的边缘启用范围和触发距离；低档更防误触，高档更好触发。")
+                Text("记住窗口位置：关掉 App 窗口时记下它的大小、位置和全屏状态，下次打开自动还原。手势灵敏度影响宿主侧的边缘启用范围和触发距离；低档更防误触，高档更好触发。启用带位置把边缘手势的起手范围整体上下挪（带的宽窄仍看灵敏度档），默认在屏幕底部一带；往上移可以避开 App 自己的底部按钮。")
             }
         }
         .navigationTitle("lc.appBanner.multitask".loc)
