@@ -667,11 +667,19 @@ struct CZFAppGridCell: View {
     // CZFSignatureExpiry.label 同一份，≤7 天或已过期红字
     //（原副行口径）。到期是警告、不读 CZFShowAppVersion：
     // 版本关掉角标照常在（第八十五版口径，不许连带藏掉）。
+    // 第九十五版：三位数天数被截成「剩 11…」（用户 22:46
+    // 截图）——角标是 overlay，拿到的是图标框的提议尺寸，
+    // Text 在 lineLimit(1) 下按提议宽压缩截断。加 fixedSize
+    // 让 Text 按理想宽布局、胶囊随内容自适应：一位数与三位
+    // 数都完整显示、不许再出省略号；角标本就画在图标外侧
+    //（offset 4,4），overlay 不裁剪，变宽只是往左多压一点
+    // 图标，不影响相邻格子。
     private func czfExpiryBadge(daysLeft: Int) -> some View {
         Text(CZFSignatureExpiry.label(forDaysLeft: daysLeft))
             .font(.caption2.weight(.semibold))
             .foregroundStyle(daysLeft <= 7 ? Color.red : Color.secondary)
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .background(Color(.systemBackground).opacity(0.85), in: Capsule())

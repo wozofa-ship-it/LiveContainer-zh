@@ -22,6 +22,22 @@ struct SafariView: UIViewControllerRepresentable {
     }
 }
 
+// 搜索一体·工具栏外观钉版（第九十五版）：见下面
+// czfIntegratedSearchable 的注释——把导航栏外观显式钉到
+// 页面当前明暗，系统搜索胶囊才随页面走透亮玻璃，而不是
+// 被系统按栏区自动解析成深色。需要读 @Environment 明暗，
+// 故走 ViewModifier 而不是纯函数链。
+@available(iOS 17.0, *)
+struct CZFToolbarSearchableModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let text: Binding<String>
+    func body(content: Content) -> some View {
+        content
+            .searchable(text: text, placement: .toolbar)
+            .toolbarColorScheme(colorScheme == .dark ? .dark : .light, for: .navigationBar)
+    }
+}
+
 // https://stackoverflow.com/questions/56726663/how-to-add-a-textfield-to-alert-in-swiftui
 extension View {
 
@@ -81,10 +97,24 @@ extension View {
     // iOS 15/16 无 .toolbar placement，走默认呈现（登记项）。
     // 源页/模块页各有自己的 .searchable 调用点，不共用本助手，
     // 本版不动。
+    // 第九十五版：真机（iOS 27）上搜索框仍是实心黑色大胶囊
+    //（用户 22:46 截图：「哪里好」「没好」）。成因核查：全仓
+    // 没有任何给搜索框着色的代码（UISearchBar 外观代理、
+    // barStyle、toolbarColorScheme、searchField 逐项 grep
+    // 零命中），搜索框底色完全由系统按导航栏外观解析——
+    // 同一张截图里状态栏是白字、搜索占位符是浅色，而内容
+    // 区与底栏都是浅色，证明系统把「导航栏区域」单独解析
+    // 成了深色（本页顶栏走超薄材质透壁纸，栏区自动解析取
+    // 深），工具栏 placement 的搜索胶囊跟着取了深色玻璃，
+    // 与同栏的浅色玻璃按钮不是一套。修法：经
+    // CZFToolbarSearchableModifier 把导航栏外观显式钉到
+    // 页面当前明暗（toolbarColorScheme），搜索胶囊回到与
+    // 工具栏同款的透亮玻璃、随明暗走；绑定/过滤/结果与
+    // iOS 15/16 回落分支一字不动。
     @ViewBuilder
     func czfIntegratedSearchable(text: Binding<String>) -> some View {
         if #available(iOS 17.0, *) {
-            self.searchable(text: text, placement: .toolbar)
+            self.modifier(CZFToolbarSearchableModifier(text: text))
         } else {
             self.searchable(text: text)
         }
