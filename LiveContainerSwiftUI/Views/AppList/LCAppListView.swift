@@ -3038,8 +3038,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // 没信息量，计数行连同这条文案一起去掉。
 
     // 网格模式内容（自上而下）：搜索快捷行 / LazyVGrid（CZFAppGridView）。
-    // 切换行已收进设置（3.8.419），不在这里。搜索栏沿用系统 .searchable，
-    // 不另画才有意义；滚动位置与列表不共享。
+    // 切换行已收进设置（3.8.419），不在这里。搜索栏走系统 .searchable
+    //（第九十版起经 czfIntegratedSearchable 进顶栏一体呈现）；
+    // 滚动位置与列表不共享。
     @ViewBuilder
     private var czfGridContent: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -4188,7 +4189,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 Task { await launchAppWithBundleId(bundleId: bundleId, container: nil) }
             }
         }
-        .searchable(text: $searchContext.query)
+        // 第九十版：搜索改为一体——走 czfIntegratedSearchable
+        //（iOS 17+ 搜索框进顶栏本体，不再吊一坨在顶栏下方）。
+        .czfIntegratedSearchable(text: $searchContext.query)
         .sheet(isPresented: $czfGridSettingsShow) {
             CZFAppGridSettingsView(columns: $czfGridColumns, iconSize: $czfGridIconSize, gridMode: $czfGridMode)
         }

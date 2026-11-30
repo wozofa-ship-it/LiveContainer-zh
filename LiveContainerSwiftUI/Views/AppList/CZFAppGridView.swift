@@ -661,6 +661,23 @@ struct CZFAppGridCell: View {
         app.appInfo.bundlePath() + (darkModeIcon ? "|dark" : "|light")
     }
 
+    // 第九十版：签名到期角标——从副行文字改到图标右下角的小
+    // 胶囊（底色与置顶图钉/批量勾选圈同款 systemBackground
+    // 0.85，压在任意底图上都读得清）；文案与天数口径走
+    // CZFSignatureExpiry.label 同一份，≤7 天或已过期红字
+    //（原副行口径）。到期是警告、不读 CZFShowAppVersion：
+    // 版本关掉角标照常在（第八十五版口径，不许连带藏掉）。
+    private func czfExpiryBadge(daysLeft: Int) -> some View {
+        Text(CZFSignatureExpiry.label(forDaysLeft: daysLeft))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(daysLeft <= 7 ? Color.red : Color.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Color(.systemBackground).opacity(0.85), in: Capsule())
+            .offset(x: 4, y: 4)
+    }
+
     // O-13：body 只同步读缓存——先看后台已生成的，再走
     // 内存/磁盘快路径；两处都没有才显示占位，后台任务补。
     private var czfResolvedIcon: UIImage? {
@@ -694,6 +711,13 @@ struct CZFAppGridCell: View {
                         // 很淡的一层黑影（opacity 0.15），只把图标从亮背景
                         // 上托出来一点；不是 418 撤掉的那种卡片底。
                         .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
+                        // 第九十版：到期角标挂图标右下角（挂在
+                        // .position 之前，角标跟着图标本体走）。
+                        .overlay(alignment: .bottomTrailing) {
+                            if let daysLeft = expiryDays[app.appInfo.bundlePath()] {
+                                czfExpiryBadge(daysLeft: daysLeft)
+                            }
+                        }
                         .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 } else {
                     ZStack {
@@ -707,6 +731,12 @@ struct CZFAppGridCell: View {
                     .frame(width: side, height: side)
                     .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: side), style: .continuous))
                     .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
+                    // 第九十版：占位图标同款挂到期角标（与真图标分支一致）。
+                    .overlay(alignment: .bottomTrailing) {
+                        if let daysLeft = expiryDays[app.appInfo.bundlePath()] {
+                            czfExpiryBadge(daysLeft: daysLeft)
+                        }
+                    }
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
             }
@@ -728,32 +758,29 @@ struct CZFAppGridCell: View {
                     .minimumScaleFactor(0.7)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, minHeight: 34, alignment: .top)
+                    // 第九十版：晕影加一层宽幅弱影——单层 radius 4
+                    // 压在高对比底图（佛像/水面那类）上仍糊（用户
+                    // 18:38 截图），双层后深浅区域都读得清；无背景
+                    // 图时晕影色与系统底同向、观感不变。
+                    .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
                     .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
             }
-            // F1（3.8.635）：签名剩余天数角标——读不到不显示；
-            // ≤7 天或已过期变红（与列表横幅同款口径，文案走
-            // CZFSignatureExpiry.label 同一份）。
-            // F2（3.8.639）：版本号拼在同一行 caption 里（`"版本 · 剩 5 天"`，
-            // 无到期时只显版本，版本号取不到 `"?"` 时不显示），不新增行、
-            // 不改 cell 高度；`app.version` 是 `LCAppModel` 公开计算属性。
-            let czfCaptionText: String = {
-                // 第八十五版：版本开关关时只摘版本号段，到期段
-                // （签名剩余天数）是警告不是版本号，照常拼。
-                let versionText = (czfShowAppVersion && app.version != "?") ? app.version : nil
-                if let daysLeft = expiryDays[app.appInfo.bundlePath()] {
-                    let expiryText = CZFSignatureExpiry.label(forDaysLeft: daysLeft)
-                    if let versionText { return "\(versionText) · \(expiryText)" }
-                    return expiryText
-                }
-                return versionText ?? ""
-            }()
-            let czfCaptionDaysLeft = expiryDays[app.appInfo.bundlePath()]
+            // 副行（F2 3.8.639 立）：原来版本号与签名到期拼在同一行
+            //（`"版本 · 剩 5 天"`）。第九十版：到期改走图标角标
+            //（czfExpiryBadge），副行只放版本号——原来版本关掉后
+            // 这行只剩「剩 X 天」孤零零飘在行间（用户 18:38 截图，
+            // 像脏东西）。版本开关关或版本号取不到（"?"）时整行
+            // 不渲染；`app.version` 是 `LCAppModel` 公开计算属性。
+            // 第九十版（可读性）：副行原来裸 .secondary、无阴影，
+            // 压在背景图深色区域看不清——补与名字同款晕影。
+            let czfCaptionText = (czfShowAppVersion && app.version != "?") ? app.version : ""
             if !czfCaptionText.isEmpty {
                 Text(czfCaptionText)
                     .font(.caption2)
-                    .foregroundStyle((czfCaptionDaysLeft.map { $0 <= 7 } ?? false) ? .red : .secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
+                    .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
             }
         }
         // 去阴影（3.8.418）：417 刚加的 AppBannerBG 卡片底撤掉——

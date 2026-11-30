@@ -72,6 +72,24 @@ extension View {
         }
     }
 
+    // 搜索一体（第九十版，用户 18:53 令「改为一体」）：App 页
+    // .searchable 默认 placement 把搜索框吊在顶栏下方，是独立
+    // 一坨深色块（用户 18:38 截图：「搜索难看死了」）。iOS 17+
+    // 改走 .toolbar placement——搜索框进顶栏本体，与顶栏的
+    // 超薄材质（czfWallpaperToolbarBackground）连成一片，不再
+    // 单独挂一块。只换呈现：绑定的查询串、过滤与结果不变。
+    // iOS 15/16 无 .toolbar placement，走默认呈现（登记项）。
+    // 源页/模块页各有自己的 .searchable 调用点，不共用本助手，
+    // 本版不动。
+    @ViewBuilder
+    func czfIntegratedSearchable(text: Binding<String>) -> some View {
+        if #available(iOS 17.0, *) {
+            self.searchable(text: text, placement: .toolbar)
+        } else {
+            self.searchable(text: text)
+        }
+    }
+
     // 文件夹选择器（3.8.423 本地 IPA 文件夹）：与 betterFileImporter
     // 同款 DocModifier 思路，但 asCopy 必须 false——文件夹不能
     // 拷一份（会把整个文件夹拷进临时目录、又大又不同步），要
