@@ -38,6 +38,12 @@ struct LCMultitaskSettingView: View {
     // 一致。键在 App Group：宿主判定与客侧 TweakLoader 读同一
     // 个键、同款公式算带，两边恒同值。带宽仍由灵敏度档决定。
     @AppStorage("CZFEdgeBandOffset", store: LCUtils.appGroupUserDefault) var edgeBandOffset: Double = 0
+    // 启用带高度/宽度（CZF，第七十四版，用户点单「手势宽高」）：
+    // 高度 = 带跨度缩放倍数（1 = 默认，以带中心对称缩放，三档
+    // 各自缩放）；宽度 = 起手离屏幕边多近才算数（20pt = 默认）。
+    // 键在 App Group，与位置同口径：宿主与 TweakLoader 两边同读。
+    @AppStorage("CZFEdgeBandHeightScale", store: LCUtils.appGroupUserDefault) var edgeBandHeightScale: Double = 1
+    @AppStorage("CZFEdgeBandWidth", store: LCUtils.appGroupUserDefault) var edgeBandWidth: Double = 20
     // 最小化省电（CZF）：两条都有开关，默认都开，关了即回旧行为。
     // 键在 appGroup，ObjC 侧（Decorated）和 Swift 侧（DockManager）
     // 按“键不存在 = 开”同款读法，@AppStorage 初始值 true 与之对齐。
@@ -153,6 +159,16 @@ struct LCMultitaskSettingView: View {
                         Text("快捷栏位置")
                     }
                     .tint(LCThemeColor.accent)
+                    if dockVerticalPosition >= 0 {
+                        // 恢复默认（第七十四版）：删键回未设状态
+                        //（显示「居中」、行为回第六十八版未设口径）；
+                        // @AppStorage 订阅了 defaults 变更，删键后本
+                        // 变量自动回落 -1、按钮随之消失。未设时不显示。
+                        Button("恢复默认") {
+                            LCUtils.appGroupUserDefault.removeObject(forKey: "LCDockVerticalPosition")
+                        }
+                        .font(.caption)
+                    }
                 }
                 .padding(.vertical, 4)
                 Toggle(isOn: $hideCollapsedDock) {
@@ -243,11 +259,43 @@ struct LCMultitaskSettingView: View {
                         .tint(LCThemeColor.accent)
                     }
                     .padding(.vertical, 4)
+                    VStack(alignment: .leading, spacing: LCTheme.Spacing.m) {
+                        HStack {
+                            LCSettingsIcon(systemName: "arrow.up.and.down.square", color: LCThemeColor.accent)
+                            Text("启用带高度")
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text(edgeBandHeightScale == 1 ? "默认" : "\(Int(edgeBandHeightScale * 100))%")
+                                .foregroundColor(.secondary)
+                                .font(.caption)
+                        }
+                        Slider(value: $edgeBandHeightScale, in: 0.4...2.0, step: 0.05) {
+                            Text("启用带高度")
+                        }
+                        .tint(LCThemeColor.accent)
+                    }
+                    .padding(.vertical, 4)
+                    VStack(alignment: .leading, spacing: LCTheme.Spacing.m) {
+                        HStack {
+                            LCSettingsIcon(systemName: "arrow.left.and.right.square", color: LCThemeColor.accent)
+                            Text("启用带宽度")
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text(edgeBandWidth == 20 ? "默认" : "\(Int(edgeBandWidth))pt")
+                                .foregroundColor(.secondary)
+                                .font(.caption)
+                        }
+                        Slider(value: $edgeBandWidth, in: 8...60, step: 1) {
+                            Text("启用带宽度")
+                        }
+                        .tint(LCThemeColor.accent)
+                    }
+                    .padding(.vertical, 4)
                 }
             } header: {
                 Text("窗口与手势")
             } footer: {
-                Text("记住窗口位置：关掉 App 窗口时记下它的大小、位置和全屏状态，下次打开自动还原。手势灵敏度影响宿主侧的边缘启用范围和触发距离；低档更防误触，高档更好触发。启用带位置把边缘手势的起手范围整体上下挪（带的宽窄仍看灵敏度档），默认在屏幕底部一带；往上移可以避开 App 自己的底部按钮。")
+                Text("记住窗口位置：关掉 App 窗口时记下它的大小、位置和全屏状态，下次打开自动还原。手势灵敏度影响宿主侧的边缘启用范围和触发距离；低档更防误触，高档更好触发。启用带位置把边缘手势的起手范围整体上下挪，默认在屏幕底部一带；往上移可以避开 App 自己的底部按钮。启用带高度调起手范围的宽窄（绕带中心缩放，100% 是默认宽窄，灵敏度档的相对关系不变）；启用带宽度调起手要离屏幕左右边缘多近才算数（默认 20pt，调宽更好触发、也更容易误触到 App 自己的边缘滑动）。")
             }
         }
         .navigationTitle("lc.appBanner.multitask".loc)

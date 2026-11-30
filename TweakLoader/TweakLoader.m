@@ -213,21 +213,46 @@ static BOOL gCZFStartInBand = YES;
 // 用户红圈定，只留红线处）；只给左缘往外弹（→源面板）用，往里拖
 // 与右边缘一律不认它。
 static BOOL gCZFStartInOutwardBand = YES;
+// 启用带宽度（第七十四版，用户点单「手势宽高」）：App Group
+// 键 CZFEdgeBandWidth 存触摸起点离屏幕左右边缘多近才算贴边
+// 起手（pt，钳 8–60）；键不存在时 = 20，与旧版写死值逐像素
+// 一致。宿主 MultitaskDockView 读同一个键管它那边的横向判
+// 定，两边恒同值（通道同 CZFEdgeBandOffset：lcSharedDefaults）。
+static CGFloat CZFEdgeBandWidthValue(void) {
+    NSNumber *v = [[NSUserDefaults lcSharedDefaults] objectForKey:@"CZFEdgeBandWidth"];
+    if (![v isKindOfClass:NSNumber.class]) return 20;
+    CGFloat w = v.doubleValue;
+    if (w < 8) w = 8;
+    if (w > 60) w = 60;
+    return w;
+}
+// 启用带高度（第七十四版）：App Group 键 CZFEdgeBandHeightScale
+// 存中档带跨度的缩放倍数（1 = 原跨度，钳 0.4–2.0），以带中
+// 心对称缩放；宿主同款顺序（缩放→平移→钳回屏内）算三档带。
+static CGFloat CZFEdgeBandHeightScaleValue(void) {
+    NSNumber *v = [[NSUserDefaults lcSharedDefaults] objectForKey:@"CZFEdgeBandHeightScale"];
+    if (![v isKindOfClass:NSNumber.class]) return 1;
+    CGFloat s = v.doubleValue;
+    if (s < 0.4) s = 0.4;
+    if (s > 2.0) s = 2.0;
+    return s;
+}
 // 起手是否真正碰到左边缘（用户 2026-11-02 亲令“面板碰到边缘
 // 才调出来”）：往里拖（App 面板）只认起手 x ≤ 20pt 的滑动
 // （2026-11-02 用户让往边缘里面放宽一点，16→20pt）；App 内
 // 从 20pt 开外的横滑（视频切集、横向滚动）一律不触发，治误
 // 触。终结兜底“落点贴边 12”不动；右边缘切 App 不走面板，
-// 不用它。
-static const CGFloat kCZFEdgeTouchMax = 20;
+// 不用它。第七十四版起这个 20 改走启用带宽度键（见上）。
+static CGFloat CZFEdgeTouchMax(void) { return CZFEdgeBandWidthValue(); }
 // 往外弹起手带：20pt（2026-11-15 用户红圈定，只留红线处；
 // 44pt 是 2026-11-04 放宽的好用值，已作废——20pt 只认拇指
 // 正贴边，用户实测“靠边边才能调出来”，拇指贴边时质心本
 // 来就在 15–35pt，偏里一点就死；若真机觉得难触发，再放宽）。
-static const CGFloat kCZFEdgeOutwardMax = 20;
+// 第七十四版起与面板贴边同走启用带宽度键（两值原本就同为 20）。
+static CGFloat CZFEdgeOutwardMax(void) { return CZFEdgeBandWidthValue(); }
 static BOOL gCZFStartAtEdge = NO;
 // 起手 x（shouldReceive 时记录）：终结位移跟起手位置挂钩用——
-// 贴边起手（≤20pt，见 kCZFEdgeTouchMax）左移行程物理上只有
+// 贴边起手（≤20pt，见 CZFEdgeTouchMax()）左移行程物理上只有
 // 几 pt，终结门槛不能跟离边起手一样（用户 2026-11-04 令，2 号机制修）。
 static CGFloat gCZFStartX = 0;
 // 本次滑动是否已触发过（一次滑动只触发一次）
@@ -346,6 +371,10 @@ static BOOL CZFTouchOnSliderOrProgress(UITouch *touch) {
 // 平移后钳回屏内且保带宽（顶出界整带回拉），与宿主
 // czfShiftedEdgeBand 同款。本版只动「读带位置」这一处，
 // 阈值/方向/超时等手势判定一字不改。
+// 启用带高度（第七十四版）：中档带先过 CZFEdgeBandHeightScale
+// 以带中心对称缩放，再平移、再钳回屏内——计算顺序与宿主
+// czfShiftedEdgeBand 流水线同款（基础带→缩放→平移→钳制），
+// 缩放 =1 且平移 =0 时带就是原来的 0.83–0.98，逐像素不变。
 static CGFloat CZFEdgeBandOffsetValue(void) {
     NSNumber *v = [[NSUserDefaults lcSharedDefaults] objectForKey:@"CZFEdgeBandOffset"];
     if (![v isKindOfClass:NSNumber.class]) return 0;
@@ -356,16 +385,25 @@ static CGFloat CZFEdgeBandOffsetValue(void) {
 }
 static BOOL CZFEdgeBandContains(CGFloat y, CGFloat height) {
     CGFloat top = 0.83, bottom = 0.98;
+    CGFloat s = CZFEdgeBandHeightScaleValue();
     CGFloat d = CZFEdgeBandOffsetValue();
+    if (s == 1 && d == 0) {
+        return y >= height * top && y <= height * bottom;
+    }
+    if (s != 1) {
+        CGFloat center = (top + bottom) / 2;
+        CGFloat half = (bottom - top) * s / 2;
+        top = center - half; bottom = center + half;
+    }
     if (d != 0) {
         top += d; bottom += d;
-        if (top < 0) { bottom -= top; top = 0; }
-        if (bottom > 1) { top -= (bottom - 1); bottom = 1; }
     }
+    if (top < 0) { bottom -= top; top = 0; }
+    if (bottom > 1) { top -= (bottom - 1); bottom = 1; }
     return y >= height * top && y <= height * bottom;
 }
 
-// 贴边起手（往外弹带 ≤20pt，见 kCZFEdgeOutwardMax）+ 净左移
+// 贴边起手（往外弹带 ≤20pt，见 CZFEdgeOutwardMax()）+ 净左移
 // （仅作方向确认，≥2pt）+ 左向速度 ≥300pt/s。旧判据 dx ≤ -8
 // 是写错的根因：手指起于边缘、往外没有行程——拇指贴边时
 // 质心本来就在 15–20pt，往左一共只能移几 pt 就离屏，8pt
@@ -392,7 +430,7 @@ static BOOL CZFIsOutwardCancelled(NSInteger startEdge, CGFloat dx, CGFloat dy) {
 }
 
 // 终结时贴边往外判据（漏斗 Ended 与 pan Cancelled 共用）：
-// 手指起于往外弹带（≤20pt，见 kCZFEdgeOutwardMax）、净左移
+// 手指起于往外弹带（≤20pt，见 CZFEdgeOutwardMax()）、净左移
 // ≥3/6pt（跟起手位置挂钩，见下）且横向分量过 0.2 底线。终结态才
 // 有落点信息，比实时门槛（0.9）宽松是合理的：纯竖滑横向位移不够，进不来；拇指弧线纵向分量大的慢速往外滑，0.2
 // 能接住、0.4 接不住（251 的 flick 只接快速的，慢速仍漏）。
@@ -403,7 +441,7 @@ static BOOL CZFIsOutwardCancelled(NSInteger startEdge, CGFloat dx, CGFloat dy) {
 // 边缘起手（≤20pt）+ 带内 + 左移 + 方向比已足够；误触代价
 // 只是开合面板，可滑回。
 static BOOL CZFIsOutwardEnded(NSInteger startEdge, BOOL startInOutwardZone, CGFloat dx, CGFloat dy, CGFloat startX) {
-    CGFloat need = (startX <= kCZFEdgeTouchMax) ? 3 : 6;
+    CGFloat need = (startX <= CZFEdgeTouchMax()) ? 3 : 6;
     return startEdge == 1 && startInOutwardZone && dx <= -need && fabs(dx) > 0.2 * fabs(dy);
 }
 
@@ -416,7 +454,7 @@ static BOOL CZFIsOutwardEnded(NSInteger startEdge, BOOL startInOutwardZone, CGFl
 // 用户 2026-11-03 令）；往里拖与右边缘两个方向在分支内验它。
 // startAtEdge：起手是否贴边（≤20pt）——往里拖要求它，App 内
 // 滑动不触发；往外弹不要求它（进 startEdge==1 分支即 ≤20pt
-// 往外弹带，见 kCZFEdgeOutwardMax）；右边缘两个方向不用它。
+// 往外弹带，见 CZFEdgeOutwardMax()）；右边缘两个方向不用它。
 static BOOL CZFPanFallback(NSInteger startEdge, CGPoint translation, CGFloat endX, CGFloat width, BOOL startInBand, BOOL startAtEdge, CGFloat startX, NSString **outName, NSString **outSelector) {
     CGFloat dx = translation.x;
     CGFloat dy = translation.y;
@@ -429,7 +467,7 @@ static BOOL CZFPanFallback(NSInteger startEdge, CGPoint translation, CGFloat end
         // 2026-11-04 2 号机制修：同终结判据，位移门槛跟起手
         // 位置挂钩——贴边起手（≤20pt）只认 3pt，离边维持 8pt。
         // 256修：往外弹不再验落点贴边（同终结判据的理由）。
-        CGFloat outwardNeed = (startX <= kCZFEdgeTouchMax) ? 3 : 8;
+        CGFloat outwardNeed = (startX <= CZFEdgeTouchMax()) ? 3 : 8;
         if (dx <= -outwardNeed && fabs(dx) > 0.4 * fabs(dy)) {
             *outName = @"czf.dock.openSources";
             *outSelector = @"czfOpenSourcesPanel";
@@ -534,7 +572,7 @@ static BOOL CZFPanFallback(NSInteger startEdge, CGPoint translation, CGFloat end
         // 其余一律不接，App 完全不受影响；
         // 全局变量只归观察 pan 写，不碰
         BOOL inBand = CZFEdgeBandContains(loc.y, height);
-        return inBand && (loc.x <= kCZFEdgeTouchMax || loc.x >= width - 20);
+        return inBand && (loc.x <= CZFEdgeTouchMax() || loc.x >= width - CZFEdgeTouchMax());
     }
     // 在途不改写（见本函数头 L47 注释）：新手势才记起手位置。
     if (czfStartStateLocked) return YES;
@@ -544,12 +582,12 @@ static BOOL CZFPanFallback(NSInteger startEdge, CGPoint translation, CGFloat end
     // 拦截器分支（上面）仍只认普通带——放宽取消区会误取消
     // App 触摸，往外弹不需要取消 App 触摸，故不动它。
     gCZFStartInOutwardBand = CZFEdgeBandContains(loc.y, height);
-    // 面板只认贴边起手（见文件头 kCZFEdgeTouchMax 注释）
-    gCZFStartAtEdge = (loc.x <= kCZFEdgeTouchMax);
+    // 面板只认贴边起手（见文件头 CZFEdgeTouchMax() 注释）
+    gCZFStartAtEdge = (loc.x <= CZFEdgeTouchMax());
     // 全部接收、只记录起手位置；是否触发在 handler 按起手+位移判定
-    if (loc.x >= width - 20) {
+    if (loc.x >= width - CZFEdgeTouchMax()) {
         gCZFStartEdge = 2;
-    } else if (loc.x <= 20) {
+    } else if (loc.x <= CZFEdgeTouchMax()) {
         gCZFStartEdge = 1;
     } else {
         gCZFStartEdge = 0;
@@ -662,7 +700,7 @@ static BOOL CZFPanFallback(NSInteger startEdge, CGPoint translation, CGFloat end
         // 起手在左边缘（2026-10-23 真机纠正后对调）：往里拖
         // （手指右移，门槛30）= App 面板——往里是 App 内常用
         // 方向，门槛保持严，宁可多滑一点也不抢 App 的指令，
-        // 且只认 20pt 贴边起手（见 kCZFEdgeTouchMax 注释）；
+        // 且只认 20pt 贴边起手（见 CZFEdgeTouchMax() 注释）；
         // 往外弹（手指左移，门槛6，flick 不走位移门槛）= 源面板
         // ——2026-11-15 用户红圈定：往外弹起手带收窄到 20pt，
         // 进本分支即 ≤20（44pt 放宽值已作废）。
@@ -791,12 +829,12 @@ static void CZFFunnelObserve(UIWindow *window, UIEvent *event) {
                     NSString *fireSelector = nil;
                     if (touch.phase == UITouchPhaseMoved) {
                         // 提前触发（严判定防误触）：往外弹带起手（≤20pt，
-                        // 见 kCZFEdgeOutwardMax）、往外弹（左移）8、
+                        // 见 CZFEdgeOutwardMax()）、往外弹（左移）8、
                         // 横向占优 = 源面板（2026-10-23 对调后）
-                        if ([state[0] doubleValue] <= kCZFEdgeOutwardMax && dx <= -8 && fabs(dx) > 0.9 * fabs(dy)) {
+                        if ([state[0] doubleValue] <= CZFEdgeOutwardMax() && dx <= -8 && fabs(dx) > 0.9 * fabs(dy)) {
                             fireName = @"czf.dock.openSources";
                             fireSelector = @"czfOpenSourcesPanel";
-                        } else if ([state[0] doubleValue] <= kCZFEdgeTouchMax && dx >= 36 && fabs(dx) > 1.5 * fabs(dy) && [state[3] boolValue]) {
+                        } else if ([state[0] doubleValue] <= CZFEdgeTouchMax() && dx >= 36 && fabs(dx) > 1.5 * fabs(dy) && [state[3] boolValue]) {
                             // 往里拖（右移）= App 面板（2026-10-23
                             // 对调后）：全屏下与 App 的边缘返回/横滑
                             // 共用这条轨迹，防冲突全靠收紧——起手只认
@@ -823,11 +861,11 @@ static void CZFFunnelObserve(UIWindow *window, UIEvent *event) {
                         // 这里直接复用同一判据，不另写门槛。
                         NSTimeInterval czfFunnelDt = touch.timestamp - [state[6] doubleValue];
                         CGFloat czfFunnelVelX = (czfFunnelDt > 0) ? ((loc.x - [state[4] doubleValue]) / czfFunnelDt) : 0;
-                        BOOL czfFunnelAtEdge = ([state[0] doubleValue] <= kCZFEdgeOutwardMax);
+                        BOOL czfFunnelAtEdge = ([state[0] doubleValue] <= CZFEdgeOutwardMax());
                         if (CZFIsOutwardEnded(1, czfFunnelAtEdge, dx, dy, [state[0] doubleValue]) || CZFIsOutwardFlick(1, czfFunnelAtEdge, dx, czfFunnelVelX)) {
                             fireName = @"czf.dock.openSources";
                             fireSelector = @"czfOpenSourcesPanel";
-                        } else if ([state[0] doubleValue] <= kCZFEdgeTouchMax && dx >= 44 && fabs(dx) > 0.8 * fabs(dy) && [state[3] boolValue]) {
+                        } else if ([state[0] doubleValue] <= CZFEdgeTouchMax() && dx >= 44 && fabs(dx) > 0.8 * fabs(dy) && [state[3] boolValue]) {
                             // 往里拖（右移）终结兜底 = App 面板
                             // （2026-10-23 对调后）：起手 ≤16pt、
                             // 净位移 ≥44、方向比 ≥0.8。与 Moved 提前

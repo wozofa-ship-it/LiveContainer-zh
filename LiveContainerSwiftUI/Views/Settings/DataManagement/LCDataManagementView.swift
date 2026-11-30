@@ -8959,15 +8959,21 @@ struct LCDataManagementView : View {
             try fm.copyItem(at: picked, to: localZip)
             let extractDir = tmpRoot.appendingPathComponent("extracted")
             try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-            let extractResult: (code: Int32, message: String?) = await Task.detached(priority: .userInitiated) {
+            let extractResult: (code: Int32, errorCode: Int) = await Task.detached(priority: .userInitiated) {
                 var nsError: NSError?
                 let rc = czfExtractZipSecurely(localZip.path, extractDir.path, Progress(totalUnitCount: 0), &nsError)
-                return (rc, nsError?.localizedDescription)
+                return (rc, nsError?.code ?? 0)
             }.value
             if extractResult.code == 2 {
                 throw NSError(domain: "CZFBackupZipImport", code: 2, userInfo: [NSLocalizedDescriptionKey: "这个文件包含不安全的路径，不是正常的备份文件，已拒绝导入"])
             }
             if extractResult.code != 0 {
+                // 第七十四版：按 czfExtractZipSecurely 的 error code
+                // 分文案——code 3 是选错了文件（打不开/不是压缩
+                // 文件），别再一律说成损坏或空间不足。
+                if extractResult.errorCode == 3 {
+                    throw NSError(domain: "CZFBackupZipImport", code: 1, userInfo: [NSLocalizedDescriptionKey: "这个文件打不开，或不是有效的压缩文件"])
+                }
                 throw NSError(domain: "CZFBackupZipImport", code: 1, userInfo: [NSLocalizedDescriptionKey: "解压失败：文件可能已损坏，或手机空间不足"])
             }
             // 找备份文件夹：我们的单文件产物里是恰一个顶层文件夹；

@@ -1881,7 +1881,7 @@ extension Notification.Name {
     }
     
     // MARK: - 边缘拖动手势（边缘起手横拖 隐藏/显示 快捷栏）
-    // 只认从屏幕边缘一条（20pt）起手的横拖：栏在右时，边缘往右拖隐藏、
+    // 只认从屏幕边缘一条（默认 20pt，第七十四版起宽度可调）起手的横拖：栏在右时，边缘往右拖隐藏、
     // 往左拖显示；其他区域完全不碰，不干扰 App 内容。
     // 注意：游客 App 的内容是独立场景窗口，触摸不经过宿主窗口，
     // 所以必须给每个场景的每个窗口都挂上，宿主窗口一个不够。
@@ -1919,11 +1919,44 @@ extension Notification.Name {
         guard let v = LCUtils.appGroupUserDefault.object(forKey: "CZFEdgeBandOffset") as? Double, v.isFinite else { return 0 }
         return CGFloat(min(max(v, -0.60), 0.02))
     }
+    // 启用带高度（第七十四版，用户点单「手势宽高」）：App Group
+    // 键 CZFEdgeBandHeightScale 存带跨度的缩放倍数（1 = 原跨
+    // 度，钳 0.4–2.0），以带中心对称缩放——三档各自缩放、中心
+    // 不动、相对关系保持。TweakLoader 读同一个键、同款顺序算
+    // 中档带。键不存在 / =1 时跨度与旧版逐像素一致。
+    private static var czfEdgeBandHeightScale: CGFloat {
+        guard let v = LCUtils.appGroupUserDefault.object(forKey: "CZFEdgeBandHeightScale") as? Double, v.isFinite else { return 1 }
+        return CGFloat(min(max(v, 0.4), 2.0))
+    }
+    // 启用带宽度（第七十四版，用户点单「手势宽高」）：App Group
+    // 键 CZFEdgeBandWidth 存触摸起点离屏幕左右边缘多近才算边
+    // 缘起手（pt，钳 8–60）；键不存在时 = 20，与旧版写死值逐
+    // 像素一致。宿主全部横向判定点（全局 pan 起手边、宿主往外
+    // 弹漏斗记录门与贴边门槛分档）与 TweakLoader 两侧都读它。
+    static var czfEdgeBandWidth: CGFloat {
+        guard let v = LCUtils.appGroupUserDefault.object(forKey: "CZFEdgeBandWidth") as? Double, v.isFinite else { return 20 }
+        return CGFloat(min(max(v, 8), 60))
+    }
+    // 带调整流水线（计算顺序两边同款，第七十四版定死）：档位
+    // 基础带 → 高度缩放（中心对称）→ 位置平移（v71）→ 钳回屏
+    // 内（保带宽、顶出界整带回拉）。缩放 =1 且平移 =0 时原样
+    // 返回，与旧版逐像素一致。
     private static func czfShiftedEdgeBand(_ values: (top: CGFloat, bottom: CGFloat)) -> (top: CGFloat, bottom: CGFloat) {
+        let s = czfEdgeBandHeightScale
         let d = czfEdgeBandOffset
-        if d == 0 { return values }
-        var top = values.top + d
-        var bottom = values.bottom + d
+        if s == 1 && d == 0 { return values }
+        var top = values.top
+        var bottom = values.bottom
+        if s != 1 {
+            let center = (top + bottom) / 2
+            let half = (bottom - top) * s / 2
+            top = center - half
+            bottom = center + half
+        }
+        if d != 0 {
+            top += d
+            bottom += d
+        }
         if top < 0 { bottom -= top; top = 0 }
         if bottom > 1 { top -= bottom - 1; bottom = 1 }
         return (top, bottom)
@@ -2124,8 +2157,9 @@ extension Notification.Name {
             switch touch.phase {
             case .began:
                 // 用户 2026-11-15 红圈定：起手横向区收窄到 20pt
-                //（只留红线处，与系统边缘手势同宽；65pt 仍嫌宽）。
-                if loc.x <= 20, loc.y >= height * top, loc.y <= height * bottom {
+                //（只留红线处，与系统边缘手势同宽；65pt 仍嫌宽）；
+                // 第七十四版起横向区 = 启用带宽度键（默认 20）。
+                if loc.x <= Self.czfEdgeBandWidth, loc.y >= height * top, loc.y <= height * bottom {
                     czfHostOutwardTouches[touch] = loc
                 }
             case .moved:
@@ -2144,7 +2178,8 @@ extension Notification.Name {
                     let dy = loc.y - start.y
                     // 终结与客侧 CZFIsOutwardEnded 同参（贴边 3、离边 6、比 0.2）：
                     // 271 原值离边 8*s、比 0.4 过严，慢速弧线接不住。
-                    let need: CGFloat = start.x <= 20 ? 3 : 6
+                    // 贴边分档线 = 启用带宽度（默认 20，第七十四版）。
+                    let need: CGFloat = start.x <= Self.czfEdgeBandWidth ? 3 : 6
                     if dx <= -need, abs(dx) > 0.2 * abs(dy) {
                         Self.shared.czfOpenSourcesPanelFromFunnel()
                     }
@@ -2945,9 +2980,9 @@ extension Notification.Name {
         let height = window.bounds.height
         globalSwipeStartInBand = loc.y >= height * Self.czfEdgeBandTop && loc.y <= height * Self.czfEdgeBandBottom
         globalSwipeStartInOutwardBand = loc.y >= height * Self.czfEdgeOutwardBandTop && loc.y <= height * Self.czfEdgeOutwardBandBottom
-        if loc.x >= window.bounds.width - 20 {
+        if loc.x >= window.bounds.width - Self.czfEdgeBandWidth {
             globalSwipeStartEdge = 2
-        } else if loc.x <= 20 {
+        } else if loc.x <= Self.czfEdgeBandWidth {
             globalSwipeStartEdge = 1
         } else {
             globalSwipeStartEdge = 0

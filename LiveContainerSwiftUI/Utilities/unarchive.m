@@ -2,6 +2,8 @@
 
 #include "archive.h"
 #include "archive_entry.h"
+#include <limits.h>
+#include <unistd.h>
 
 static int
 copy_data(struct archive *ar, struct archive *aw, NSProgress *progress)
@@ -260,6 +262,8 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
 // 第 2 遍才真正解压：与 extract 同款流式 copy_data，但写盘选项
 // 加 SECURE_NODOTDOT / SECURE_NOABSOLUTEPATHS / SECURE_SYMLINKS，
 // 就算校验有漏网，libarchive 自己也会拒绝写出目录外的文件。
+// 写盘走相对路径（chdir 进解压目录、条目名不改写，第七十四版
+// 修复——绝对路径改写会与 NOABSOLUTEPATHS 冲突，见第 2 遍注）。
 static BOOL czfResolvedPathIsInside(NSString *resolvedPath, NSString *destStd) {
     return [resolvedPath isEqualToString:destStd] || [resolvedPath hasPrefix:[destStd stringByAppendingString:@"/"]];
 }
@@ -276,7 +280,9 @@ int czfExtractZipSecurely(NSString* fileToExtract, NSString* extractionPath, NSP
     archive_read_support_filter_all(a);
     if ((r = archive_read_open_filename(a, fileToExtract.fileSystemRepresentation, 10240))) {
         if (error) {
-            *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: @"文件打不开或不是有效的压缩文件"}];
+            // code 3 = 打不开/不是有效压缩文件（调用方按 code 分文案，
+            // 与下面解压中途失败的 code 1 分开，第七十四版）。
+            *error = [NSError errorWithDomain:@"CZFZipExtract" code:3 userInfo:@{NSLocalizedDescriptionKey: @"文件打不开或不是有效的压缩文件"}];
         }
         archive_read_free(a);
         return 1;
@@ -285,7 +291,8 @@ int czfExtractZipSecurely(NSString* fileToExtract, NSString* extractionPath, NSP
         if (r < ARCHIVE_OK) {
             if (error) {
                 const char *msg = archive_error_string(a);
-                *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: msg ? [NSString stringWithUTF8String:msg] : @"文件已损坏"}];
+                fprintf(stderr, "czfExtractZipSecurely pass1: %s\n", msg ? msg : "(no message)");
+                *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: @"文件已损坏，无法读取"}];
             }
             archive_read_close(a);
             archive_read_free(a);
@@ -351,7 +358,7 @@ int czfExtractZipSecurely(NSString* fileToExtract, NSString* extractionPath, NSP
     archive_read_support_filter_all(a);
     if ((r = archive_read_open_filename(a, fileToExtract.fileSystemRepresentation, 10240))) {
         if (error) {
-            *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: @"文件打不开或不是有效的压缩文件"}];
+            *error = [NSError errorWithDomain:@"CZFZipExtract" code:3 userInfo:@{NSLocalizedDescriptionKey: @"文件打不开或不是有效的压缩文件"}];
         }
         archive_read_free(a);
         return 1;
@@ -360,14 +367,33 @@ int czfExtractZipSecurely(NSString* fileToExtract, NSString* extractionPath, NSP
     archive_write_disk_set_options(ext, flags);
     archive_write_disk_set_standard_lookup(ext);
 
+    // 第七十四版修复（v73 体检 FAIL）：写盘改走相对路径——先
+    // chdir 进解压目录、条目名保持原样不再改写。旧写法把条目名
+    // 改写成「extractionPath + 条目名」的绝对路径再写盘，与
+    // SECURE_NOABSOLUTEPATHS 自相矛盾：App 调用点传的恒是临时
+    // 目录的绝对路径，首个条目就被 libarchive 以 "Path is
+    // absolute" 判失败，任何合法包都解不开。相对路径下
+    // NODOTDOT / SYMLINKS 两标志照常兜底（NOABSOLUTEPATHS 留
+    // 着，对相对名不再触发）。chdir 是进程级状态：存原 cwd、
+    // 解压结束（无论成败）在函数出口统一恢复；chdir 失败直接
+    // 按解压失败返回、不写任何文件。
+    char czfOldCwd[PATH_MAX];
+    BOOL czfHasOldCwd = getcwd(czfOldCwd, sizeof(czfOldCwd)) != NULL;
+    if (chdir(extractionPath.fileSystemRepresentation) != 0) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: @"解压失败，文件可能已损坏或手机空间不足"}];
+        }
+        archive_write_free(ext);
+        archive_read_close(a);
+        archive_read_free(a);
+        return 1;
+    }
+
     while ((r = archive_read_next_header(a, &entry)) != ARCHIVE_EOF) {
         if (r < ARCHIVE_OK)
             fprintf(stderr, "%s\n", archive_error_string(a));
         if (r < ARCHIVE_WARN)
             break;
-        NSString* currentFile = [NSString stringWithUTF8String:archive_entry_pathname(entry)];
-        NSString* fullOutputPath = [extractionPath stringByAppendingPathComponent:currentFile];
-        archive_entry_set_pathname(entry, fullOutputPath.fileSystemRepresentation);
         r = archive_write_header(ext, entry);
         if (r < ARCHIVE_OK) {
             fprintf(stderr, "%s\n", archive_error_string(ext));
@@ -389,6 +415,7 @@ int czfExtractZipSecurely(NSString* fileToExtract, NSString* extractionPath, NSP
     archive_read_free(a);
     archive_write_close(ext);
     archive_write_free(ext);
+    if (czfHasOldCwd) chdir(czfOldCwd);
     if (r != ARCHIVE_EOF) {
         if (error) {
             *error = [NSError errorWithDomain:@"CZFZipExtract" code:1 userInfo:@{NSLocalizedDescriptionKey: @"解压失败，文件可能已损坏或手机空间不足"}];
