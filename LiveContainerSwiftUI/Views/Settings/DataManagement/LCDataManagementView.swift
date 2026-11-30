@@ -9502,9 +9502,20 @@ enum CZFBackupZipWriter {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone.current
         let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        let year = max(1980, c.year ?? 1980)
-        let dosTime = UInt16(((c.hour ?? 0) << 11) | ((c.minute ?? 0) << 5) | ((c.second ?? 0) / 2))
-        let dosDate = UInt16(((year - 1980) << 9) | ((c.month ?? 1) << 5) | (c.day ?? 1))
+        // 第八十三版：每个分量先落成显式类型的 Int 中间变量再位移
+        // 组合。原先 ?? 与 <<、| 混写的单行复合式会让云端编译器
+        // type-check 超时（v72 起云端 Archive 步唯一 error），拆开
+        // 后数值与原式逐值一致。
+        let year: Int = max(1980, c.year ?? 1980)
+        let month: Int = c.month ?? 1
+        let day: Int = c.day ?? 1
+        let hour: Int = c.hour ?? 0
+        let minute: Int = c.minute ?? 0
+        let second: Int = c.second ?? 0
+        let timeBits: Int = (hour << 11) | (minute << 5) | (second / 2)
+        let dateBits: Int = ((year - 1980) << 9) | (month << 5) | day
+        let dosTime = UInt16(timeBits)
+        let dosDate = UInt16(dateBits)
         return (dosTime, dosDate)
     }
 

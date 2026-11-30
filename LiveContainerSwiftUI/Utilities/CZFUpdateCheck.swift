@@ -10,6 +10,9 @@ struct CZFUpdateInfo {
     let commit: String
     let publishedAt: Date?
     let downloadURL: URL
+    /// 更新说明：release 正文 `**Message:**` 行的第一行内容
+    /// （第八十三版加），取不到为 nil；设置页查到新版时小字显示。
+    let message: String?
 }
 
 enum CZFUpdateCheck {
@@ -72,7 +75,8 @@ enum CZFUpdateCheck {
             }
             completion(.success(CZFUpdateInfo(commit: String(fullSHA.prefix(7)),
                                                publishedAt: publishedAt,
-                                               downloadURL: downloadURL)))
+                                               downloadURL: downloadURL,
+                                               message: updateMessage(from: body))))
         }.resume()
     }
 
@@ -81,5 +85,23 @@ enum CZFUpdateCheck {
               let match = regex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
               let range = Range(match.range(at: 1), in: body) else { return nil }
         return String(body[range])
+    }
+
+    /// 更新说明：build.yml 生成的 release 正文第二行固定是
+    /// "**Message:** <触发提交的说明>"，只取这一行的内容（提交说明
+    /// 本身可能还有后续行，不取）。内容可能很长，截到 200 字加省略号。
+    private static func updateMessage(from body: String) -> String? {
+        for line in body.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("**Message:**") else { continue }
+            var text = String(trimmed.dropFirst("**Message:**".count))
+                .trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty else { return nil }
+            if text.count > 200 {
+                text = String(text.prefix(200)) + "…"
+            }
+            return text
+        }
+        return nil
     }
 }

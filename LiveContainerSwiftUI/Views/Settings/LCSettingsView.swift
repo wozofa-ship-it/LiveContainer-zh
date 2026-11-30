@@ -171,7 +171,9 @@ struct LCSettingsView: View {
                             updateStatusText = "本地已比更新源新（\(current)）"
                         } else {
                             updateInfo = info
-                            var text = "有新版：\(info.commit)"
+                            // 第八十三版：副文案只报「有新版 · 日期」，
+                            // 更新说明另在下方小字显示（见 aboutSection）。
+                            var text = "有新版"
                             if let date = info.publishedAt {
                                 let formatter = DateFormatter()
                                 formatter.dateFormat = "yyyy-MM-dd"
@@ -1020,6 +1022,15 @@ struct LCSettingsView: View {
             }
             .disabled(updateChecking)
             if updateInfo != nil {
+                // 第八十三版：先小字显示这版的更新说明（release 正文
+                // 的 Message 行，CZFUpdateCheck 已截好长度），再是下面
+                // 三个更新入口；没有说明就不显示这一行。
+                if let updateMessage = updateInfo?.message, !updateMessage.isEmpty {
+                    Text(updateMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                }
                 Button {
                     openSideInstallerInstall()
                 } label: {
