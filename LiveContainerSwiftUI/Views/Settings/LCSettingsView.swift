@@ -134,6 +134,18 @@ struct LCSettingsView: View {
     @State private var updateStatusText = "点一下检查"
     @State private var updateChecking = false
     @State private var updateInfo: CZFUpdateInfo?
+    // 第八十七版：宿主签名快到期提醒横幅——只读环境自检同款
+    // 数据（CZFSignatureExpiryReader 解析宿主 embedded.mobile-
+    // provision 的 ExpirationDate），设置页出现时读一次存进
+    // State（解析不进 body 渲染）；读不到到期日保持 nil、横幅
+    // 整条不出现。纯显示：不触发重签、不写任何签名数据。
+    @State private var czfHostExpiryDate: Date?
+    // 关闭本次提醒：存被关掉那次的到期时刻（timeIntervalSince-
+    // 1970 的 Double；@AppStorage 的 Date 只在 iOS 18+ 可用，
+    // CZFSignatureExpiry 注释里的既有教训）。续签后到期日变了
+    // 就对不上、进入 7 天窗口会重新提醒。本机安装本地状态，
+    // 已加进设置备份 skip 集（LCDataManagementView）。
+    @AppStorage("CZFHostExpiryBannerDismissedExpiry") private var czfHostExpiryDismissedFor: Double = 0
     // 3.8.450：点版本页脚出作者信息——单击出作者 sheet，5 下进开发者模式；
     // 单击要等 0.35 秒确认不是连点，避免 sheet 弹出来挡住后 4 下。
     @State private var czfShowAuthorSheet = false
@@ -281,6 +293,10 @@ struct LCSettingsView: View {
             // 订阅）；Form 本身可滚，proxy.scrollTo 直接滚首段。
             ScrollViewReader { czfSettingsProxy in
             Form {
+                // 第八十七版：宿主签名快到期提醒置顶（在所有设置
+                // 分段之前）；不在窗口内/已关闭/读不到到期日时
+                // 整段不渲染、不留空行。
+                czfHostExpiryBannerSection
                 czfFilteredSettingsSections
                     .id("czfSettingsTop")
                 versionFooter
@@ -439,6 +455,11 @@ struct LCSettingsView: View {
                 }
                 updateStatusText = text
             }
+        }
+        .onAppear {
+            // 第八十七版：读一次宿主签名到期日（环境自检同款
+            // 只读路径）；读不到保持 nil，横幅不出现、不报错。
+            czfRefreshHostExpiry()
         }
         .onChange(of: sharedModel.deepLink) { link in
             guard sharedModel.selectedTab == .settings, let link else { return }
@@ -1019,6 +1040,80 @@ struct LCSettingsView: View {
     }
 
 
+
+    // 第八十七版：宿主签名到期读取——与 LCEnvironmentCheckView 的
+    // hostExpiry 项同一读法（Bundle.main 的 embedded.mobileprovision
+    // 交 CZFSignatureExpiryReader.expiryInfo 解析 ExpirationDate）；
+    // 读不到就保持 nil，横幅整条不出现、不猜不报错。
+    private func czfRefreshHostExpiry() {
+        guard let provisionPath = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+              let date = CZFSignatureExpiryReader.expiryInfo(inFile: provisionPath).date else {
+            czfHostExpiryDate = nil
+            return
+        }
+        czfHostExpiryDate = date
+    }
+
+    // 剩余天数与 CZFSignatureExpiry.daysLeft 同式：起止都取当天
+    // 零点（自然日口径，不是满 24 小时）。
+    private var czfHostExpiryDaysLeft: Int? {
+        guard let date = czfHostExpiryDate else { return nil }
+        let cal = Calendar.current
+        return cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: date)).day
+    }
+
+    // 日期文案与 CZFSignatureExpiry.dateText 同格式（M月d日）。
+    private func czfHostExpiryDateText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M月d日"
+        return formatter.string(from: date)
+    }
+
+    private func czfHostExpiryBannerTitle(daysLeft: Int) -> String {
+        if daysLeft < 0 { return "宿主签名已过期" }
+        if daysLeft == 0 { return "宿主签名今天到期" }
+        return "宿主签名快到期"
+    }
+
+    private func czfHostExpiryBannerSubtitle(daysLeft: Int, dateText: String) -> String {
+        if daysLeft < 0 { return "已过期 \(-daysLeft) 天（\(dateText)到期），点这里看处理办法" }
+        if daysLeft == 0 { return "今天到期（\(dateText)），过期后 App 打不开，点这里看处理办法" }
+        return "还剩 \(daysLeft) 天（\(dateText)到期），点这里看处理办法"
+    }
+
+    // 第八十七版：提醒横幅——只在距到期 ≤7 天（自然日）且没被
+    // 关掉本次时渲染；点行跳环境自检（与关于段同款 Navigation-
+    // Link 直推 LCEnvironmentCheckView，不新造路由）；已过期
+    // 红字+红图标更醒目。没风险/已关闭/读不到时整段不渲染。
+    @ViewBuilder private var czfHostExpiryBannerSection: some View {
+        if let expiryDate = czfHostExpiryDate,
+           let daysLeft = czfHostExpiryDaysLeft,
+           daysLeft <= 7,
+           czfHostExpiryDismissedFor != expiryDate.timeIntervalSince1970 {
+            Section {
+                NavigationLink {
+                    LCEnvironmentCheckView()
+                } label: {
+                    HStack {
+                        LCSettingsIcon(systemName: "exclamationmark.triangle.fill", color: daysLeft < 0 ? .red : .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(czfHostExpiryBannerTitle(daysLeft: daysLeft))
+                                .foregroundStyle(daysLeft < 0 ? Color.red : Color.primary)
+                            Text(czfHostExpiryBannerSubtitle(daysLeft: daysLeft, dateText: czfHostExpiryDateText(expiryDate)))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Button {
+                    czfHostExpiryDismissedFor = expiryDate.timeIntervalSince1970
+                } label: {
+                    Text("关闭本次提醒")
+                        .font(.footnote)
+                }
+            }
+        }
+    }
 
     @ViewBuilder private var aboutSection: some View {
         Section {

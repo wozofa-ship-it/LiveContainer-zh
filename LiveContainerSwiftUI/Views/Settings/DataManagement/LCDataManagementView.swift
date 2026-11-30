@@ -2291,7 +2291,7 @@ struct LCDataManagementView : View {
     /// 明文导出与加密导出共用同一份载荷构造，口径永远一致；
     /// writeCZFSettingsBackup 的行为与抽出前逐字不变。
     static func czfSettingsBackupPayloadData() -> Data? {
-        let skip: Set<String> = ["CZFUpdatableAppCount", "CZFLastSourceAutoRefresh", "CZFUpdateSilentCache"]
+        let skip: Set<String> = ["CZFUpdatableAppCount", "CZFLastSourceAutoRefresh", "CZFUpdateSilentCache", "CZFHostExpiryBannerDismissedExpiry"]
         // 定时打开的按日标记（CZFSchedMinLastDate-<bid>）不进备份：
         // 带进备份、恢复后当天定时打开被跳过一次。按前缀跳过，
         // 不是精确集合（bid 各不相同）。
