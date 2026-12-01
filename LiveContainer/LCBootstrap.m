@@ -445,6 +445,15 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
         sleep(100);
     }
+    // 第一百一十版：enter→afterJITGate 窗口内再切一刀。
+    // afterWait 之前只有两件读：证书密码（共享套件+标准域，
+    // 套件与 appGroupID 均已在 LiveContainerMain 里建好/算好，
+    // 这里是已加载域的缓存读）与等调试器开关（标准域读）；
+    // 之后是 JIT 门本身（无证书才进，checkJITEnabled 是
+    // access+csops 纯系统调用、循环上界约 1.1 秒且失败走
+    // 优雅报错返回）。配合 LCSharedUtils 的打点刷盘修复，
+    // 下次失败记录停在哪一刀即确证死点在哪一段。
+    CZFClassicTraceAdd(@"afterWait");
     if (!LCSharedUtils.certificatePassword && !isSideStore && !isLiveProcess) {
         // First of all, let's check if we have JIT
         for (int i = 0; i < 10 && !checkJITEnabled(); i++) {

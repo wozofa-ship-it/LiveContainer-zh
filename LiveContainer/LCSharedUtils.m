@@ -545,6 +545,14 @@ void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra) {
         [trace removeObjectAtIndex:0];
     }
     [lcUserDefaults setObject:trace forKey:@"CZFClassicLoadTrace"];
+    // 第一百一十版：打点可信度修复——此前只 setObject 不刷盘，
+    // 进程被 SIGKILL（看门狗/系统杀，正是本机制要观测的死法）
+    // 时未刷出的步进会静默丢失，宿主收集端只读到「下限」、
+    // 会把死点误判在更早的位置（v109 后 AdsPower 记录仍只有
+    // enter 即此嫌疑）。本函数仅在经典标记在场时才真正写，
+    // 经典路每步强制刷盘：每步一次 IPC+落盘、毫秒级、每程
+    // 十余步，换打点从「下限」变「确证」。
+    [lcUserDefaults synchronize];
 }
 
 void CZFClassicTraceAdd(NSString *step) {
