@@ -61,11 +61,9 @@ struct LCSettingsView: View {
 
     @State private var certificateDataFound = false
 
-    // 3.8.690（F3）：设置搜索字——与插件页同款（.searchable +
-    // 关键字过滤，LCTweaksView.swift:288）；czfMiscExpanded 是
-    // “更多设置”折叠组的手动展开态，搜索时由绑定强制展开（见
-    // miscSection），搜完恢复手动态。
-    @State private var czfSearchText = ""
+    // 第一百零一版：设置搜索按用户亲口令整套去掉（原 3.8.690 F3
+    // 的搜索字状态随之删除）；czfMiscExpanded 是“更多设置”折叠
+    // 组的手动展开态。
     @State private var czfMiscExpanded = false
 
     // 续签区已整段删掉（2026-10-29 用户亲定“没什么用”）：
@@ -297,16 +295,14 @@ struct LCSettingsView: View {
                 // 分段之前）；不在窗口内/已关闭/读不到到期日时
                 // 整段不渲染、不留空行。
                 czfHostExpiryBannerSection
-                czfFilteredSettingsSections
+                czfSettingsSections
                     .id("czfSettingsTop")
                 versionFooter
             }
             .navigationBarTitle("lc.tabView.settings".loc)
-            // 3.8.690（F3）：设置搜索——挂 Form 链上（插件页同款挂法，
-            // LCTweaksView.swift:288）；prompt 硬编码中文，0 新 key。
-            .searchable(text: $czfSearchText, prompt: "搜索设置")
-            // 3.8.692（B2）：搜索后滚列表收键盘——源页/App 页 3.8.688
-            // 已覆盖，设置页漏了；现成助手一行，iOS 15 下是 no-op。
+            // 3.8.692（B2）：滚列表收键盘——原为搜索后收键盘而加；
+            // 第一百零一版搜索已去掉，设置内仍有文本框（JIT 地址
+            // 等），滚动收键盘行为保留；iOS 15 下是 no-op。
             .czfScrollDismissesKeyboard()
             // B-12：32 位 App 全删光、段隐藏时，残留的
             // selected32BitEmulator 选值在 UI 上没处清。
@@ -469,68 +465,22 @@ struct LCSettingsView: View {
     }
 
     // MARK: - 设置页分段（纯拆分：各段原样出自 body，行为不动）
-    // 3.8.690（F3）：设置搜索——按查询关键字过滤各区显示；空查询
-    // 全显。匹配口径与插件页同款（可见文案子串，大小写不敏感）；
-    // 关键字走各区可见文案的硬编码中文（段名/行文案的中文值已逐
-    // 项对过 xcstrings），3.8.724（F-2）补英文别名（仍硬编码），
-    // 0 新 key。只做显隐过滤，各区内容一字不动（keepAliveSection
-    // 尤其只显隐，保活默认与档位不动，H-1 等用户定）。
-    // 3.8.724（F-2）：多词分词 + 英文别名 + WiFi 归一——查询按空
-    // 白分词、多词 AND 匹配（单 token 时退化为现状，无回归）；
-    // 查询侧与关键词侧都转小写并去掉连字符（WiFi ≡ Wi-Fi）；
-    // 英文别名见下面两处关键词表（同步改，一字不差）。0 新 key。
-    private func czfSettingsSectionMatches(_ keywords: String) -> Bool {
-        let q = czfSearchText.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return true }
-        let normalizedKeywords = keywords.lowercased().replacingOccurrences(of: "-", with: "")
-        return q.split(whereSeparator: { $0.isWhitespace }).allSatisfy { token in
-            normalizedKeywords.contains(token.lowercased().replacingOccurrences(of: "-", with: ""))
-        }
-    }
-
-    // 3.8.694（B1）：搜不到时空态——查询非空且各区全不匹配时，
-    // 各区全被过滤门藏掉、只剩版本页脚，看着像页面坏了；补一行
-    // footnote 空态文案（硬编码中文，本地文件夹“没有匹配的 IPA”、
-    // 插件页“没有找到匹配的插件”同款先例，0 新 key）。关键词表
-    // 与下面 czfFilteredSettingsSections 同一份，改一处两处同步。
-    private var czfNoSettingsSectionMatches: Bool {
-        let q = czfSearchText.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return false }
-        return !czfSettingsSectionMatches("免JIT模式 证书 导入证书 删除证书 诊断 多LiveContainer 多开 分身 JIT 启用工具 地址 UDID StikDebug SideJITServer")
-            && !czfSettingsSectionMatches("模拟器 32位 emulator")
-            && !czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 主题色 颜色 色盘 dark mode appearance theme color")
-            && !czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App 下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download")
-            && !czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification")
-            && !czfSettingsSectionMatches("存储管理 数据管理 存储 数据 备份 恢复 定时备份 选择备份 backup storage")
-            && !czfSettingsSectionMatches("后台保活 保活 白名单")
-            && !czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接 错误 对照 排查 报错 日志 自检 体检 环境")
-            && !czfSettingsSectionMatches("开发者模式 注入 JIT 调试器 证书 导出")
-    }
-
-    // 3.8.690（F3）：12 个区先拆到这个子 builder 里再挂过滤门——
-    // body 的 Form 只剩两行（3.8.688 体检查超时的教训：表达式
-    // 撑大前先拆子 builder）；versionFooter 常驻，不进过滤。
-    @ViewBuilder private var czfFilteredSettingsSections: some View {
-        // 第九十四版：免JIT/多开/JIT 三节已归并为一节（runModeSection），
-        // 搜索关键词取原三串并集（逐词保留），两处关键词表同步。
-        if czfSettingsSectionMatches("免JIT模式 证书 导入证书 删除证书 诊断 多LiveContainer 多开 分身 JIT 启用工具 地址 UDID StikDebug SideJITServer") { runModeSection }
-        if czfSettingsSectionMatches("模拟器 32位 emulator") { emulatorSection }
-        if czfSettingsSectionMatches("外观 界面 动态颜色 深色模式图标 主题色 颜色 色盘 dark mode appearance theme color") { interfaceSection }
-        if czfSettingsSectionMatches("杂项设置 多任务 更多设置 快捷图标 边框 静默切换App 打开链接 严格隐藏模式 不签名新App 下载 仅Wi-Fi下载 自动安装 Wi-Fi WiFi download") { miscSection }
-        if czfSettingsSectionMatches("通知 清除通知 通知权限 证书到期提醒 首档提前提醒 notification") { notificationSection }
-        if czfSettingsSectionMatches("存储管理 数据管理 存储 数据 备份 恢复 定时备份 选择备份 backup storage") { storageSection }
-        if czfSettingsSectionMatches("后台保活 保活 白名单") { keepAliveSection }
-        if czfSettingsSectionMatches("关于 检查更新 更新 SideInstaller Seal 复制安装链接 错误 对照 排查 报错 日志 自检 体检 环境") { aboutSection }
-        if czfSettingsSectionMatches("开发者模式 注入 JIT 调试器 证书 导出") { developerSection }
-        // 3.8.694（B1）：12 区全不匹配时补空态文案，只加显示，
-        // 不动各区内容与过滤门；保活区尤其只显隐（H-1 不动）。
-        if czfNoSettingsSectionMatches {
-            Section {
-                Text("没有匹配的设置")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
+    // 第一百零一版：设置搜索整套去掉（用户亲口令「设置搜索去掉
+    // 丑死了」）——原 3.8.690（F3）的关键字过滤门、3.8.694（B1）
+    // 的搜不到空态文案一并摘除，9 个区改为无条件全显，与原空查
+    // 询时的显示逐项一致；各区内容、键、默认值、动作与业务条
+    // 件一字未动。子 builder 拆分保留（3.8.688 体检查超时的教
+    // 训：表达式撑大前先拆）；versionFooter 常驻不变。
+    @ViewBuilder private var czfSettingsSections: some View {
+        runModeSection
+        emulatorSection
+        interfaceSection
+        miscSection
+        notificationSection
+        storageSection
+        keepAliveSection
+        aboutSection
+        developerSection
     }
 
     // 第九十四版：免JIT / 多开 / JIT 三节归并为一节——三组各带
@@ -812,13 +762,10 @@ struct LCSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            // 3.8.690（F3）：搜索时强制展开——要搜的 5 个开关都在这
-            // 个折叠组里，组不展开搜到了也看不见；有查询字时 get
-            // 恒真，搜完恢复手动展开态。
-            DisclosureGroup("更多设置", isExpanded: Binding(
-                get: { czfMiscExpanded || !czfSearchText.trimmingCharacters(in: .whitespaces).isEmpty },
-                set: { czfMiscExpanded = $0 }
-            )) {
+            // 第一百零一版：原 3.8.690（F3）的「搜索时强制展开」随
+            // 设置搜索去掉一并摘除，折叠组恢复纯手动展开态（与原
+            // 空查询时的行为一致）。
+            DisclosureGroup("更多设置", isExpanded: $czfMiscExpanded) {
                 Toggle(isOn: $frameShortIcon) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
