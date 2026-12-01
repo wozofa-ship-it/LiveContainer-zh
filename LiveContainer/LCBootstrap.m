@@ -497,9 +497,25 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     CZFClassicTraceAdd(@"afterCertRead");
     BOOL czfHasCert = czfCertPassword != nil;
+    // 第一百一十四版：v112 真机打点（用户 2026-12-02 00:13，涂料
+    // 配色）走到 afterCertRead +4ms、死在其后——证书读彻底排除，
+    // 死点被夹到 afterCertRead 与 afterWait 之间。逐行核过这段：
+    // 可执行代码只有 czfHasCert 指针比较（无 I/O）、下面这个
+    // LCWaitForDebugger 标准域布尔读（lcUserDefaults 即
+    // standardUserDefaults、走 cfprefsd）、键为真才有的
+    // sleep(100)，以及 afterWait 这步打点写入本身。本版在布尔
+    // 读前后各切一刀：记录停在 beforeWaitRead 后＝死在布尔读、
+    // sleep 或 afterWaitRead 的写入里；走到 afterWaitRead 却没
+    // 有 afterWait＝死在打点写入本身。嫌疑登记（只登记、本版不
+    // 动）：打点写入含全域 synchronize、经 cfprefsd 落盘，本机
+    // 偏好/容器守护链路已证损坏（小组件自检 containerURL 为
+    // 空），若日后坐实死在写入里，候选修法是打点改走普通文件
+    // write+fsync、绕开 cfprefsd。本版只加打点，零行为变更。
+    CZFClassicTraceAdd(@"beforeWaitRead");
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
         sleep(100);
     }
+    CZFClassicTraceAdd(@"afterWaitRead");
     // 第一百一十版：enter→afterJITGate 窗口内再切一刀。
     // afterWait 之前只有两件读：证书密码（共享套件+标准域；
     // 第一百一十二版更正：套件与 appGroupID 虽已在
@@ -1074,7 +1090,18 @@ static void exceptionHandler(NSException *exception) {
 int LiveContainerMain(int argc, char *argv[]) {
     lcMainBundle = [NSBundle mainBundle];
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
-    
+    // 第一百一十四版：进门前段打点。经典路新进程进到本函数的
+    // 第一个可写点（打点靠 lcUserDefaults，上一行刚赋值；待确
+    // 认标记不在场时 CZFClassicTraceAdd 自行返回，宿主 UI 进
+    // 程与多任务路零写入）。判读预置：下次失败记录有 mainEntry
+    // 无 enter＝死在本函数进 invokeAppMain 之前的段内（套件建
+    // 置、containerURLForSecurityApplicationGroupIdentifier 查
+    // 询、moveSharedAppFolderBack、dumpPreferenceToPath 等都
+    // 在这段）；mainEntry 都没有＝死在本函数之前（dyld 装载阶
+    // 段，或系统启动看门狗预算在进门前已烧完）。只加这一步，
+    // 不动本函数其他逻辑。
+    CZFClassicTraceAdd(@"mainEntry");
+
     lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName: [LCSharedUtils appGroupID]];
     lcAppUrlScheme = NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0];
     lcAppGroupPath = [[NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[NSClassFromString(@"LCSharedUtils") appGroupID]] path];
