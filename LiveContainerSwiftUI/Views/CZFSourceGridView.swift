@@ -180,7 +180,12 @@ struct CZFSourceGridView: View {
                 let entry = visibleItems[index]
                 let item = entry.item
                 let apps = entry.apps
-                VStack(alignment: .leading, spacing: 8) {
+                // 第一百零六版：组内竖向间距 8→12，与 App 页
+                // 竖向节奏（czfGridContent 与网格行距都是 12）
+                // 统一；组头原另带 .vertical 4 的 padding，
+                // 一并去掉，组头到网格正好 12、组与组之间
+                // 正好外层 16，不再叠数。
+                VStack(alignment: .leading, spacing: 12) {
                     CZFSourceGridGroupHeaderView(
                         item: item,
                         viewModel: viewModel,
@@ -205,7 +210,6 @@ struct CZFSourceGridView: View {
                         onUpdateSourceApps: onUpdateSourceApps
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
                     CZFSourceGridGroupContentView(
                         item: item,
                         apps: apps,
@@ -257,6 +261,10 @@ struct CZFSourceGridGroupHeaderView: View {
     // czfStableID 与该源 apps 取交集算好；空即无菜单项。
     let updateSourceApps: [AltStoreSourceApp]
     let onUpdateSourceApps: ([AltStoreSourceApp]) -> Void
+
+    // 第一百零六版：组头文字晕影用（与 App 页格子同款双层，
+    // 见下面源名/角标/上次检查三处 .shadow）。
+    @Environment(\.colorScheme) private var colorScheme
 
     // 3.8.673 修法（第四轮红字 1）：显式 init——带默认值的
     // dylibInstallingIDs 在 memberwise init 下调用点报
@@ -323,6 +331,13 @@ struct CZFSourceGridGroupHeaderView: View {
                         // 低 #64：源名加 lineLimit(1)，超长源名截断、
                         // 不挤占右侧 Menu（超大字体下也不挤）。
                         .lineLimit(1)
+                        // 第一百零六版：壁纸全屏后组头直接压在
+                        // 照片上，源名补 App 页格子名字同款双层
+                        // 晕影（宽幅弱影 + 主层，第九十/九十三版
+                        // 口径），深浅区域都读得清；无背景图时
+                        // 晕影色与系统底同向、观感不变。
+                        .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
+                        .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
                     // 3.8.718（F-1）：组头常显“n 个可更新”角标——
                     // 与菜单“更新本源全部 App（n）”同一份
                     // updateSourceApps（暂停源子集天然为 0）；无更
@@ -333,6 +348,9 @@ struct CZFSourceGridGroupHeaderView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
+                            // 第一百零六版：与源名同款双层晕影。
+                            .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
+                            .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
                     }
                 }
             }
@@ -384,6 +402,10 @@ struct CZFSourceGridGroupHeaderView: View {
             Text(viewModel.czfLastCheckedText(for: item.url))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                // 第一百零六版：与源名同款双层晕影（压在照片
+                // 上读得清，口径见上）。
+                .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
+                .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
         }
     }
 }
@@ -836,6 +858,10 @@ struct CZFSourceAppGridCell: View {
                 .truncationMode(.tail)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: 18, alignment: .top)
+                // 第一百零六版：补宽幅弱影层——App 页格子名字
+                // 是双层晕影（第九十三版补齐），源格子此前只有
+                // 主层，压在照片深色区域糊；补成同款双层。
+                .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
                 .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
         }
         // 去阴影（3.8.418）：格子上的 AppBannerBG 卡片底撤掉——

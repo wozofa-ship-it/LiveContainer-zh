@@ -3331,18 +3331,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         // 原样排布，图只从透明处透出来。图带 .ignoresSafeArea()
         // 铺到顶栏区，顶栏走超薄材质（czfWallpaperToolbarBackground）
         // 透出壁纸、两页一致。
-        .background {
-            // 第八十九版：加背景开关门（关掉只隐藏、图还在）；
-            // 遮罩由写死黑 0.12 改为强度键 + 明暗罩色，默认
-            // 12% 与原强度一致（深色黑罩时与旧观感逐字相同）。
-            if czfBackgroundEnabled, let bg = czfBackgroundImage {
-                Image(uiImage: bg)
-                    .resizable()
-                    .scaledToFill()
-                    .ignoresSafeArea()
-                    .overlay(czfBackgroundDimColor.opacity(czfBackgroundDimOpacity))
-            }
-        }
+        // 第一百零六版：背景改挂页面根（czfAppBodyA 的
+        // NavigationView，见 CZFPageWallpaperBackground）——
+        // ScrollView 的框在顶栏下方，图顶不到状态栏/标题/搜索
+        // 一带，那一带只剩纯色带、照片从搜索框下才开始（用户
+        // 14:56 截图）。此处不再挂图，开关门与压暗在根部挂点
+        // 按原口径（第八十九版）算好传进共用实现。
         // 切换行已收进设置（3.8.419，建议第 3 条）：原来钉在顶部的
         // “恢复原生 / 网格设置”行删掉，模式开关收到网格设置
         // sheet 里（CZFAppGridSettingsView 的显示模式），网格设置
@@ -3542,6 +3536,18 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             // 深底浅字）。只钉外观，搜索绑定与过滤不动。
             .czfPinNavBarColorScheme()
             .toolbar { appListToolbar }
+        }
+        // 全屏壁纸（第一百零六版）：挂页面根——图全幅整屏，
+        // 沉到状态栏/顶栏/搜索区与悬浮底栏之后，无纯色带、
+        // 无硬边（详见 CZFPageWallpaperBackground 注释）。
+        // 第八十九版口径不变：开关关掉传 nil（只隐藏不删图），
+        // 压暗走 DimPercent 键 + 明暗罩色。
+        .background {
+            CZFPageWallpaperBackground(
+                image: czfBackgroundEnabled ? czfBackgroundImage : nil,
+                dimColor: czfBackgroundDimColor,
+                dimOpacity: czfBackgroundDimOpacity
+            )
         }
         // 新4（3.8.277）：批量操作底栏——多选模式时才出现。备份/
         // 隐藏直接跑；删除先弹一次确认（删 App / 删 App 及其数据

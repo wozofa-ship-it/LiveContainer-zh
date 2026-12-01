@@ -1667,7 +1667,10 @@ struct LCSourcesView: View {
                     // 100 只剩十几 pt 余量、机型/字号一变就压；
                     // 加到 150，滑到底最后一行连名字完整露在
                     // 底栏上方。
-                    .padding(.top, 12)
+                    // 顶部留白（第一百零六版，12→16）：与左右
+                    // 边距、App 页内容边距（.padding() = 16）
+                    // 统一，四边一个口径。
+                    .padding(.top, 16)
                     .padding(.bottom, 150)
                 }
                 // 3.8.686（F3）：下拉刷新全部源——与 App 页同款
@@ -1681,15 +1684,12 @@ struct LCSourcesView: View {
                 // ScrollView 的 .background，不包 ZStack，
                 // 不动 NavigationView 排布（415 血泪：ZStack
                 // 会把大标题/搜索栏/切换行叠到一块）。
-                .background {
-                    if let bg = czfBackgroundImage {
-                        Image(uiImage: bg)
-                            .resizable()
-                            .scaledToFill()
-                            .ignoresSafeArea()
-                            .overlay(czfSourceBackgroundDimColor.opacity(czfSourceBackgroundDimOpacity))
-                    }
-                }
+                // 第一百零六版：背景改挂页面根（czfSourcesBodyA
+                // 的 NavigationView，见 CZFPageWallpaperBackground）
+                // ——ScrollView 在分段控件下方，图顶不到头部那
+                // 一带，照片从页面中部才露出、上沿一道硬边
+                // （用户 14:56 截图）。此处不再挂图，压暗在根部
+                // 挂点按原口径（第一百零二版）算好传进共用实现。
                 .onAppear {
                     czfBackgroundImage = CZFSourceBackground.loadImage()
                 }
@@ -1982,6 +1982,19 @@ struct LCSourcesView: View {
                     }
                 }
             }
+        }
+        // 全屏壁纸（第一百零六版）：挂页面根——图全幅整屏，
+        // 沉到状态栏/顶栏/搜索/分段控件与悬浮底栏之后，头部
+        // 与下方分组、网格成一个整体，无纯色带、无硬边（详见
+        // CZFPageWallpaperBackground 注释）。源页无开关门
+        // （原口径），压暗走 DimPercent 键 + 明暗罩色（第一百
+        // 零二版口径不变）。文件夹分段同页同根，一并受益。
+        .background {
+            CZFPageWallpaperBackground(
+                image: czfBackgroundImage,
+                dimColor: czfSourceBackgroundDimColor,
+                dimOpacity: czfSourceBackgroundDimOpacity
+            )
         }
         // 3.8.664（F1）：批量底栏——批量模式 + “源”分段时才出现
         //（App 页批量底栏同款挂法与样式：直接挂 NavigationView 上、

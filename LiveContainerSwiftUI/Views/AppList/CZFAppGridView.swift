@@ -1259,6 +1259,35 @@ enum CZFSourceBackground {
     static var hasImage: Bool { store.hasImage }
 }
 
+// 全屏壁纸（第一百零六版，用户 14:56 令「全屏壁纸也没弄好」）：
+// App/源两页共用一份实现。之前两页各把图挂在 ScrollView 的
+// .background 里——ScrollView 的框在导航栏/搜索/分段控件下方，
+// 图的 .ignoresSafeArea() 顶不到那一带：App 页顶部标题/搜索
+// 一带是纯色带、照片从搜索框下才开始；源页照片从页面中部才
+// 露出、上沿一道硬边。改挂页面根（NavigationView）的
+// .background：图的全幅就是整屏，向上沉到状态栏与导航/搜索
+// 区之后（顶栏超薄材质照旧透出模糊影）、向下沉到悬浮底栏
+// 之后，无纯色带、无硬边。不包 ZStack（3.8.413 血泪：会把
+// 大标题/搜索栏/切换行叠到一块），background 不动视图层级。
+// 开关与压暗仍由两页各自在调用点按原口径算好传进来（App 页
+// CZFAppBackgroundEnabled 门 + CZFAppBackgroundDimPercent；
+// 源页无开关门、压暗读同一把 DimPercent），本视图只负责铺。
+struct CZFPageWallpaperBackground: View {
+    let image: UIImage?
+    let dimColor: Color
+    let dimOpacity: Double
+
+    var body: some View {
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .ignoresSafeArea()
+                .overlay(dimColor.opacity(dimOpacity))
+        }
+    }
+}
+
 struct CZFAppBackgroundPicker: UIViewControllerRepresentable {
     var onPick: (UIImage) -> Void
     func makeUIViewController(context: Context) -> UIImagePickerController {
