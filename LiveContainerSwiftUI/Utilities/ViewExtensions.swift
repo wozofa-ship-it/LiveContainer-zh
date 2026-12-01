@@ -94,20 +94,31 @@ extension View {
     // 删掉这份死函数，顶栏口径只剩材质版一处定义。App 启动
     // 里的 UIKit 不透明导航栏外观是真机验证过的兜底，不动。
 
-    // 壁纸页顶栏（3.8.453）：App/源两页顶栏要透出壁纸、且两页一致。
-    // 之前 czfSolidToolbarBackground 用实底 systemBackground，
-    // App 页 .toolbarBackground 没生效、透出深色壁纸变黑，源页
-    // 实底白，两页顶黑白不一。改走超薄材质：背景图带
-    // .ignoresSafeArea() 铺到顶栏区，顶栏透出壁纸的模糊影子，
-    // 两页同款；滚动内容滑到顶栏下只剩模糊影子、不糊成一片。
-    // iOS 15 没有 .toolbarBackground，走默认半透明。
+    // 壁纸页顶栏（3.8.453 立、第一百零九版改定）：App/源两页
+    // 顶栏要透出壁纸、且两页一致。3.8.453 改走超薄材质：背景
+    // 图带 .ignoresSafeArea() 铺到顶栏区，顶栏透出壁纸的模糊
+    // 影子，两页同款。第一百零九版实测推翻材质路线（同构小
+    // App + 结构化测试图像素量测）：材质把头部一带的照片纹
+    // 理彻底糊平——头部区边缘纹理方差 2、内容区 4417，照片
+    // 在顶栏带里等于不存在；真机上就是一道纯色带加搜索框下
+    // 沿的齐整分界（用户 2026-12-01 18:24 截图：App 页 19%
+    // 高度全幅突跳、源页两缘 0–40% 恒为纯色）。图的几何其实
+    // 早已铺满（相位锚点实测 1:1 全幅），坏在材质的冲洗渲染。
+    // 改定：顶栏背景全透明（.toolbarBackground(.hidden)），
+    // 头部区与内容区同为「照片+压暗罩」原样渲染——量测：顶
+    // 带像素与照片首行逐值对齐、头部纹理存活率≈1.0（源页
+    // 1.13、App 页 0.96）、无与头部下沿对齐的突跳、无恒定纯
+    // 色段；工具栏按钮自带玻璃胶囊、标题直接落在照片上。
+    // 挂在 NavigationView 容器或其祖先上的背景会被容器不透
+    // 明背板盖死（106 版实证），本助手只改顶栏背景、不动壁
+    // 纸挂点（107 版定案的内容根）。iOS 15 没有
+    // .toolbarBackground，走默认半透明。
     // @ViewBuilder 不能少（同款 czfSolidToolbarBackground 也带）：
     // if/else 两分支是两种 View 类型，没它报 mismatching types。
     @ViewBuilder
     func czfWallpaperToolbarBackground() -> some View {
         if #available(iOS 16.0, *) {
-            self.toolbarBackground(.visible, for: .navigationBar)
-                .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+            self.toolbarBackground(.hidden, for: .navigationBar)
         } else {
             self
         }
@@ -116,9 +127,10 @@ extension View {
     // 搜索一体（第九十版，用户 18:53 令「改为一体」）：App 页
     // .searchable 默认 placement 把搜索框吊在顶栏下方，是独立
     // 一坨深色块（用户 18:38 截图：「搜索难看死了」）。iOS 17+
-    // 改走 .toolbar placement——搜索框进顶栏本体，与顶栏的
-    // 超薄材质（czfWallpaperToolbarBackground）连成一片，不再
-    // 单独挂一块。只换呈现：绑定的查询串、过滤与结果不变。
+    // 改走 .toolbar placement——搜索框进顶栏本体，与透明顶栏
+    // （czfWallpaperToolbarBackground，第一百零九版改定）连成
+    // 一片，不再单独挂一块。只换呈现：绑定的查询串、过滤与
+    // 结果不变。
     // iOS 15/16 无 .toolbar placement，走默认呈现（登记项）。
     // 源页/模块页各有自己的 .searchable 调用点，不共用本助手，
     // 本版不动。

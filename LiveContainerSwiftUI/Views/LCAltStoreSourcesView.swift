@@ -1952,11 +1952,14 @@ private struct LCSourcesRootView: View, Equatable {
             // 幅盖死、整页纯白（用户 2026-12-01 17:20 实报）；
             // 同构小 App 模拟器复现同症（挂容器外=纯白、挂内容
             // 根=全幅透出顶栏/搜索/分段与屏底）。改挂导航内容
-            // 本体（czfSourcesContent，与标题/材质顶栏同层）：
+            // 本体（czfSourcesContent，与标题/顶栏同层）：
             // 图全幅整屏，沉到状态栏/顶栏/搜索/分段控件与悬浮
-            // 底栏之后，无纯色带、无硬边。源页无开关门（原口
-            // 径），压暗走 DimPercent 键 + 明暗罩色（第一百零
-            // 二版口径不变）。文件夹分段同页同根，一并受益。
+            // 底栏之后，无纯色带、无硬边。第一百零九版：挂点不
+            // 变，顶栏由超薄材质改全透明（材质把头部纹理糊平、
+            // 真机成纯色带+分界，量测见 ViewExtensions）。源页
+            // 无开关门（原口径），压暗走 DimPercent 键 + 明暗
+            // 罩色（第一百零二版口径不变）。文件夹分段同页同
+            // 根，一并受益。
             .background {
                 CZFPageWallpaperBackground(
                     image: czfBackgroundImage,
@@ -1964,11 +1967,13 @@ private struct LCSourcesRootView: View, Equatable {
                     dimOpacity: czfSourceBackgroundDimOpacity
                 )
             }
-            // 顶栏走超薄材质透壁纸（3.8.453）：之前实底
+            // 顶栏透壁纸（3.8.453 立、第一百零九版改定）：之前实底
             // czfSolidToolbarBackground，App 页 .toolbarBackground
             // 没生效透出深色壁纸变黑、源页实底白，两页顶黑白不一。
-            // 改走 czfWallpaperToolbarBackground，壁纸模糊透出、
-            // 两页一致；iOS 15 走默认半透明。
+            // 3.8.453 改走 czfWallpaperToolbarBackground 超薄材质；
+            // 109 版实测材质把头部纹理糊成纯色带，改定顶栏背景全
+            // 透明、照片原样透出（根因与量测见 ViewExtensions 助
+            // 手注释）；两页一致，iOS 15 走默认半透明。
             .czfWallpaperToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

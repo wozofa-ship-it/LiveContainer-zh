@@ -3355,8 +3355,8 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         // （用户 414 截图：App 标题压住图标、搜索栏压住名字，
         // 太丑）。background 不动视图层级，标题/搜索/切换行
         // 原样排布，图只从透明处透出来。图带 .ignoresSafeArea()
-        // 铺到顶栏区，顶栏走超薄材质（czfWallpaperToolbarBackground）
-        // 透出壁纸、两页一致。
+        // 铺到顶栏区，顶栏走 czfWallpaperToolbarBackground（第一百
+        // 零九版改定全透明）透出壁纸、两页一致。
         // 第一百零六版：背景改挂页面根（czfAppBodyA 的
         // NavigationView，见 CZFPageWallpaperBackground）——
         // ScrollView 的框在顶栏下方，图顶不到状态栏/标题/搜索
@@ -3551,17 +3551,19 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 另一 key（lc.tabView.apps，LCTabView:43），不动。
             .navigationTitle("解剖自我 🅥自用版")
             .navigationBarTitleDisplayMode(.inline)
-            // 顶栏走超薄材质透壁纸（3.8.453）：之前实底
+            // 顶栏透壁纸（3.8.453 立、第一百零九版改定）：之前实底
             // czfSolidToolbarBackground，App 页 .toolbarBackground
             // 没生效透出深色壁纸变黑、源页实底白，两页顶黑白不一。
-            // 改走 czfWallpaperToolbarBackground，壁纸模糊透出、
-            // 两页一致；iOS 15 走默认半透明。
+            // 3.8.453 改走 czfWallpaperToolbarBackground 超薄材质；
+            // 109 版实测材质把头部纹理糊成纯色带，改定顶栏背景全
+            // 透明、照片原样透出（根因与量测见 ViewExtensions 助
+            // 手注释）；两页一致，iOS 15 走默认半透明。
             .czfWallpaperToolbarBackground()
             // 导航栏明暗钉版（第一百版）：搜索胶囊在真机上是
             // 纯黑杠——第九十五版把 .toolbarColorScheme 经
             // czfIntegratedSearchable 挂在 body 层（NavigationView
             // 的祖先），偏好进不了导航容器的内容树、被静默
-            // 丢弃。这里与材质顶栏同层、挂在导航内容本体上，
+            // 丢弃。这里与顶栏同层、挂在导航内容本体上，
             // 容器才解析得到，胶囊随页面明暗走（浅底深字/
             // 深底浅字）。只钉外观，搜索绑定与过滤不动。
             .czfPinNavBarColorScheme()
@@ -3571,10 +3573,13 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 整幅盖死、两页纯白（用户 2026-12-01 17:20 实报）；
             // 同构小 App 模拟器复现同症（挂容器外=纯白、挂内容
             // 根=全幅透出顶栏/搜索/分段与屏底）。改挂导航内容
-            // 本体（与标题/材质顶栏同层）：图的全幅仍是整屏，
+            // 本体（与标题/顶栏同层）：图的全幅仍是整屏，
             // 沉到状态栏/顶栏/搜索区与悬浮底栏之后，无纯色带、
-            // 无硬边。第八十九版口径不变：开关关掉传 nil（只
-            // 隐藏不删图），压暗走 DimPercent 键 + 明暗罩色。
+            // 无硬边。第一百零九版：挂点不变，顶栏由超薄材质改
+            // 全透明（材质把头部纹理糊平、真机成纯色带+分界，
+            // 量测见 ViewExtensions）。第八十九版口径不变：开关
+            // 关掉传 nil（只隐藏不删图），压暗走 DimPercent 键
+            // + 明暗罩色。
             .background {
                 CZFPageWallpaperBackground(
                     image: czfBackgroundEnabled ? czfBackgroundImage : nil,
