@@ -27,3 +27,9 @@
 // 普通键值写，写失败最多丢一条痕迹，不影响启动流程本身。
 void CZFClassicTraceAdd(NSString *step);
 void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra);
+
+// 第一百一十二版：宿主侧预热——宿主 UI 进程启动时在后台
+// （CZFPrewarm 队列）先把客进程经典装载段的第一个读走一遍：
+// 建同一共享套件对象、实读 LCCertificatePassword 键，让守护
+// 进程的套件域在用户点开 App 前已激活。实现见 LCSharedUtils.m。
+void CZFPrewarmCertSuiteRead(void);

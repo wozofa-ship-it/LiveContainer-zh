@@ -515,6 +515,27 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 }
 @end
 
+#pragma mark - 第一百一十二版：证书套件读预热
+
+// v110 刷盘后的第一份可信打点（用户 2026-12-01 21:32 实测，
+// 涂料配色经典启动）确证：客进程死点落在 invokeAppMain 的
+// enter 之后、afterWait 之前，窗口里第一个动作就是
+// certificatePassword 读共享套件 LCCertificatePassword。
+// LiveContainerMain 里只建了套件对象、没读过任何键（经典路
+// selectedApp 在场时 do-while 提前 break，扩展启动那几行套件
+// 读根本轮不到），所以那是本进程对套件域的首次按键读——本机
+// 容器身份损坏（宿主改过包名、双份 LC 并存、containerURL 实
+// 测为空）时，守护进程对这个域的惰性激活可能久不回话，进程
+// 被看门狗无声杀掉；「第二次点能开」与第一次尝试把守护进程
+// 问热了吻合。本函数让宿主 UI 进程在启动时（CZFPrewarm 后台
+// 队列）先把同一条路走一遍：经同一个 certificatePassword 入
+// 口建同一套件对象、实读同一键。幂等、结果丢弃、失败静默——
+// 预热不成最多退回客侧原状；客侧另有 LCBootstrap 的限时兜底
+// （CZFClassicCertificatePasswordBounded）接着。
+void CZFPrewarmCertSuiteRead(void) {
+    [LCSharedUtils certificatePassword];
+}
+
 #pragma mark - 第一百零五版：经典启动装载段打点
 
 // 打点只在经典路新进程里活：宿主交接时立的待确认标记不在场

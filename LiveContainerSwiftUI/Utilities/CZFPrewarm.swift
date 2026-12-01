@@ -18,6 +18,13 @@
 //  中即近乎空转），且失败静默降级——预热不成最多退回客侧
 //  原来的冷算，绝不让预热拖慢或卡住宿主。
 //
+//  第一百一十二版追加第三件：证书套件读预热。v110 刷盘后的
+//  可信打点确证客进程死在 invokeAppMain 的第一个读——共享
+//  套件 LCCertificatePassword 的本进程首次按键读（详见
+//  LCSharedUtils.m 的 CZFPrewarmCertSuiteRead 注释）。宿主启
+//  动时先在后台把同一条路走一遍，让守护进程的套件域提前
+//  激活；同样幂等、失败静默。
+//
 
 import Foundation
 
@@ -40,6 +47,7 @@ enum CZFPrewarm {
         queue.async {
             CZFPrewarmSymbolOffsetCache()
             CZFPrewarmKeychainAccess()
+            CZFPrewarmCertSuiteRead()
             lock.lock()
             inFlight = false
             lock.unlock()

@@ -427,6 +427,47 @@ static NSURL *CZFClassicContainerURLBounded(NSString *groupID, BOOL *outTimedOut
     return result;
 }
 
+// 第一百一十二版：证书密码读的经典路限时版。v110 刷盘后的
+// 第一份可信打点（用户 2026-12-01 21:32，涂料配色）确证死点
+// 在 enter→afterWait 窗口内，窗口第一个动作就是
+// LCSharedUtils.certificatePassword——读 App Group 共享套件
+// 的 LCCertificatePassword、无则回退标准域。LiveContainerMain
+// 里只建了套件对象、没读过任何键（经典路 selectedApp 在场时
+// do-while 提前 break，扩展启动那几行套件读轮不到），这是本
+// 进程对套件域的首次按键读；本机容器身份损坏（改包名、双份
+// 并存、containerURL 为空）时守护进程对该域的惰性激活可能久
+// 不回话，进程被看门狗无声杀掉（第二次点能开＝第一次把守护
+// 进程问热了；宿主侧另有 CZFPrewarmCertSuiteRead 预热同一条
+// 路）。仅经典路（待确认标记在场）走限时：3 秒没回按「读不
+// 到密码」处理。合法性已逐路核过：本进程内该值的消费者只有
+// 打点 extra（cert=0/1）与下方 JIT 门，两处都只看 nil 与否，
+// 超时 nil 与「本来就没这个键」的 nil 输入完全一致、下游逐
+// 路相同（无证书装机每次经典启动都走这条路）；签名在宿主侧
+// 用宿主自己的读完成，不经此函数。多任务路（标记不在场）
+// 保持原调用，一字不变。
+static NSString *CZFClassicCertificatePasswordBounded(BOOL *outTimedOut) {
+    if (outTimedOut) {
+        *outTimedOut = NO;
+    }
+    if (![lcUserDefaults dictionaryForKey:@"CZFPendingClassicLaunch"]) {
+        return LCSharedUtils.certificatePassword;
+    }
+    __block NSString *result = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        result = LCSharedUtils.certificatePassword;
+        dispatch_semaphore_signal(sem);
+    });
+    long timedOut = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
+    if (timedOut != 0) {
+        if (outTimedOut) {
+            *outTimedOut = YES;
+        }
+        return nil;
+    }
+    return result;
+}
+
 static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
     NSString *appError = nil;
     // 第一百零五版：装载段打点（仅经典路写，机制见 LCSharedUtils
@@ -441,20 +482,37 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 共享回退、客有没有 doUseLCBundleId、容器几个、有没有
     // 书签），下次失败记录能把死点夹到一小段。仍是只写时间
     // 戳，不改本函数任何时序、条件与返回值。
-    BOOL czfHasCert = LCSharedUtils.certificatePassword != nil;
+    // 第一百一十二版：窗口内第一个读（证书密码，共享套件）
+    // 前后再切两刀，配合限时兜底的 certReadTimeout 步——下次
+    // 失败记录停在 beforeCertRead 之后、afterCertRead 之前即
+    // 坐实死在这个读上；出现 certReadTimeout 则是兜底拦下了
+    // 它、进程已按读不到密码的既有路继续走。取数走限时版，
+    // 本处与下方 JIT 门共用这一次结果（原为两处各读一次；
+    // 中间只隔一个标准域布尔读、无人写这个键，取值等价）。
+    CZFClassicTraceAdd(@"beforeCertRead");
+    BOOL czfCertReadTimedOut = NO;
+    NSString *czfCertPassword = CZFClassicCertificatePasswordBounded(&czfCertReadTimedOut);
+    if (czfCertReadTimedOut) {
+        CZFClassicTraceAdd(@"certReadTimeout");
+    }
+    CZFClassicTraceAdd(@"afterCertRead");
+    BOOL czfHasCert = czfCertPassword != nil;
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
         sleep(100);
     }
     // 第一百一十版：enter→afterJITGate 窗口内再切一刀。
-    // afterWait 之前只有两件读：证书密码（共享套件+标准域，
-    // 套件与 appGroupID 均已在 LiveContainerMain 里建好/算好，
-    // 这里是已加载域的缓存读）与等调试器开关（标准域读）；
+    // afterWait 之前只有两件读：证书密码（共享套件+标准域；
+    // 第一百一十二版更正：套件与 appGroupID 虽已在
+    // LiveContainerMain 里建好/算好，但经典路进本函数前没有
+    // 任何先行读键，这是本进程对套件域的首次按键读、不是
+    // 缓存读，详见上方 CZFClassicCertificatePasswordBounded
+    // 注释）与等调试器开关（标准域读）；
     // 之后是 JIT 门本身（无证书才进，checkJITEnabled 是
     // access+csops 纯系统调用、循环上界约 1.1 秒且失败走
     // 优雅报错返回）。配合 LCSharedUtils 的打点刷盘修复，
     // 下次失败记录停在哪一刀即确证死点在哪一段。
     CZFClassicTraceAdd(@"afterWait");
-    if (!LCSharedUtils.certificatePassword && !isSideStore && !isLiveProcess) {
+    if (!czfCertPassword && !isSideStore && !isLiveProcess) {
         // First of all, let's check if we have JIT
         for (int i = 0; i < 10 && !checkJITEnabled(); i++) {
             usleep(1000*100);
