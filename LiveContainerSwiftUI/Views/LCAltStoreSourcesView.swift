@@ -1314,6 +1314,24 @@ struct LCSourcesView: View {
     // 背后，不包 ZStack，不动 NavigationView 排布）。
     @AppStorage(CZFSourceBackground.versionKey) private var czfBackgroundVersion = 0
     @State private var czfBackgroundImage: UIImage? = nil
+    // 第一百零二版：源页背景压暗与 App 页同口径——原来写死
+    // Color.black.opacity(0.12)（第八十九版登记未动），用户
+    // 点单优化源页后正式改：读同一把 CZFAppBackgroundDimPercent
+    // （默认 12 = 原写死值），罩色跟随明暗（浅色白罩、深色黑
+    // 罩），与 LCAppListView 的 czfBackgroundDimColor /
+    // czfBackgroundDimOpacity 同款拆法（百分比先钳 0–100 再
+    // 换算，别在一行里堆复合表达式——v83 的 CI 超时教训）。
+    // 源页自己的图（CZFSourceBackground）不动，只换压暗口径：
+    // 用户在 App 页调压暗，源页跟着走。
+    @AppStorage("CZFAppBackgroundDimPercent") private var czfSourceBackgroundDimPercent = 12
+    @Environment(\.colorScheme) private var czfSourceColorScheme
+    private var czfSourceBackgroundDimColor: Color {
+        czfSourceColorScheme == .dark ? Color.black : Color.white
+    }
+    private var czfSourceBackgroundDimOpacity: Double {
+        let clamped = min(100, max(0, czfSourceBackgroundDimPercent))
+        return Double(clamped) / 100.0
+    }
     
     // body 拆分（3.8.423，422 构建红字）：body 太大编译器
     // 算不过来（unable to type-check in reasonable time）。
@@ -1643,8 +1661,14 @@ struct LCSourcesView: View {
                     // 源页顶部留白（3.8.426，8→12）：第一组图标
                     // 顶着导航栏/搜索栏，8 不够，第一行图标还
                     // 是露不全。加到 12，第一组离顶栏远一点。
+                    // 底部留白（第一百零二版，100→150）：用户
+                    // 09:41 截图实报最后一行图标的名字仍被悬浮
+                    // 底栏压住——底栏胶囊上沿离屏底约 83pt，
+                    // 100 只剩十几 pt 余量、机型/字号一变就压；
+                    // 加到 150，滑到底最后一行连名字完整露在
+                    // 底栏上方。
                     .padding(.top, 12)
-                    .padding(.bottom, 100)
+                    .padding(.bottom, 150)
                 }
                 // 3.8.686（F3）：下拉刷新全部源——与 App 页同款
                 // （LCAppListView :2705-2708）；复用已有的
@@ -1663,7 +1687,7 @@ struct LCSourcesView: View {
                             .resizable()
                             .scaledToFill()
                             .ignoresSafeArea()
-                            .overlay(Color.black.opacity(0.12))
+                            .overlay(czfSourceBackgroundDimColor.opacity(czfSourceBackgroundDimOpacity))
                     }
                 }
                 .onAppear {

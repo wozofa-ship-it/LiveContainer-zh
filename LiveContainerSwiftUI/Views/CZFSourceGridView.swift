@@ -819,17 +819,23 @@ struct CZFSourceAppGridCell: View {
             }
             .aspectRatio(1, contentMode: .fit)
             Text(app.name)
-                // 名字（3.8.421，建议第 3、4 条）：长名字自动缩小
-                // （minimumScaleFactor 0.7），最多显示两行，超长
-                // 仍截断加省略号（.lineLimit(2)）；白晕影加粗
-                // （opacity 0.85→0.95、radius 3→4），黑字压在
-                // 黑佛像上也能读；深色模式用黑晕影（设置 #37）。
-                // 与 App 格子同款。
+                // 名字（3.8.421，建议第 3、4 条）：原两行口径——
+                // 长名字自动缩小（minimumScaleFactor 0.7）、最多
+                // 两行、超长截断加省略号；白晕影加粗（opacity
+                // 0.85→0.95、radius 3→4），黑字压在黑佛像上也
+                // 能读；深色模式用黑晕影（设置 #37）。
+                // 第一百零二版：用户 09:41 截图实报英文名在格子
+                // 里断词折行（LiveContai/ner、SideInstall/er、
+                // IPALocaliz/er、PancakeSt/ore）很难看——改单
+                // 行：放不下尾部省略，绝不断词折行；缩字号
+                // （minimumScaleFactor）一并去掉，免得先缩后截
+                // 口径含糊；名字行高随单行由 34 收回 18。晕影
+                // 不动。
                 .font(.footnote)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+                .truncationMode(.tail)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .top)
+                .frame(maxWidth: .infinity, minHeight: 18, alignment: .top)
                 .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
         }
         // 去阴影（3.8.418）：格子上的 AppBannerBG 卡片底撤掉——
