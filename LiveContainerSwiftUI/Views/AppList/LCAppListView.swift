@@ -150,7 +150,28 @@ private struct CZFRunningFilterWatcher: View {
     }
 }
 
-struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
+// 第一百零七版（问题二）：下载掉帧隔离壳——与源页 LCSourcesView
+// 同病同治：原 LCAppListView 直接 @EnvironmentObject 订阅共享
+// DownloadHelper，本页对 helper 的使用全在安装流程的异步函数里
+// （body 不读任何进度值），但订阅是整页级的——任何一路下载的
+// 进度发布（约 4 次/秒）都会让本页整页 body 跟着重算。本壳订阅
+// 后把同一 helper 以普通 let 传进根视图，根视图 Equatable 只认
+// helper 身份，进度发布不再触发整页重算；安装进度弹窗仍由
+// LCTabView 上的 downloadAlert 与 helper 本人驱动，一字未动。
+struct LCAppListView : View {
+    @EnvironmentObject var downloadHelper: DownloadHelper
+    var body: some View {
+        LCAppListRootView(downloadHelper: downloadHelper)
+            .equatable()
+    }
+}
+
+private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate, Equatable {
+    // 普通 let：不订阅；安装流程的异步函数照旧调同一实例。
+    let downloadHelper: DownloadHelper
+    static func == (lhs: LCAppListRootView, rhs: LCAppListRootView) -> Bool {
+        lhs.downloadHelper === rhs.downloadHelper
+    }
     @State var didAppear = false
     // ipa choosing stuff
     @State var choosingIPA = false
@@ -225,7 +246,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State var webViewURL : URL = URL(string: "about:blank")!
     @StateObject private var webViewUrlInput = InputHelper()
     
-    @EnvironmentObject var downloadHelper: DownloadHelper
+    // 第一百零七版（问题二）：downloadHelper 改由 LCAppListView 壳
+    // 以 let 传入（见上方壳注释），此处不再 @EnvironmentObject 订阅。
     @StateObject private var installUrlInput = InputHelper()
     // 3.8.722（F-2）：剪贴板 IPA 直链横条——当前要提示的链接（nil
     // = 不显示）；上次提示过的链接（同一链接不反复弹）；读不到
@@ -2866,7 +2888,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         return URL(string: "https://www.baidu.com/s?wd=" + encoded)
     }
 
-    init() {
+    // 第一百零七版（问题二）：helper 由壳以参数传入——本视图有
+    // 显式 init 时成员初始化器不合成，参数并进这里，原初始化
+    // 一字不动。
+    init(downloadHelper: DownloadHelper) {
+        self.downloadHelper = downloadHelper
         _installOptions = State(initialValue: [])
     }
     
@@ -3337,6 +3363,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         // 一带，那一带只剩纯色带、照片从搜索框下才开始（用户
         // 14:56 截图）。此处不再挂图，开关门与压暗在根部挂点
         // 按原口径（第八十九版）算好传进共用实现。
+        // 第一百零七版订正：106 版挂点在 NavigationView 本体
+        // （容器外）真机被容器不透明底整幅盖死、两页纯白；
+        // 挂点已挪到 czfAppBodyA 的导航内容本体上（见那里的
+        // .background），此处依旧不挂图。
         // 切换行已收进设置（3.8.419，建议第 3 条）：原来钉在顶部的
         // “恢复原生 / 网格设置”行删掉，模式开关收到网格设置
         // sheet 里（CZFAppGridSettingsView 的显示模式），网格设置
@@ -3535,19 +3565,24 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             // 容器才解析得到，胶囊随页面明暗走（浅底深字/
             // 深底浅字）。只钉外观，搜索绑定与过滤不动。
             .czfPinNavBarColorScheme()
+            // 全屏壁纸（第一百零六版挂页面根、第一百零七版改挂
+            // 内容根）：106 版把 .background 挂在 NavigationView
+            // 本体（右括号外）——真机上导航容器的不透明底把图
+            // 整幅盖死、两页纯白（用户 2026-12-01 17:20 实报）；
+            // 同构小 App 模拟器复现同症（挂容器外=纯白、挂内容
+            // 根=全幅透出顶栏/搜索/分段与屏底）。改挂导航内容
+            // 本体（与标题/材质顶栏同层）：图的全幅仍是整屏，
+            // 沉到状态栏/顶栏/搜索区与悬浮底栏之后，无纯色带、
+            // 无硬边。第八十九版口径不变：开关关掉传 nil（只
+            // 隐藏不删图），压暗走 DimPercent 键 + 明暗罩色。
+            .background {
+                CZFPageWallpaperBackground(
+                    image: czfBackgroundEnabled ? czfBackgroundImage : nil,
+                    dimColor: czfBackgroundDimColor,
+                    dimOpacity: czfBackgroundDimOpacity
+                )
+            }
             .toolbar { appListToolbar }
-        }
-        // 全屏壁纸（第一百零六版）：挂页面根——图全幅整屏，
-        // 沉到状态栏/顶栏/搜索区与悬浮底栏之后，无纯色带、
-        // 无硬边（详见 CZFPageWallpaperBackground 注释）。
-        // 第八十九版口径不变：开关关掉传 nil（只隐藏不删图），
-        // 压暗走 DimPercent 键 + 明暗罩色。
-        .background {
-            CZFPageWallpaperBackground(
-                image: czfBackgroundEnabled ? czfBackgroundImage : nil,
-                dimColor: czfBackgroundDimColor,
-                dimOpacity: czfBackgroundDimOpacity
-            )
         }
         // 新4（3.8.277）：批量操作底栏——多选模式时才出现。备份/
         // 隐藏直接跑；删除先弹一次确认（删 App / 删 App 及其数据

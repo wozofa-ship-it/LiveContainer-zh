@@ -1123,7 +1123,32 @@ struct CZFUpdatableAppsSheet: View {
     }
 }
 
+// 第一百零七版（问题二）：下载掉帧隔离壳——原 LCSourcesView 直接
+// 用 @EnvironmentObject 订阅共享 DownloadHelper，下载进度每发布
+// 一次（LCDownloadView 节流后仍约 4 次/秒、每次连发 5 个
+// @Published），整页 body（全部源组 + 全部行/格子）就跟着重算
+// 一遍，下载中切换/滑动明显掉帧（用户 2026-12-01 16:59 实报）。
+// 本壳只负责订阅并把同一 helper 以普通 let 传进根视图；根视图
+// Equatable 只认 helper 身份，进度发布不再触发整页重算。整页里
+// 真正读进度的只有 TwoYi 小卡片，它改为自己订阅（见
+// CZFTwoYiSection）。下载逻辑、helper 本体、LCTabView 的注入
+// 一字未动；根视图内部的 @State/@EnvironmentObject（sharedModel
+// 等）照旧各自订阅，页面数据刷新不受影响。
 struct LCSourcesView: View {
+    @EnvironmentObject private var downloadHelper: DownloadHelper
+    var body: some View {
+        LCSourcesRootView(downloadHelper: downloadHelper)
+            .equatable()
+    }
+}
+
+private struct LCSourcesRootView: View, Equatable {
+    // 普通 let：不订阅进度发布；动作函数（下载/取消/读 cancelled）
+    // 照旧调同一实例，与原来 @EnvironmentObject 拿到的是同一个。
+    let downloadHelper: DownloadHelper
+    static func == (lhs: LCSourcesRootView, rhs: LCSourcesRootView) -> Bool {
+        lhs.downloadHelper === rhs.downloadHelper
+    }
     @StateObject private var viewModel = AltStoreSourcesViewModel()
     @State private var errorMessage: String?
     // 3.8.720（F-2）：手动刷新汇总的待重试源——alert 的“重试失败
@@ -1262,9 +1287,10 @@ struct LCSourcesView: View {
     
     @EnvironmentObject private var sharedModel : SharedModel
     // S-7：存文件下载走共享 DownloadHelper（Tab 级注入，与安装
-    // 下载同一套，进度弹窗/取消/续传全复用；LCSourcesView 只在
-    // LCTabView:29 实例化，Tab 级 environmentObject 一定在）。
-    @EnvironmentObject private var downloadHelper: DownloadHelper
+    // 下载同一套，进度弹窗/取消/续传全复用）。第一百零七版起
+    // helper 由 LCSourcesView 壳以 let 传入（见文件内壳注释），
+    // 不再在本视图 @EnvironmentObject 订阅——本视图对 helper 只
+    // 有动作调用与 TwoYi 卡片的入参组装，不直接读进度值。
     // S-7：存文件下载同名覆盖确认——目标已存在时先问用户，
     // 确认才下载覆盖；取消则不下载。
     @State private var czfDownloadOverwritePending: (url: URL, destURL: URL)?
@@ -1491,8 +1517,12 @@ struct LCSourcesView: View {
                                 // 节、无 UUID 前缀，显示名就是 lastPathComponent 原样。
                                 // 3.8.714（F-2）：认有效下载地址的文件名——API 查到
                                 // 新版后排队名是新包名，静态地址的名就认不上了。
-                                isQueued: downloadHelper.czfQueuedDownloads.contains(czfTwoYiEffectiveDownloadURL.lastPathComponent),
-                                downloadProgress: downloadHelper.downloadProgress,
+                                // 第一百零七版（问题二）：排队/进度改由卡片自己
+                                // 订阅 helper 现算（入参只传 helper 本人与排队
+                                // 文件名）——原来在本页 body 里读这两个值，等于
+                                // 整页订阅进度发布、每次发布整页重算（掉帧根源）。
+                                downloadHelper: downloadHelper,
+                                queuedFileName: czfTwoYiEffectiveDownloadURL.lastPathComponent,
                                 // 3.8.672（F-1）：下载排队——TwoYi 按钮只在
                                 // 自己下载时禁用，别路下载中也能点、点下去
                                 // 进排队（:2144 守门已删，按钮再拦就白改了）；
@@ -1690,6 +1720,9 @@ struct LCSourcesView: View {
                 // 一带，照片从页面中部才露出、上沿一道硬边
                 // （用户 14:56 截图）。此处不再挂图，压暗在根部
                 // 挂点按原口径（第一百零二版）算好传进共用实现。
+                // 第一百零七版订正：挂点是 czfSourcesBodyA 里
+                // 的导航内容本体（czfSourcesContent），不是
+                // NavigationView 本体（后者真机整幅盖死）。
                 .onAppear {
                     czfBackgroundImage = CZFSourceBackground.loadImage()
                 }
@@ -1913,6 +1946,24 @@ struct LCSourcesView: View {
             // 下面透出来，顶部干净。
             .navigationTitle("lc.tabView.sources".loc)
             .navigationBarTitleDisplayMode(.inline)
+            // 全屏壁纸（第一百零六版挂页面根、第一百零七版改挂
+            // 内容根）：106 版把 .background 挂在 NavigationView
+            // 本体（容器外）——真机上导航容器的不透明底把图整
+            // 幅盖死、整页纯白（用户 2026-12-01 17:20 实报）；
+            // 同构小 App 模拟器复现同症（挂容器外=纯白、挂内容
+            // 根=全幅透出顶栏/搜索/分段与屏底）。改挂导航内容
+            // 本体（czfSourcesContent，与标题/材质顶栏同层）：
+            // 图全幅整屏，沉到状态栏/顶栏/搜索/分段控件与悬浮
+            // 底栏之后，无纯色带、无硬边。源页无开关门（原口
+            // 径），压暗走 DimPercent 键 + 明暗罩色（第一百零
+            // 二版口径不变）。文件夹分段同页同根，一并受益。
+            .background {
+                CZFPageWallpaperBackground(
+                    image: czfBackgroundImage,
+                    dimColor: czfSourceBackgroundDimColor,
+                    dimOpacity: czfSourceBackgroundDimOpacity
+                )
+            }
             // 顶栏走超薄材质透壁纸（3.8.453）：之前实底
             // czfSolidToolbarBackground，App 页 .toolbarBackground
             // 没生效透出深色壁纸变黑、源页实底白，两页顶黑白不一。
@@ -1983,19 +2034,9 @@ struct LCSourcesView: View {
                 }
             }
         }
-        // 全屏壁纸（第一百零六版）：挂页面根——图全幅整屏，
-        // 沉到状态栏/顶栏/搜索/分段控件与悬浮底栏之后，头部
-        // 与下方分组、网格成一个整体，无纯色带、无硬边（详见
-        // CZFPageWallpaperBackground 注释）。源页无开关门
-        // （原口径），压暗走 DimPercent 键 + 明暗罩色（第一百
-        // 零二版口径不变）。文件夹分段同页同根，一并受益。
-        .background {
-            CZFPageWallpaperBackground(
-                image: czfBackgroundImage,
-                dimColor: czfSourceBackgroundDimColor,
-                dimOpacity: czfSourceBackgroundDimOpacity
-            )
-        }
+        // 全屏壁纸的挂点在上方导航内容本体上（第一百零七版，
+        // 见 .navigationTitle 处注释）——此处不再挂图：106 版
+        // 挂在本行这个位置（NavigationView 本体）真机整幅盖死。
         // 3.8.664（F1）：批量底栏——批量模式 + “源”分段时才出现
         //（App 页批量底栏同款挂法与样式：直接挂 NavigationView 上、
         // 浅灰实底）；只放已选数 + 全选/取消全选 + 取消，安装仍在
@@ -3704,8 +3745,19 @@ struct CZFSourceAppListView: View {
 private struct CZFTwoYiSection: View {
     var installed: Bool
     var isDownloading: Bool
-    var isQueued: Bool
-    var downloadProgress: Float
+    // 第一百零七版（问题二）：排队态与进度改由本卡片自己订阅
+    // helper 现算——原来两个值由源页 body 读出后入参传入，源页
+    // 因此整页订阅进度发布。现在只有这张小卡片随进度重画，
+    // 源页其余部分不再被进度带着重算。判据与原来一字相同：
+    // isQueued = 名册含排队文件名；downloadProgress 直读。
+    @ObservedObject var downloadHelper: DownloadHelper
+    var queuedFileName: String
+    private var isQueued: Bool {
+        downloadHelper.czfQueuedDownloads.contains(queuedFileName)
+    }
+    private var downloadProgress: Float {
+        downloadHelper.downloadProgress
+    }
     var installDisabled: Bool
     var onInstall: () -> Void
     var onRemove: () -> Void
@@ -4093,6 +4145,9 @@ struct LCSourceAppBanner: View {
     }
     
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
+    // 第一百零七版（问题一）：「显示 App 版本号」开关——标准库，
+    // 与 App 页网格/列表同一把钥匙（CZFShowAppVersion，缺省 true）。
+    @AppStorage("CZFShowAppVersion") private var czfShowAppVersion = true
     @Environment(\.colorScheme) var colorScheme
     @State private var showDetail = false
     @State private var copiedCardURL = false
@@ -4168,6 +4223,15 @@ struct LCSourceAppBanner: View {
     
     private var metadataText: String {
         guard let latest = app.latestVersion else {
+            return app.bundleIdentifier
+        }
+        // 第一百零七版（问题一）：版本号段归「显示 App 版本号」
+        // 开关（CZFShowAppVersion，与 App 页网格副行/列表横幅同一
+        // 把钥匙）管辖——此前源行不在管辖内，用户关了开关这行彩色
+        // 版本字照旧显示（用户 2026-12-01 16:59 点名「红字部分」）。
+        // 关时只剩 Bundle ID；开时与原来一字相同。只改拼串，不碰
+        // latestVersion 的任何比较/更新逻辑。
+        guard czfShowAppVersion else {
             return app.bundleIdentifier
         }
         if let build = latest.buildVersion, !build.isEmpty {

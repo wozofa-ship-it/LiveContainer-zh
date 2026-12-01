@@ -1044,6 +1044,20 @@ struct LCTweaksView: View {
                 .background(Color(.systemBackground))
             }
             .navigationTitle("lc.tabView.tweaks".loc)
+            // 第一百零七版：补标题显示模式 .inline——本页是四个
+            // Tab 页里唯一漏设的（设置页第一百零三版同病已修、
+            // 用户真机确认）：不设时导航容器按大标题模式预留
+            // 约 52pt 的标题行高、标题本身又不渲染成分段条上方
+            // 一大截死空白。用户 2026-12-01 17:23 截图量过：
+            // 分段条顶在 177pt（平灰空白从屏顶连到 168pt），
+            // 同构小 App 模拟器复现同数（无 .inline 时分段条顶
+            // 181pt、补后 129pt，整整差 52pt）；104 版的 Form
+            // 回顶在无 .inline 时被这截预留抵消（模拟器四变体
+            // 实测：无 .inline 时回顶前后卡片位置不变、补
+            // .inline 后回顶再把卡片拨正约 35pt），两处叠加
+            // 才是真机进页位置的全貌。本行只动标题显示模式，
+            // 分段控件、插层与 VPN 逻辑一字未动。
+            .navigationBarTitleDisplayMode(.inline)
         }
         .navigationViewStyle(StackNavigationViewStyle())
         // R-1：App 页盾牌菜单“前往 VPN 设置”切过来时，若当前
