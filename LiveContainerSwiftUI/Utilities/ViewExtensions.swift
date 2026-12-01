@@ -22,18 +22,43 @@ struct SafariView: UIViewControllerRepresentable {
     }
 }
 
-// 搜索一体·工具栏外观钉版（第九十五版）：见下面
-// czfIntegratedSearchable 的注释——把导航栏外观显式钉到
-// 页面当前明暗，系统搜索胶囊才随页面走透亮玻璃，而不是
-// 被系统按栏区自动解析成深色。需要读 @Environment 明暗，
-// 故走 ViewModifier 而不是纯函数链。
+// 搜索一体（第九十版）：只负责 .searchable 本体。
+// 第一百版拆分：第九十五版曾在这里顺手钉
+// .toolbarColorScheme，想把搜索胶囊的外观拉回页面明暗——
+// 真机证明零效果。机制查清（见下面 czfIntegratedSearchable
+// 的注释）：toolbarColorScheme 是工具栏偏好，导航容器只从
+// 自己内容子树里解析；本 modifier 经 body 挂在
+// NavigationView 的祖先上，偏好根本进不了容器的内容树，
+// 被静默丢弃。钉版已移进导航栏内部（CZFNavBarColorSchemePin
+// + czfPinNavBarColorScheme，挂在 App 页导航内容上，与同页
+// 已证实生效的 .navigationTitle / .toolbarBackground 同层）。
+// 这里只留 searchable：它走的是层级扫描安装搜索控制器的
+// 通道，从祖先层挂也能装上——这正是第九十五版「搜索能用、
+// 钉版无效」的原因。
 @available(iOS 17.0, *)
 struct CZFToolbarSearchableModifier: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
     let text: Binding<String>
     func body(content: Content) -> some View {
         content
             .searchable(text: text, placement: .toolbar)
+    }
+}
+
+// 导航栏外观钉版（第一百版）：把导航栏的明暗显式钉到页面
+// 当前 colorScheme，工具栏 placement 的搜索胶囊随之取同款
+// 玻璃（浅色时浅底深字、深色时深底浅字），不再被系统按栏区
+// 自动解析成深色。必须挂在导航容器内部的内容上才会被容器
+// 解析（第九十五版挂在 NavigationView 外面，被静默丢弃）。
+// 需要读 @Environment 明暗，故走 ViewModifier。
+// toolbarColorScheme 是 iOS 16+ API、部署目标 15.0——struct
+// 必须带 @available 标注（调用点 czfPinNavBarColorScheme 已
+// 做 #available 分流），不带标注直接编译红字（第一百版首编
+// 实栽，同 3.8.317 presentationDetents 的教训）。
+@available(iOS 16.0, *)
+struct CZFNavBarColorSchemePinModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    func body(content: Content) -> some View {
+        content
             .toolbarColorScheme(colorScheme == .dark ? .dark : .light, for: .navigationBar)
     }
 }
@@ -97,26 +122,42 @@ extension View {
     // iOS 15/16 无 .toolbar placement，走默认呈现（登记项）。
     // 源页/模块页各有自己的 .searchable 调用点，不共用本助手，
     // 本版不动。
-    // 第九十五版：真机（iOS 27）上搜索框仍是实心黑色大胶囊
-    //（用户 22:46 截图：「哪里好」「没好」）。成因核查：全仓
-    // 没有任何给搜索框着色的代码（UISearchBar 外观代理、
-    // barStyle、toolbarColorScheme、searchField 逐项 grep
-    // 零命中），搜索框底色完全由系统按导航栏外观解析——
-    // 同一张截图里状态栏是白字、搜索占位符是浅色，而内容
-    // 区与底栏都是浅色，证明系统把「导航栏区域」单独解析
-    // 成了深色（本页顶栏走超薄材质透壁纸，栏区自动解析取
-    // 深），工具栏 placement 的搜索胶囊跟着取了深色玻璃，
-    // 与同栏的浅色玻璃按钮不是一套。修法：经
-    // CZFToolbarSearchableModifier 把导航栏外观显式钉到
-    // 页面当前明暗（toolbarColorScheme），搜索胶囊回到与
-    // 工具栏同款的透亮玻璃、随明暗走；绑定/过滤/结果与
-    // iOS 15/16 回落分支一字不动。
+    // 第九十五版曾在 CZFToolbarSearchableModifier 里钉
+    // .toolbarColorScheme 想纠正胶囊外观，真机（2026-12-01
+    // 08:11 截图）证明没盖住：角标修复同图已生效，搜索框
+    // 仍是纯黑杠。第一百版查清机制（代码证据）：本助手经
+    // LCAppListView.body 挂在 czfAppBodyB 上，而 NavigationView
+    // 在 czfAppBodyA 内部——searchable 与 toolbarColorScheme
+    // 都挂在导航容器的祖先上。searchable 走层级扫描安装搜索
+    // 控制器的通道，从祖先挂照样装得上（所以搜索一直能用）；
+    // toolbarColorScheme 是工具栏偏好，偏好只自下而上流、
+    // 由导航容器从内容子树解析，挂在容器祖先上永远进不了
+    // 内容树，被静默丢弃——同页 .navigationTitle、
+    // .toolbarBackground（超薄材质）、.toolbar 全部挂在导航
+    // 内容 czfAppScrollContent 上且真机全生效，独第九十五版
+    // 这枚钉挂错了层。修法：钉版拆出、移进导航栏内部
+    //（czfPinNavBarColorScheme，App 页挂在 czfAppScrollContent
+    // 上，与材质顶栏同层）；本助手只留 searchable 本体，
+    // 绑定/过滤/结果与 iOS 15/16 回落分支一字不动。
     @ViewBuilder
     func czfIntegratedSearchable(text: Binding<String>) -> some View {
         if #available(iOS 17.0, *) {
             self.modifier(CZFToolbarSearchableModifier(text: text))
         } else {
             self.searchable(text: text)
+        }
+    }
+
+    // 导航栏明暗钉版（第一百版）：见 CZFNavBarColorSchemePin
+    // 的注释——必须挂在导航容器内部的内容上。toolbarColorScheme
+    // 是 iOS 16+ API；iOS 15 的搜索走默认 placement、不在
+    // 工具栏里，无需钉版，原样返回。
+    @ViewBuilder
+    func czfPinNavBarColorScheme() -> some View {
+        if #available(iOS 16.0, *) {
+            self.modifier(CZFNavBarColorSchemePinModifier())
+        } else {
+            self
         }
     }
 

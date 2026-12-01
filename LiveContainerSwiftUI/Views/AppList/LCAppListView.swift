@@ -3533,6 +3533,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             // 改走 czfWallpaperToolbarBackground，壁纸模糊透出、
             // 两页一致；iOS 15 走默认半透明。
             .czfWallpaperToolbarBackground()
+            // 导航栏明暗钉版（第一百版）：搜索胶囊在真机上是
+            // 纯黑杠——第九十五版把 .toolbarColorScheme 经
+            // czfIntegratedSearchable 挂在 body 层（NavigationView
+            // 的祖先），偏好进不了导航容器的内容树、被静默
+            // 丢弃。这里与材质顶栏同层、挂在导航内容本体上，
+            // 容器才解析得到，胶囊随页面明暗走（浅底深字/
+            // 深底浅字）。只钉外观，搜索绑定与过滤不动。
+            .czfPinNavBarColorScheme()
             .toolbar { appListToolbar }
         }
         // 新4（3.8.277）：批量操作底栏——多选模式时才出现。备份/
