@@ -396,6 +396,37 @@ NSString *LCRunGuestExtensionWithArgs(NSDictionary *request, int argc, char *arg
     return nil;
 }
 
+// 第一百零八版：共享回退里 containerURL 的经典路限时版。段内
+// 唯一对 containermanagerd 的同步调用——本机容器身份是坏的
+// （改过宿主包名、双份 LC 并存，containerURL 实测为空），守护
+// 进程冷态/身份混乱时这一下耗时不可控。仅经典路（待确认标记
+// 在场）走限时：3 秒没回就按「拿不到容器」处理，与今天返回
+// nil 的后续完全一致（guestAppInfo 仍为空、走同一个找不到
+// App 包的报错返回），把无声被看门狗杀换成有记录的报错。
+// 多任务路（LiveProcess，标记不在场）保持原调用，一字不变。
+static NSURL *CZFClassicContainerURLBounded(NSString *groupID, BOOL *outTimedOut) {
+    if (outTimedOut) {
+        *outTimedOut = NO;
+    }
+    if (![lcUserDefaults dictionaryForKey:@"CZFPendingClassicLaunch"]) {
+        return [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:groupID];
+    }
+    __block NSURL *result = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        result = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:groupID];
+        dispatch_semaphore_signal(sem);
+    });
+    long timedOut = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
+    if (timedOut != 0) {
+        if (outTimedOut) {
+            *outTimedOut = YES;
+        }
+        return nil;
+    }
+    return result;
+}
+
 static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
     NSString *appError = nil;
     // 第一百零五版：装载段打点（仅经典路写，机制见 LCSharedUtils
@@ -403,6 +434,14 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 任何时序、条件与返回值；进程若死在某步之后，下次宿主冷
     // 启动失败记录里就能看到步进与各步耗时。
     CZFClassicTraceAdd(@"enter");
+    // 第一百零八版细打点：v105/v106 实测死点落在 enter→
+    // afterBookmark 这一大段里，本版在段内再切四刀
+    // （afterJITGate / afterAppInfo / afterBundle /
+    // beforeBookmark），extra 带分支信息（有没有证书、走没走
+    // 共享回退、客有没有 doUseLCBundleId、容器几个、有没有
+    // 书签），下次失败记录能把死点夹到一小段。仍是只写时间
+    // 戳，不改本函数任何时序、条件与返回值。
+    BOOL czfHasCert = LCSharedUtils.certificatePassword != nil;
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
         sleep(100);
     }
@@ -416,6 +455,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             return appError;
         }
     }
+    CZFClassicTraceAddWithExtra(@"afterJITGate", czfHasCert ? @"cert=1" : @"cert=0");
 
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *docPath = [NSString stringWithFormat:@"%s/Documents", getenv("LC_HOME_PATH")];
@@ -436,12 +476,20 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
 
     // not found locally, let's look for the app in shared folder
     if(!guestAppInfo) {
-        NSURL *appGroupPath = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[LCSharedUtils appGroupID]];
+        // 第一百零八版：经典路走限时版容器查询（见上方
+        // CZFClassicContainerURLBounded），超时打点留证后按
+        // 拿不到容器处理；多任务路在该函数内走原调用。
+        BOOL czfAppGroupTimedOut = NO;
+        NSURL *appGroupPath = CZFClassicContainerURLBounded([LCSharedUtils appGroupID], &czfAppGroupTimedOut);
+        if (czfAppGroupTimedOut) {
+            CZFClassicTraceAdd(@"appGroupTimeout");
+        }
         appGroupFolder = [appGroupPath URLByAppendingPathComponent:@"LiveContainer"];
         bundlePath = [NSString stringWithFormat:@"%@/Applications/%@", appGroupFolder.path, selectedApp];
         guestAppInfo = [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:@"%@/LCAppInfo.plist", bundlePath]];
         isSharedBundle = true;
     }
+    CZFClassicTraceAddWithExtra(@"afterAppInfo", isSharedBundle ? @"shared=1" : @"shared=0");
     
     if(!guestAppInfo) {
         return @"找不到 App 包！无法读取 LCAppInfo.plist。";
@@ -485,6 +533,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if(dataUUID == nil) {
         return @"找不到容器！";
     }
+    CZFClassicTraceAddWithExtra(@"afterBundle", [guestAppInfo[@"doUseLCBundleId"] boolValue] ? @"lcid=1" : @"lcid=0");
     
     if(isLiveProcess && !isSideStore) {
         lcAppUrlScheme = [lcUserDefaults stringForKey:@"hostUrlScheme"];
@@ -543,6 +592,12 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     NSArray<NSDictionary*>* containers = guestAppInfo[@"LCContainers"];
     NSURL* bookmarkURL = nil;
 
+    // 第一百零八版细打点：进容器循环前留一步，extra 记容器
+    // 个数；afterBookmark 带 bookmark 标记，区分「循环里根本
+    // 没书签」与「真去解析了书签」。
+    BOOL czfBookmarkRan = NO;
+    CZFClassicTraceAddWithExtra(@"beforeBookmark", [NSString stringWithFormat:@"containers=%lu", (unsigned long)([containers isKindOfClass:NSArray.class] ? containers.count : 0)]);
+
     // see if the container contains a bookmark. if so, resolve it and report error upon failure.
     if(containers && [containers isKindOfClass:NSArray.class]) {
         for(NSDictionary* container in containers){
@@ -554,6 +609,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
                 if(bookmarkData && [bookmarkData isKindOfClass:NSData.class]) {
                     // we will be killed by watchdog before timedout, so we set this error beforehand.
                     [lcUserDefaults setObject:@"解析数据存储书签超时，数据存储可能不在线。" forKey:@"error"];
+                    czfBookmarkRan = YES;
                     NSError* err = nil;
                     BOOL isStale = false;
                     bookmarkURL = [NSURL URLByResolvingBookmarkData:bookmarkData options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&err];
@@ -569,7 +625,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             }
         }
     }
-    CZFClassicTraceAdd(@"afterBookmark");
+    CZFClassicTraceAddWithExtra(@"afterBookmark", czfBookmarkRan ? @"bookmark=1" : @"bookmark=0");
 
     if(isSideStore) {
         if(isLiveProcess) {
