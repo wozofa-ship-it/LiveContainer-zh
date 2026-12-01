@@ -120,6 +120,13 @@ struct CZFVPNSettingsView: View {
             vpnSection
                 .id("czfVPNTop")
         }
+        // 第一百一十三版：间距与设置页/模块文件夹页同一把尺——
+        // 行边距上下 10、左右 20 挂在 vpnSection 本段上（容
+        // 器级挂 Form 不下传，见 vpnSection 处注释）。改前本
+        // 表单全是系统默认。本节只有一段，节间距无对象、不
+        // 挂。只动数值，节点/订阅/测速等全部逻辑与行内容一
+        // 字未动；进页落点（第一百一十一版定案）不涉及、不
+        // 回退。
         // 3.8.589（L121）：同一视图挂多个 .alert/.confirmationDialog 只有最后一个生效——
         // SwiftUI 同一分支只认最外层一个弹窗（sarunw 实证，L120 同款）。
         // 各挪一个 background 叶子、各占一条分支，宿主链上不再留弹窗类修饰符；触发点与按钮一字不动。
@@ -286,6 +293,10 @@ struct CZFVPNSettingsView: View {
             }
         }
         }
+        // 第一百一十三版：行边距挂本段（上下 10、左右 20，与设
+        // 置页同一把尺；Section 级才下传，见 LCSettingsView 注
+        // 释）。本 Form 只有这一段，挂这里即全页生效。
+        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
     }
 
     // O-14：由 vpnSection 拆出，只拆表达式不改逻辑、不改显示顺序。

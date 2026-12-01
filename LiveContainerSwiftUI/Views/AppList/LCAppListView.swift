@@ -3567,6 +3567,14 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 容器才解析得到，胶囊随页面明暗走（浅底深字/
             // 深底浅字）。只钉外观，搜索绑定与过滤不动。
             .czfPinNavBarColorScheme()
+            // 搜索框玻璃底（第一百一十三版）：顶栏全透明后独
+            // 搜索框还留一整块死白底（用户 22:42 实报），探针
+            // 把字段底换成玻璃半透明、壁纸透过去；跟壁纸开关
+            // 走，关了还原系统原值。机制与量测见
+            // ViewExtensions 的 CZFSearchFieldGlassView 注释。
+            // 只改底色，搜索绑定/过滤/结果与第一百版的明暗钉
+            // 版、第九十版的 placement 都不动。
+            .czfGlassSearchField(enabled: czfBackgroundEnabled)
             // 全屏壁纸（第一百零六版挂页面根、第一百零七版改挂
             // 内容根）：106 版把 .background 挂在 NavigationView
             // 本体（右括号外）——真机上导航容器的不透明底把图

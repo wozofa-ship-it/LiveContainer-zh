@@ -63,6 +63,141 @@ struct CZFNavBarColorSchemePinModifier: ViewModifier {
     }
 }
 
+// 搜索框玻璃底（第一百一十三版）：App 页 .searchable(.toolbar)
+// 的系统搜索框自带不透明底——浅色下是 (233,246,255) 的整块
+// 死白压在壁纸上（用户 2026-12-01 22:42 实报「搜索壁纸能不
+// 能覆盖、留一块白」，附图量测：框内 (233,246,255)、框外
+// 天空 (98,174,227)）。顶栏背景第一百零九版已改全透明，独
+// 这枚搜索框的底是搜索字段（UISearchTextField）自己画的、
+// SwiftUI 没有口子，只能走 UIKit 内省：探针从内容树向上爬
+// 到本页导航控制器的根视图（直辖子视图里有导航栏的第一个
+// 祖先——其他 Tab 的导航栏不在这棵子树内，不会误伤），在
+// 那棵子树里找到搜索字段，把它的底换成与顶栏两端圆钮同款
+// 的玻璃半透明（浅色白 α0.35、深色白 α0.18），壁纸纹理透
+// 过来、不再留实色块；字段内部名为 *Background* 且带填充
+// 色的背景子视图同色处理（有的系统版本由它而不是字段本
+// 体画底）。只改底色：文字、占位、图标、清除钮、搜索绑定
+// 与结果一字不动，第一百版的明暗钉版与第九十版的
+// .toolbar placement 都不碰。壁纸关掉时（enabled=false）
+// 把底色还原成第一次探到时记下的系统原值。字段是系统在
+// 呈现搜索时才装进导航栏的，探针在入窗/更新/外观变化时
+// 多轮重试着色，探到后同值重设、无副作用。
+private final class CZFSearchFieldGlassView: UIView {
+    var glassEnabled = true
+    private var czfCaptured: [(field: UISearchTextField, color: UIColor?)] = []
+    private var czfCapturedBackgrounds: [(view: UIView, color: UIColor?)] = []
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // iOS 17+ 外观变化走 trait 注册（旧的 traitCollectionDidChange
+        // 已弃用、仅作 iOS 15/16 回落保留在下面）。
+        if #available(iOS 17.0, *) {
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: CZFSearchFieldGlassView, _: UITraitCollection) in
+                self.czfApply()
+            }
+        }
+        czfApplySoon()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        czfApply()
+    }
+
+    func czfApplySoon() {
+        czfApply()
+        for delay in [0.15, 0.5, 1.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.czfApply()
+            }
+        }
+    }
+
+    private func czfFindSearchField() -> UISearchTextField? {
+        var node: UIView? = self
+        while let current = node {
+            if current.subviews.contains(where: { $0 is UINavigationBar }) {
+                return czfSearchField(in: current)
+            }
+            node = current.superview
+        }
+        return nil
+    }
+
+    private func czfSearchField(in view: UIView) -> UISearchTextField? {
+        if let field = view as? UISearchTextField {
+            return field
+        }
+        for subview in view.subviews {
+            if let found = czfSearchField(in: subview) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private func czfPaintedBackgroundViews(in field: UISearchTextField) -> [UIView] {
+        var result: [UIView] = []
+        func walk(_ v: UIView) {
+            for sub in v.subviews {
+                if NSStringFromClass(type(of: sub)).contains("Background"),
+                   let bg = sub.backgroundColor, bg != .clear {
+                    result.append(sub)
+                }
+                walk(sub)
+            }
+        }
+        walk(field)
+        return result
+    }
+
+    private func czfApply() {
+        guard window != nil, let field = czfFindSearchField() else { return }
+        let backgrounds = czfPaintedBackgroundViews(in: field)
+        if glassEnabled {
+            if !czfCaptured.contains(where: { $0.field === field }) {
+                czfCaptured.append((field, field.backgroundColor))
+                for bgView in backgrounds
+                where !czfCapturedBackgrounds.contains(where: { $0.view === bgView }) {
+                    czfCapturedBackgrounds.append((bgView, bgView.backgroundColor))
+                }
+            }
+            let dark = field.traitCollection.userInterfaceStyle == .dark
+            let glass = dark
+                ? UIColor.white.withAlphaComponent(0.18)
+                : UIColor.white.withAlphaComponent(0.35)
+            field.backgroundColor = glass
+            for bgView in backgrounds {
+                bgView.backgroundColor = glass
+            }
+        } else {
+            if let saved = czfCaptured.first(where: { $0.field === field }) {
+                field.backgroundColor = saved.color
+            }
+            for bgView in backgrounds {
+                if let saved = czfCapturedBackgrounds.first(where: { $0.view === bgView }) {
+                    bgView.backgroundColor = saved.color
+                }
+            }
+        }
+    }
+}
+
+private struct CZFSearchFieldGlassBridgeView: UIViewRepresentable {
+    var enabled: Bool
+    func makeUIView(context: Context) -> CZFSearchFieldGlassView {
+        let view = CZFSearchFieldGlassView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.glassEnabled = enabled
+        return view
+    }
+    func updateUIView(_ uiView: CZFSearchFieldGlassView, context: Context) {
+        uiView.glassEnabled = enabled
+        uiView.czfApplySoon()
+    }
+}
+
 // https://stackoverflow.com/questions/56726663/how-to-add-a-textfield-to-alert-in-swiftui
 extension View {
 
@@ -171,6 +306,15 @@ extension View {
         } else {
             self
         }
+    }
+
+    // 搜索框玻璃底（第一百一十三版）：见 CZFSearchFieldGlassView
+    // 的注释——探针必须挂在导航容器内部的内容上（要沿视图链
+    // 爬到本页导航栏），与 czfPinNavBarColorScheme 同层。
+    // enabled 跟壁纸开关走：关壁纸时探针把搜索框底色还原成
+    // 系统原值，页面回到全系统外观。
+    func czfGlassSearchField(enabled: Bool) -> some View {
+        self.background(CZFSearchFieldGlassBridgeView(enabled: enabled))
     }
 
     // 文件夹选择器（3.8.423 本地 IPA 文件夹）：与 betterFileImporter

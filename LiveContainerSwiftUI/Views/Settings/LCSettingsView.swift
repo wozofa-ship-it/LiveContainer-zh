@@ -61,11 +61,14 @@ struct LCSettingsIcon: View {
 // 的系统 API，低系统无此口径、保持系统默认节距（不少东西、
 // 不改行为）；40pt 比分组默认节距宽一档，与行边距放宽配套。
 // 第一百零三版：40 → 52，再松一档（用户实报 40 肉眼看不出）。
+// 第一百一十三版：用户改令「间距平均稍微小点、留一点缝就行」
+// ——52 → 36 收紧（与模块页 czfModuleSectionSpacing 同值、
+// 同一把尺），仍是 iOS 17+ 才有此口径、低系统保持默认。
 private extension View {
     @ViewBuilder
     func czfSettingsSectionSpacing() -> some View {
         if #available(iOS 17.0, *) {
-            self.listSectionSpacing(52)
+            self.listSectionSpacing(36)
         } else {
             self
         }
@@ -313,10 +316,21 @@ struct LCSettingsView: View {
                 // 第八十七版：宿主签名快到期提醒置顶（在所有设置
                 // 分段之前）；不在窗口内/已关闭/读不到到期日时
                 // 整段不渲染、不留空行。
+                // 第一百一十三版：行边距（上下 10、左右 20）挂在
+                // 三个子件上而不是 Form 本体——同构小 App 实测：
+                // 挂 Form/List 容器级在这个系统上不往行下传（值
+                // 写 14 与 10 渲染恒为约 13.9），挂 Section/Group
+                // 级才落地（行距 70.7→58.7pt）。这也是第一百零
+                // 二版用户实报「一点变化没有」的一半原因（当年
+                // 的行边距放宽大半没生效）。行级自带 listRowInsets
+                // 的行仍以行级为准。
                 czfHostExpiryBannerSection
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                 czfSettingsSections
                     .id("czfSettingsTop")
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                 versionFooter
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
             }
             .navigationBarTitle("lc.tabView.settings".loc)
             // 第一百零三版（头号修复）：顶部大空白的根因——本页
@@ -347,7 +361,13 @@ struct LCSettingsView: View {
             // 20→24，节间距 40→52（见 czfSettingsSectionSpacing），
             // 栈间距 4→6（本文件 14 处），图标块 30→34（见
             // LCSettingsIcon）。仍只动数值，普查对账仍是 44。
-            .listRowInsets(EdgeInsets(top: 14, leading: 24, bottom: 14, trailing: 24))
+            // 第一百一十三版：用户改令收紧（「间距平均稍微小
+            // 点、留一点缝就行」）——节间距 52→36，栈间距 6→4
+            // （本文件 14 处同步改回），行边距改挂三个 Form 子
+            // 件（上下 10、左右 20，见 Form 内注释：容器级挂
+            // 法不下传）；图标块 34 不是间距、不动。收完与模
+            // 块页同一把尺（行 10/20、节 36）。仍只动数值，
+            // 控件、顺序、键、默认值、动作与业务条件一字未动。
             .czfSettingsSectionSpacing()
             // B-12：32 位 App 全删光、段隐藏时，残留的
             // selected32BitEmulator 选值在 UI 上没处清。
@@ -699,7 +719,7 @@ struct LCSettingsView: View {
         // 现在补上“横幅用 App 的深色图标”，两行说明各对各行。
         Section{
             Toggle(isOn: $dynamicColors) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         LCSettingsIcon(systemName: "paintpalette.fill", color: .purple)
                         Text("lc.settings.dynamicColors".loc)
@@ -711,7 +731,7 @@ struct LCSettingsView: View {
             }
             if #available(iOS 18.0, *) {
                 Toggle(isOn: $darkModeIcon) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             LCSettingsIcon(systemName: "moon.fill", color: .indigo)
                             Text("lc.settings.darkModeIcon".loc)
@@ -727,7 +747,7 @@ struct LCSettingsView: View {
                 // 行（与本段其他行同款式：图标 + 标题 + 行下小
                 // 字，图标转灰），系统版本取本机真实值动态拼、
                 // 不写死。只加呈现，18.0 门控与功能判定一字不动。
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         LCSettingsIcon(systemName: "moon.fill", color: .gray)
                         Text("lc.settings.darkModeIcon".loc)
@@ -781,7 +801,7 @@ struct LCSettingsView: View {
                 NavigationLink {
                     LCMultitaskSettingView()
                 } label: {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             LCSettingsIcon(systemName: "rectangle.stack", color: .purple)
                             Text("lc.appBanner.multitask".loc)
@@ -797,7 +817,7 @@ struct LCSettingsView: View {
                 // 行（与本段其他行同款式：图标 + 标题 + 行下小
                 // 字），系统版本取本机真实值动态拼、不写死。
                 // 只加呈现，16.1 门控与功能判定一字不动。
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         LCSettingsIcon(systemName: "rectangle.stack", color: .gray)
                         Text("lc.appBanner.multitask".loc)
@@ -812,7 +832,7 @@ struct LCSettingsView: View {
             // 空查询时的行为一致）。
             DisclosureGroup("更多设置", isExpanded: $czfMiscExpanded) {
                 Toggle(isOn: $frameShortIcon) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             LCSettingsIcon(systemName: "plus.app", color: .green)
                             Text("lc.settings.FrameIcon".loc)
@@ -823,7 +843,7 @@ struct LCSettingsView: View {
                     }
                 }
                 Toggle(isOn: $silentSwitchApp) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             LCSettingsIcon(systemName: "eye.slash", color: .gray)
                             Text("lc.settings.silentSwitchApp".loc)
@@ -834,7 +854,7 @@ struct LCSettingsView: View {
                     }
                 }
                 Toggle(isOn: $silentOpenWebPage) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             LCSettingsIcon(systemName: "globe", color: .teal)
                             Text("lc.settings.silentOpenWebPage".loc)
@@ -847,7 +867,7 @@ struct LCSettingsView: View {
                 // #20：锁定状态下也显示该行（置灰并注明需先解锁），
                 // 否则重新锁定后开关消失、无法关掉已开启的严格隐藏。
                 Toggle(isOn: $strictHiding) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             LCSettingsIcon(systemName: "hand.raised.fill", color: .red)
                             Text("lc.settings.strictHiding".loc)
@@ -864,7 +884,7 @@ struct LCSettingsView: View {
                 }
                 .disabled(!sharedModel.isHiddenAppUnlocked)
                 Toggle(isOn: $dontSignApp) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             LCSettingsIcon(systemName: "signature", color: .orange)
                             Text("lc.settings.dontSign".loc)
@@ -883,7 +903,7 @@ struct LCSettingsView: View {
                 // 搜“下载/Wi-Fi/自动安装”照样定位到本段、折叠组
                 // 搜索时自动展开。
                 Toggle(isOn: $czfDownloadWiFiOnly) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             LCSettingsIcon(systemName: "wifi", color: LCThemeColor.accent)
                             Text("lc.settings.downloadWiFiOnly".loc)
@@ -894,7 +914,7 @@ struct LCSettingsView: View {
                     }
                 }
                 Toggle(isOn: $czfDownloadAutoInstall) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             LCSettingsIcon(systemName: "square.and.arrow.down", color: .green)
                             Text("lc.settings.downloadAutoInstall".loc)
@@ -1096,7 +1116,7 @@ struct LCSettingsView: View {
                 } label: {
                     HStack {
                         LCSettingsIcon(systemName: "exclamationmark.triangle.fill", color: daysLeft < 0 ? .red : .orange)
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(czfHostExpiryBannerTitle(daysLeft: daysLeft))
                                 .foregroundStyle(daysLeft < 0 ? Color.red : Color.primary)
                             Text(czfHostExpiryBannerSubtitle(daysLeft: daysLeft, dateText: czfHostExpiryDateText(expiryDate)))
@@ -1192,7 +1212,7 @@ struct LCSettingsView: View {
             NavigationLink {
                 CZFSettingsTroubleshootView()
             } label: {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         LCSettingsIcon(systemName: "cross.case", color: LCThemeColor.accent)
                         Text("排障工具")

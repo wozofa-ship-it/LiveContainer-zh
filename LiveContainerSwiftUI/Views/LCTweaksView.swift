@@ -28,6 +28,11 @@ struct LCTweakFolderView : View {
     @State var baseUrl : URL
     @State var tweakItems : [LCTweakItem]
     private var isRoot : Bool
+    // 第一百一十三版：根目录列表内容变化时通知父级（模块页
+    // LCTweaksView）——共享段的显隐由共享区内容决定，删/导入/
+    // 重扫改了根列表就要让父级重判一次。只有根实例由父级传入，
+    // 子文件夹实例为 nil、不通知。
+    private var onRootItemsChanged : (() -> Void)?
     @EnvironmentObject private var sharedModel: SharedModel
     
     @State private var errorShow = false
@@ -60,9 +65,10 @@ struct LCTweakFolderView : View {
     @State private var exportItems: [URL] = []
     @State private var showExportSheet = false
     
-    init(baseUrl: URL, isRoot: Bool = false) {
+    init(baseUrl: URL, isRoot: Bool = false, onRootItemsChanged: (() -> Void)? = nil) {
         _baseUrl = State(initialValue: baseUrl)
         self.isRoot = isRoot
+        self.onRootItemsChanged = onRootItemsChanged
         switch Self.scanTweakItems(at: baseUrl) {
         case .success(let items):
             _tweakItems = State(initialValue: items)
@@ -160,6 +166,10 @@ struct LCTweakFolderView : View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                // 第一百一十三版：行边距挂 Section 级（容器级不
+                // 下传，见 LCSettingsView 同版注释）——上下 10、
+                // 左右 20，与设置页同一把尺。
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
             }
             if tweakItems.isEmpty {
                 // 空态：照源页格式（图标 + 一句文案）；
@@ -176,6 +186,8 @@ struct LCTweakFolderView : View {
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
+                // 第一百一十三版：行边距同主列表段（Section 级）。
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
             }
             Section {
                 // 3.8.688（F1）：搜不到的空态——上面“暂无插件”只管
@@ -274,6 +286,9 @@ struct LCTweakFolderView : View {
             }
             // 3.8.686（F1）：回到顶部锚点——点当前“模块” Tab 即滚到这里。
             .id("czfTweakFolderTop")
+            // 第一百一十三版：行边距挂本段（上下 10、左右 20，
+            // 与设置页同一把尺；Section 级才下传，见设置页注释）。
+            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
         }
         // 3.8.571（L102）：外部写盘后列表要跟上——源页/面板装
         // 插件直接写磁盘，不经过本视图的 tweakItems；切 Tab
@@ -283,6 +298,22 @@ struct LCTweakFolderView : View {
         .onAppear {
             czfReloadTweakItems()
         }
+        // 第一百一十三版：根列表内容一变（删/导入/启停改名/重扫）
+        // 就通知父级重判共享段显隐——共享段删空到只剩内置件时
+        // 父级要立刻藏段并把选中段落回本机，等下次进页才刷新
+        // 会留一截能点进空共享页的窗口。子文件夹实例不通知。
+        .onChange(of: tweakItems) { _ in
+            if isRoot {
+                onRootItemsChanged?()
+            }
+        }
+        // 第一百一十三版：间距收紧（与设置页同一把尺）——行边
+        // 距上下 10、左右 20 挂在三个 Section 上（见各段注释：
+        // 同构小 App 实测容器级挂法不往行下传、Section 级落
+        // 地，行距 58.0→52.3pt）。节间距不钉：本页系统默认约
+        // 17pt 本就小于设置页收紧后的 36，同构实测钉 36 反而
+        // 把节间距放大约 19pt、与收紧方向相反，故保持默认。
+        // 只动数值，列表内容、顺序与动作一字未动。
         // 3.8.688（F1）：插件搜索——挂 List 链上（NavigationView 内，
         // 与 App/源页同款挂法）；prompt 硬编码中文，0 新 key。
         .searchable(text: $czfSearchText, prompt: "搜索模块")
@@ -993,10 +1024,62 @@ struct LCTweaksView: View {
     // 转共享后文件夹搬去了共享处，不切过去就永远看不到、也开不回来。
     // VPN 分段是原设置页 VPN 区整段搬过来（3.8.328），设置页不再留；
     // CZFVPN 那行开关不动（它只是模块开关，VPN 设置是另一回事）。
+    // 第一百一十三版：共享段改动态显隐（用户 2026-12-01 21:35
+    // 令「能不能去掉、不破坏功能」）——整段删掉会困住已转共享
+    // 的文件夹（见上行），不做；改为：共享区除两个内置件
+    // （CZFKeepAlive.dylib / CZFKeychainBridge.dylib，本机段同
+    // 样列得出、管得了）外别无他物时不显示「共享」段，一旦有
+    // 用户内容（文件夹/.framework/.dylib，与列表同一可见口径）
+    // 自动出现、清空回只剩内置件时再藏；藏的瞬间正停在共享段
+    // 就把选中段落回本机，不留空白页。
     private enum TweakTab: Hashable {
         case local, shared, vpn
     }
     @State private var selectedTab: TweakTab = .vpn
+    @State private var czfShowSharedTab: Bool = LCTweaksView.czfSharedHasUserContent()
+
+    // 共享区是否有「用户内容」：按列表的可见口径扫共享根——
+    // 文件夹（含 .framework）与 .dylib 算数，散文件（.txt 等
+    // 统计数据）不算（列表里本来也不显示）；两个内置件按基名
+    // （去 .disabled 后缀）排除。目录不存在 = 从没分享过 = 无。
+    private static let czfSharedBuiltInNames: Set<String> = ["CZFKeepAlive.dylib", "CZFKeychainBridge.dylib"]
+    private static func czfSharedHasUserContent() -> Bool {
+        let fm = FileManager()
+        let base = LCPath.lcGroupTweakPath
+        guard fm.fileExists(atPath: base.path),
+              let files = try? fm.contentsOfDirectory(atPath: base.path) else {
+            return false
+        }
+        for fileName in files {
+            var baseName = fileName
+            while baseName.hasSuffix(LCTweakItem.disabledSuffix) {
+                baseName = String(baseName.dropLast(LCTweakItem.disabledSuffix.count))
+            }
+            if czfSharedBuiltInNames.contains(baseName) {
+                continue
+            }
+            var isFolder: ObjCBool = false
+            fm.fileExists(atPath: base.appendingPathComponent(fileName).path, isDirectory: &isFolder)
+            if isFolder.boolValue {
+                return true
+            }
+            if baseName.hasSuffix(".dylib") {
+                return true
+            }
+        }
+        return false
+    }
+
+    // 重判共享段显隐；正停在共享段而它该藏时落回本机。
+    private func czfRefreshSharedTabVisibility() {
+        let has = Self.czfSharedHasUserContent()
+        if has != czfShowSharedTab {
+            czfShowSharedTab = has
+        }
+        if !has && selectedTab == .shared {
+            selectedTab = .local
+        }
+    }
     // R-1（3.8.453 修 453 红字）：.onChange 要读 sharedModel，
     // 但 LCTweaksView 本来没有这把 @EnvironmentObject——
     // 有它的是子视图 LCTweakFolderView。补上，TabView 层已注入
@@ -1021,7 +1104,12 @@ struct LCTweaksView: View {
                 if selectedTab == .vpn {
                     CZFVPNSettingsView()
                 } else {
-                    LCTweakFolderView(baseUrl: selectedTab == .shared ? LCPath.lcGroupTweakPath : LCPath.tweakPath, isRoot: true)
+                    // 第一百一十三版：共享段被藏时即使 selectedTab
+                    // 还停在 .shared（重判落回本机前的瞬态），内容
+                    // 也按本机根渲染，绝不出现空白页。
+                    LCTweakFolderView(baseUrl: (selectedTab == .shared && czfShowSharedTab) ? LCPath.lcGroupTweakPath : LCPath.tweakPath, isRoot: true, onRootItemsChanged: {
+                        czfRefreshSharedTabVisibility()
+                    })
                         .id(selectedTab)
                 }
             }
@@ -1034,7 +1122,11 @@ struct LCTweaksView: View {
                 // 根目录与 VPN 都显示“模块”。
                 Picker("", selection: $selectedTab) {
                     Text("本机").tag(TweakTab.local)
-                    Text("共享").tag(TweakTab.shared)
+                    // 第一百一十三版：共享段按共享区内容动态显隐
+                    // （见 czfShowSharedTab）；藏时分段器只剩两段。
+                    if czfShowSharedTab {
+                        Text("共享").tag(TweakTab.shared)
+                    }
                     Text("VPN").tag(TweakTab.vpn)
                 }
                 .pickerStyle(.segmented)
@@ -1060,6 +1152,13 @@ struct LCTweaksView: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        // 第一百一十三版：每次进模块页先重判共享段显隐——「转
+        // 共享/移回本机」发生在 App 设置页与数据管理页（本视图
+        // 之外写盘），切 Tab 回来时靠这一下跟上：搬入了该段即
+        // 现、搬空了即藏。页内删/导入走文件夹视图的回调即时判。
+        .onAppear {
+            czfRefreshSharedTabVisibility()
+        }
         // R-1：App 页盾牌菜单“前往 VPN 设置”切过来时，若当前
         // 在本机/共享分段，监听 SharedModel 的触发计数，切到
         // VPN 分段（默认已是 .vpn，见上面声明）。
