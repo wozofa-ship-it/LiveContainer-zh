@@ -18,3 +18,12 @@
 + (NSArray<NSString*>*)lcUnorderedUrlSchemes;
 + (NSArray<NSString*>*)lcUrlSchemes;
 @end
+
+// 第一百零五版：经典（全屏）启动装载段打点。仅当待确认标记
+// CZFPendingClassicLaunch 在场（即经典交接后的新进程）时才写，
+// 多任务路恒为空操作。条目格式 "epochMs|step|extra"，存
+// lcUserDefaults 的 CZFClassicLoadTrace 数组；下次宿主冷启动由
+// CZFLaunchFailureLog.collectAtHostLaunch 并入失败记录详情。
+// 普通键值写，写失败最多丢一条痕迹，不影响启动流程本身。
+void CZFClassicTraceAdd(NSString *step);
+void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra);

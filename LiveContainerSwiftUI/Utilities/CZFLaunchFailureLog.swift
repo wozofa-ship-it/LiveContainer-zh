@@ -27,6 +27,13 @@
 //  闪退（标记已清，与正常退出在宿主侧无区别）；多任务模式
 //  guest 运行中崩溃（窗口条目消失，无专门留痕）——多任务的
 //  启动失败本身宿主活着、走既有即时弹窗，不在本记录范围。
+//
+//  第一百零五版起，记录详情后多一句打点附注：宿主经典启动在
+//  signApp 后留痕「本次是否真重签 + 签名耗时」（CZFClassic
+//  SignTrace），guest 在 invokeAppMain 各关键步写时间戳
+//  （CZFClassicLoadTrace，ObjC 侧 CZFClassicTraceAdd，仅经典
+//  路有待确认标记时才写）；collectAtHostLaunch 转化记录时把
+//  两份痕迹并成附注，时间对不上的不用、两键用后即清。
 //  存储用 UserDefaults.standard，与 LCBootstrap 的
 //  lcUserDefaults 同一存储（guest 与宿主是同一 App 容器，
 //  两侧读写的是同一份）；所有写入都是普通键值写，失败最多
@@ -62,18 +69,96 @@ enum CZFLaunchFailureLog {
         defaults.removeObject(forKey: pendingKey)
         let bundleKey = pending["bundle"] as? String ?? ""
         let time = (pending["time"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date()
-        let detail: String
+        let baseDetail: String
         if let lastError, !lastError.isEmpty {
-            detail = lastError
+            baseDetail = lastError
         } else {
-            detail = "启动时就闪退了，没有留下错误信息"
+            baseDetail = "启动时就闪退了，没有留下错误信息"
         }
+        // 第一百零五版：把签名留痕与装载段打点并成一句附注挂在
+        // 详情后面（没有打点时附注为空串，详情与原来逐字一致）。
+        let detail = baseDetail + czfTraceSummary(defaults: defaults, pendingTime: time)
         let record = Record(bundleKey: bundleKey, time: time, detail: detail)
         var all = loadRecords()
         all.insert(record, at: 0)
         if all.count > maxRecords { all = Array(all.prefix(maxRecords)) }
         saveRecords(all)
         return record
+    }
+
+    // MARK: 第一百零五版：经典启动打点（签名留痕 + 装载段步进）
+
+    /// 签名留痕键：宿主经典启动在 signApp 后写（LCAppModel.runApp）。
+    private static let signTraceKey = "CZFClassicSignTrace"
+    /// 装载段步进键：与 LCSharedUtils.m 里 CZFClassicTraceAdd 的
+    /// 字面量对齐，改名须两处一起改。
+    private static let loadTraceKey = "CZFClassicLoadTrace"
+
+    /// 宿主经典启动签名结束后留痕：本次是否真重签/重打补丁 +
+    /// 签名耗时。与待确认标记同存储（UserDefaults.standard）。
+    static func recordSignTrace(resigned: Bool, durationMs: Int) {
+        let payload: [String: Any] = [
+            "time": Date().timeIntervalSince1970,
+            "resigned": resigned,
+            "ms": durationMs,
+        ]
+        UserDefaults.standard.set(payload, forKey: signTraceKey)
+    }
+
+    /// 把签名留痕与装载段打点并成一句附注。两个键无论用不用都
+    /// 清掉（防旧账串到下一次记录）；时间对不上的不用：签名留
+    /// 痕距本次交接超 10 分钟、装载步进早于本次标记的都丢弃。
+    private static func czfTraceSummary(defaults: UserDefaults, pendingTime: Date) -> String {
+        var notes: [String] = []
+        if let sign = defaults.dictionary(forKey: signTraceKey) {
+            defaults.removeObject(forKey: signTraceKey)
+            if let rawTime = sign["time"] as? NSNumber {
+                let gap = pendingTime.timeIntervalSince1970 - rawTime.doubleValue
+                if gap >= -5 && gap <= 600 {
+                    let resigned = (sign["resigned"] as? NSNumber)?.boolValue ?? false
+                    let ms = (sign["ms"] as? NSNumber)?.intValue ?? 0
+                    if resigned {
+                        notes.append("启动前刚重签/重打补丁，签名耗时 \(ms)ms")
+                    } else {
+                        notes.append("启动前未重签，签名耗时 \(ms)ms")
+                    }
+                }
+            }
+        }
+        if let raw = defaults.array(forKey: loadTraceKey) as? [String] {
+            defaults.removeObject(forKey: loadTraceKey)
+            let pendingMs = Int64(pendingTime.timeIntervalSince1970 * 1000)
+            var steps: [(ms: Int64, name: String, extra: String)] = []
+            for entry in raw {
+                let parts = entry.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+                if parts.count >= 2, let entryMs = Int64(parts[0]), entryMs >= pendingMs - 5000 {
+                    let extra = parts.count > 2 ? String(parts[2]) : ""
+                    steps.append((ms: entryMs, name: String(parts[1]), extra: extra))
+                }
+            }
+            if let first = steps.first {
+                var segments: [String] = []
+                var prev = first.ms
+                for (index, step) in steps.enumerated() {
+                    var segment = step.name
+                    if index > 0 {
+                        segment += " +\(step.ms - prev)ms"
+                    }
+                    if !step.extra.isEmpty {
+                        segment += "（\(step.extra)）"
+                    }
+                    segments.append(segment)
+                    prev = step.ms
+                }
+                var text = "装载打点：" + segments.joined(separator: " → ")
+                if let last = steps.last, last.name != "beforeClear" {
+                    text += "；死在 \(last.name) 之后"
+                }
+                notes.append(text)
+            }
+        }
+        if notes.isEmpty { return "" }
+        return "（" + notes.joined(separator: "；") + "）"
     }
 
     static func allRecords() -> [Record] { loadRecords() }

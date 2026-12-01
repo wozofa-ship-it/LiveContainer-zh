@@ -514,3 +514,39 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     return result;
 }
 @end
+
+#pragma mark - 第一百零五版：经典启动装载段打点
+
+// 打点只在经典路新进程里活：宿主交接时立的待确认标记不在场
+// （多任务客、宿主自身）就直接返回，一个键都不写。enter 步
+// 负责清旧账：上一程经典启动成功后打点数组会残留（标记被客
+// 自己清掉、没人收数组），新一程 enter 时若首条时间早于本次
+// 标记，整表丢弃重记，免得下次失败记录串上旧步进。
+void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra) {
+    NSDictionary *pending = [lcUserDefaults dictionaryForKey:@"CZFPendingClassicLaunch"];
+    if (!pending) {
+        return;
+    }
+    long long nowMs = (long long)([NSDate date].timeIntervalSince1970 * 1000.0);
+    NSMutableArray<NSString *> *trace = [[lcUserDefaults arrayForKey:@"CZFClassicLoadTrace"] mutableCopy];
+    if ([step isEqualToString:@"enter"] && trace.count > 0) {
+        long long markerMs = (long long)([pending[@"time"] doubleValue] * 1000.0);
+        NSString *first = trace.firstObject;
+        long long firstMs = [[first componentsSeparatedByString:@"|"].firstObject longLongValue];
+        if (firstMs < markerMs - 1000) {
+            trace = nil;
+        }
+    }
+    if (!trace) {
+        trace = [NSMutableArray array];
+    }
+    [trace addObject:[NSString stringWithFormat:@"%lld|%@|%@", nowMs, step, extra ?: @""]];
+    while (trace.count > 40) {
+        [trace removeObjectAtIndex:0];
+    }
+    [lcUserDefaults setObject:trace forKey:@"CZFClassicLoadTrace"];
+}
+
+void CZFClassicTraceAdd(NSString *step) {
+    CZFClassicTraceAddWithExtra(step, nil);
+}

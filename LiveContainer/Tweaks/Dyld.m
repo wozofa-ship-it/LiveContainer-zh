@@ -565,6 +565,121 @@ void *dlopen_nolock(const char *path, int mode) {
     return result;
 }
 
+#pragma mark - 第一百零五版：宿主侧符号偏移缓存预热
+
+// 经典（全屏）启动的新进程顶着 SpringBoard 启动看门狗，装载段
+// 里几处符号偏移缓存冷计算（DSC 搜索 + vtable 逐槽比对）单处
+// 就能吃数百毫秒到数秒，叠加超时即被系统杀。本函数由宿主 UI
+// 进程在后台队列调用，把装载段会用到的缓存条目按与客侧完全
+// 相同的键与算法先算好、落进 lcSharedDefaults（共享存储，客
+// 进程起来直接命中）；只做只读查找 + 写缓存，不改任何活指针、
+// 不装钩子、不动 dlopen_nolock / NUDGuestHooksInit 本体。任何
+// 一步查不到就跳过该条，整体失败静默——预热不成最多退回原来
+// 的冷算，绝不反过来拖累宿主启动。
+void CZFPrewarmSymbolOffsetCache(void) {
+#if !TARGET_OS_SIMULATOR
+    @try {
+        // ① dyld 的 sVersionMap（initGuestSDKVersionInfo 的冷路：
+        // 同键名、同 iOS 27 改名口径、同首字校验）。
+        void *dyldBase = getDyldBase();
+        uint32_t *versionMapPtr = getCachedSymbol(@"__ZN5dyld3L11sVersionMapE", dyldBase);
+        if (!versionMapPtr || versionMapPtr[0] != 0x07db0901) {
+            uint64_t offset = 0;
+            if (@available(iOS 27.0, *)) {
+                offset = LCFindSymbolOffset("/usr/lib/dyld", "__ZN5dyld311sVersionMapE");
+            } else {
+                offset = LCFindSymbolOffset("/usr/lib/dyld", "__ZN5dyld3L11sVersionMapE");
+            }
+            if (offset) {
+                saveCachedSymbol(@"__ZN5dyld3L11sVersionMapE", dyldBase, offset);
+            }
+        }
+
+        // ② dlopen_nolock 的三个 dyld 锁 vtable 指针（libdyld）：
+        // 与 dlopen_nolock 冷路同法（DSC 找 vtable 与函数、逐槽
+        // 比对得偏移），只是查不到时静默跳过、不 NSCAssert。
+        const char *libdyldPath = "/usr/lib/system/libdyld.dylib";
+        mach_header_u *libdyldHeader = LCGetLoadedImageHeader(0, libdyldPath);
+        if (libdyldHeader) {
+            NSString *lockPtrName = @"dyld4::LibSystemHelpers::os_unfair_recursive_lock_lock_with_options";
+            NSString *unlockPtrName = @"dyld4::LibSystemHelpers::os_unfair_recursive_lock_unlock_with_options";
+            NSString *tryLockPtrName = @"dyld4::LibSystemHelpers::os_unfair_recursive_lock_trylock";
+            void **lockPtr = getCachedSymbol(lockPtrName, libdyldHeader);
+            void **unlockPtr = getCachedSymbol(unlockPtrName, libdyldHeader);
+            void **trylockPtr = NULL;
+            bool needTrylock = false;
+            if (@available(iOS 26.5, *)) {
+                needTrylock = true;
+                trylockPtr = getCachedSymbol(tryLockPtrName, libdyldHeader);
+            }
+            if (!lockPtr || !unlockPtr || (needTrylock && !trylockPtr)) {
+                void **vtableLibSystemHelpers = litehook_find_dsc_symbol(libdyldPath, "__ZTVN5dyld416LibSystemHelpersE");
+                if (vtableLibSystemHelpers) {
+                    if (!lockPtr) {
+                        void *lockFunc = litehook_find_dsc_symbol(libdyldPath, "__ZNK5dyld416LibSystemHelpers42os_unfair_recursive_lock_lock_with_optionsEP26os_unfair_recursive_lock_s24os_unfair_lock_options_t");
+                        int lockOffset = lockFunc ? searchVtable(vtableLibSystemHelpers, lockFunc) : -1;
+                        if (lockOffset != -1) {
+                            saveCachedSymbol(lockPtrName, libdyldHeader, (uint64_t)((char *)(vtableLibSystemHelpers + lockOffset) - (char *)libdyldHeader));
+                        }
+                    }
+                    if (!unlockPtr) {
+                        void *unlockFunc = litehook_find_dsc_symbol(libdyldPath, "__ZNK5dyld416LibSystemHelpers31os_unfair_recursive_lock_unlockEP26os_unfair_recursive_lock_s");
+                        int unlockOffset = unlockFunc ? searchVtable(vtableLibSystemHelpers, unlockFunc) : -1;
+                        if (unlockOffset != -1) {
+                            saveCachedSymbol(unlockPtrName, libdyldHeader, (uint64_t)((char *)(vtableLibSystemHelpers + unlockOffset) - (char *)libdyldHeader));
+                        }
+                    }
+                    if (needTrylock && !trylockPtr) {
+                        void *tryLockFunc = litehook_find_dsc_symbol(libdyldPath, "__ZNK5dyld416LibSystemHelpers32os_unfair_recursive_lock_trylockEP26os_unfair_recursive_lock_s");
+                        int trylockOffset = tryLockFunc ? searchVtable(vtableLibSystemHelpers, tryLockFunc) : -1;
+                        if (trylockOffset != -1) {
+                            saveCachedSymbol(tryLockPtrName, libdyldHeader, (uint64_t)((char *)(vtableLibSystemHelpers + trylockOffset) - (char *)libdyldHeader));
+                        }
+                    }
+                }
+            }
+        }
+
+        // ③ NUDGuestHooksInit 的两个 CoreFoundation 符号：只算
+        // 偏移落缓存，不解引用、不覆写（覆写是客侧的事）。
+        const char *coreFoundationPath = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
+        mach_header_u *coreFoundationHeader = LCGetLoadedImageHeader(2, coreFoundationPath);
+        if (coreFoundationHeader) {
+            NSArray<NSString *> *cfSymbols = @[@"__CFPrefsCurrentAppIdentifierCache", @"__CFBundleUserLanguages"];
+            for (NSString *symbolName in cfSymbols) {
+                if (!getCachedSymbol(symbolName, coreFoundationHeader)) {
+                    void *symbolPtr = litehook_find_dsc_symbol(coreFoundationPath, symbolName.UTF8String);
+                    if (symbolPtr) {
+                        saveCachedSymbol(symbolName, coreFoundationHeader, (uint64_t)((char *)symbolPtr - (char *)coreFoundationHeader));
+                    }
+                }
+            }
+        }
+
+        // ④ bypass_linkedit_checks 的两个 dyld 符号：借它自己的
+        // findDyldSymbolWithCache 同路查+存，存储指针用本函数的
+        // 静态变量，不碰客侧那两个静态量。
+        static void *czfPrewarmValidLinkedit;
+        static void *czfPrewarmValidLinkeditStructure;
+        findDyldSymbolWithCache(@"__ZNK6mach_o13ChainedFixups13validLinkeditEybNSt3__14spanIKNS_13MappedSegmentELm18446744073709551615EEEb", &czfPrewarmValidLinkedit);
+        findDyldSymbolWithCache(@"__ZNK6mach_o6Header22validStructureLinkeditERKNS_6PolicyEy", &czfPrewarmValidLinkeditStructure);
+
+        // ⑤ bypass_os_variant_has_internal_content 的
+        // _internal_release_type（libsystem_darwin）。
+        const char *libsystemDarwinPath = "/usr/lib/system/libsystem_darwin.dylib";
+        mach_header_u *libsystemDarwinHeader = LCGetLoadedImageHeader(0, libsystemDarwinPath);
+        if (libsystemDarwinHeader && !getCachedSymbol(@"_internal_release_type", libsystemDarwinHeader)) {
+            void *relTypePtr = litehook_find_dsc_symbol(libsystemDarwinPath, "_internal_release_type");
+            if (relTypePtr) {
+                saveCachedSymbol(@"_internal_release_type", libsystemDarwinHeader, (uint64_t)((char *)relTypePtr - (char *)libsystemDarwinHeader));
+            }
+        }
+    } @catch (NSException *exception) {
+        // 预热失败静默降级：缓存没暖成，客装载段照旧自己冷算。
+    }
+#endif
+}
+
 #pragma mark - Workaround `file system sandbox blocked mmap()`
 // when using multitask app in private container, we need to temporarily hook dyld's mmap
 void *exception_handler(void *unused) {

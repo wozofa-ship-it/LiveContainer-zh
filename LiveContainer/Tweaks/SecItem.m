@@ -136,7 +136,15 @@ void SecItemGuestHooksInit(void)  {
         (__bridge id)kSecReturnData: @NO
     };
     
+    // 第一百零五版：探针单独计时打点（仅经典路写）——探针是
+    // 同步等 securityd 回话、无超时，冷态可慢数秒，是装载段
+    // 延迟嫌疑之一；status 与耗时随打点进失败记录，下次复现
+    // 即可分辨是不是它吃的秒。只多一次计时与一行写，不改探针
+    // 本身与后续钩子安装。
+    NSTimeInterval czfProbeStart = [NSDate timeIntervalSinceReferenceDate];
     OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, NULL);
+    long long czfProbeMs = (long long)(([NSDate timeIntervalSinceReferenceDate] - czfProbeStart) * 1000.0);
+    CZFClassicTraceAddWithExtra(@"secitemProbe", [NSString stringWithFormat:@"status=%d ms=%lld", (int)status, czfProbeMs]);
     if(status == errSecMissingEntitlement) {
         NSLog(@"[LC] failed to access keychain access group %@", accessGroup);
         return;
@@ -149,4 +157,27 @@ void SecItemGuestHooksInit(void)  {
     litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecKeyCreateRandomKey, new_SecKeyCreateRandomKey, nil);
     litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecKeyCreateWithData, new_SecKeyCreateWithData, nil);
     litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, SecKeyGeneratePair, new_SecKeyGeneratePair, nil);
+}
+
+// 第一百零五版：宿主侧预热——宿主 UI 进程活着时先用与客装载段
+// 探针同款的查询（默认共享组）问一次 securityd，把它的冷回话
+// （开机/更新后首次钥匙串访问、分区创建/迁移）提前在宿主里付
+// 掉，经典新进程装载段再探时就是暖的。不装任何钩子、不碰
+// accessGroup/containerId 全局；结果一律忽略（哪怕组权限不在
+// 宿主名下，XPC 往返本身已经把 securityd 叫醒）。调用方在后
+// 台队列调，失败静默。
+void CZFPrewarmKeychainAccess(void) {
+    NSString *groupId = [LCSharedUtils teamIdentifier];
+    if (!groupId) {
+        return;
+    }
+    NSString *probeGroup = [NSString stringWithFormat:@"%@.com.kdt.livecontainer.shared", groupId];
+    NSDictionary *query = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrAccount: @"NonExistentKey",
+        (__bridge id)kSecAttrService: @"NonExistentService",
+        (__bridge id)kSecAttrAccessGroup: probeGroup,
+        (__bridge id)kSecReturnData: @NO
+    };
+    (void)SecItemCopyMatching((__bridge CFDictionaryRef)query, NULL);
 }

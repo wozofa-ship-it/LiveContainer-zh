@@ -398,6 +398,11 @@ NSString *LCRunGuestExtensionWithArgs(NSDictionary *request, int argc, char *arg
 
 static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
     NSString *appError = nil;
+    // 第一百零五版：装载段打点（仅经典路写，机制见 LCSharedUtils
+    // 的 CZFClassicTraceAdd）。每步一行、只写时间戳，不改本函数
+    // 任何时序、条件与返回值；进程若死在某步之后，下次宿主冷
+    // 启动失败记录里就能看到步进与各步耗时。
+    CZFClassicTraceAdd(@"enter");
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
         sleep(100);
     }
@@ -564,7 +569,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             }
         }
     }
-    
+    CZFClassicTraceAdd(@"afterBookmark");
+
     if(isSideStore) {
         if(isLiveProcess) {
             newHomePath = [lcUserDefaults stringForKey:@"specifiedSideStoreContainerPath"];;
@@ -668,6 +674,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     
     // hook NSUserDefault before running libraries' initializers
     NUDGuestHooksInit();
+    CZFClassicTraceAdd(@"afterNUD");
     if (!isLiveProcess && [guestAppInfo[@"helperProcessesSupport"] boolValue]) {
         NSExtensionGuestHooksInit(appBundle.bundleURL, [NSURL fileURLWithPath:newHomePath isDirectory:YES]);
     }
@@ -697,6 +704,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 只开 SecItem 不开 NSFM：后台“App已被终止”是 2026-10-19 禁三个钩子
     // 的原因，NSFM（AppGroup 重定向）继续保持禁用以避开它。
     SecItemGuestHooksInit();
+    CZFClassicTraceAdd(@"afterSecItem");
     if ([guestContainerInfo[@"isolateAppGroup"] boolValue]) {
         NSFMGuestHooksInit();
     }
@@ -709,7 +717,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     
     BOOL hookDlopen = !isSideStore && !isSharedBundle && isLiveProcess;
     DyldHooksInit([guestAppInfo[@"hideLiveContainer"] boolValue], hookDlopen, [guestAppInfo[@"spoofSDKVersion"] unsignedIntValue]);
-    
+    CZFClassicTraceAdd(@"afterDyldInit");
+
     if([guestContainerInfo[@"spoofIdentifierForVendor"] boolValue]) {
         NSString* idForVendorStr = guestContainerInfo[@"spoofedIdentifierForVendor"];
         if([idForVendorStr isKindOfClass:NSString.class]) {
@@ -822,6 +831,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     
     // Preload executable to bypass RT_NOLOAD
+    CZFClassicTraceAdd(@"dlopenBegin");
     appMainImageIndex = _dyld_image_count();
     __block void *appHandle = 0;
     void (^dlopenBlock)(void) = ^{
@@ -845,6 +855,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     } else {
         dlopenBlock();
     }
+    CZFClassicTraceAdd(@"dlopenEnd");
 
     appExecutableHandle = appHandle;
     const char *dlerr = dlerror();
@@ -893,6 +904,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         return appError;
     }
     NSLog(@"[LCBootstrap] loaded bundle");
+    CZFClassicTraceAdd(@"bundleLoaded");
 
     // Find main()
     appMain = getAppEntryPoint(appHandle);
@@ -910,6 +922,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 冷启动，被 CZFLaunchFailureLog 转成一条启动失败记录。
     // 只删一个键，不改加载与跳转逻辑；多任务客没立过标记，
     // 删是空操作。
+    CZFClassicTraceAdd(@"beforeClear");
     [lcUserDefaults removeObjectForKey:@"CZFPendingClassicLaunch"];
 
     // Go!

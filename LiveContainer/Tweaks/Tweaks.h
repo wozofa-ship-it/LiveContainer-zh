@@ -47,6 +47,10 @@ void* getGuestAppHeader(void);
 void* getDSCAddr(void);
 void* getCachedSymbol(NSString* symbolName, struct mach_header_64* header);
 void saveCachedSymbol(NSString* symbolName, struct mach_header_64* header, uint64_t offset);
+// 第一百零五版：宿主侧预热（宿主 UI 进程后台调用，详见各自实现
+// 处的注释）。只算缓存/暖守护进程，不改客侧装载段任何逻辑。
+void CZFPrewarmSymbolOffsetCache(void);
+void CZFPrewarmKeychainAccess(void);
 void* dlopen_nolock(const char *path, int mode);
 void bypass_linkedit_checks(void (^block)(void));
 

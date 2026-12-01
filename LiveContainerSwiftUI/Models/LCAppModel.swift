@@ -1368,11 +1368,24 @@ class LCAppModel: ObservableObject, Hashable {
         // detached 任务在入口即调度、signApp 走完 patch+签插件
         // 要数秒，ensureRunning 入口（取消待停/挂补跑）早已跑完。
         // 3.8.900（L591-A #1，L598-A #1，L600-A #2）：上面排队只在本次启动真起了核心、或进启动前已在跑的核心有归属、或进启动前已有已排好的待停被本次启动取消时——亲手起/预热恢复的无归属核心、且入口没有已排待停时仍不在此列（见三枚入口快照），失败启动与它无关。
+        // 第一百零五版：经典启动签名留痕——signApp 前后各取一次
+        // 签名指纹快照（czfSignFingerprint，只读观察），变了 =
+        // 本次真发生了重签/重打补丁；连同签名耗时写进失败记录
+        // 的打点存储，只在经典路写（多任务不留）。签名抛错时走
+        // 原有收尾抛出去，不留痕（那种失败有即时报错，不归本
+        // 记录管）。
+        let czfSignFingerprintBefore = czfSignFingerprint()
+        let czfSignStart = Date()
         do {
             try await signApp(force: false)
         } catch {
             await czfScheduleStopOnLaunchFailure()
             throw error
+        }
+        if !multitask {
+            let czfResigned = czfSignFingerprintBefore != czfSignFingerprint()
+            let czfSignMs = Int(Date().timeIntervalSince(czfSignStart) * 1000)
+            CZFLaunchFailureLog.recordSignTrace(resigned: czfResigned, durationMs: czfSignMs)
         }
         await vpnCoreTask?.value
         // P1（3.8.279）：探节点与开窗并行——277 是“探通再放行”，
@@ -1679,6 +1692,34 @@ class LCAppModel: ObservableObject, Hashable {
         try await signApp(force: true)
     }
     
+    /// 第一百零五版：签名指纹快照——LCAppInfo 验签指纹三项
+    /// （大小/修改时间/团队）+ 可执行文件本体的大小与修改时间。
+    /// 缓存命中、什么都没签时五项都不动；真重签或重打补丁必
+    /// 有至少一项变化。只读观察，不碰签名逻辑本身。
+    private func czfSignFingerprint() -> String {
+        var parts: [String] = []
+        var verifiedSize: Int64 = -1
+        var verifiedMtime: Double = -1
+        var verifiedTeam = ""
+        if let info = appInfo.info() {
+            verifiedSize = (info["LCLastVerifiedExecSize"] as? NSNumber)?.int64Value ?? -1
+            verifiedMtime = (info["LCLastVerifiedExecMtime"] as? NSDate)?.timeIntervalSince1970 ?? -1
+            verifiedTeam = (info["LCLastVerifiedExecTeam"] as? String) ?? ""
+        }
+        parts.append("\(verifiedSize)")
+        parts.append("\(verifiedMtime)")
+        parts.append(verifiedTeam)
+        if let bundlePath = appInfo.bundlePath(),
+           let execURL = Bundle(path: bundlePath)?.executableURL,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: execURL.path) {
+            let execSize = (attrs[.size] as? NSNumber)?.int64Value ?? -1
+            let execMtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? -1
+            parts.append("\(execSize)")
+            parts.append("\(execMtime)")
+        }
+        return parts.joined(separator: "|")
+    }
+
     func signApp(force: Bool = false) async throws {
         var signError : String? = nil
         var signSuccess = false

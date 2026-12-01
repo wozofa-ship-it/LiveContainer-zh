@@ -17,5 +17,6 @@
 #include "MultitaskSupport/VirtualWindowsHostView.h"
 #include "MultitaskSupport/CZFHitTestLog.h"
 #include "../LiveContainer/FoundationPrivate.h"
+#include "../LiveContainer/Tweaks/Tweaks.h"
 
 #endif /* LiveContainerSwiftUI_Bridging_Header_h_h */

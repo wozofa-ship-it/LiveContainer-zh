@@ -36,6 +36,12 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
         // 分开。check 是 URLSession 异步回调，这里不阻塞 init。
         CZFUpdateCheck.silentCheckIfNeeded()
 
+        // 第一百零五版：经典（全屏）启动装载段的宿主侧预热——
+        // 符号偏移缓存与 securityd 探针的冷成本提前在宿主里付
+        // 掉（后台队列、幂等、失败静默，见 CZFPrewarm），经典
+        // 新进程装载时命中暖缓存，压回启动看门狗时限内。
+        CZFPrewarm.runInBackground()
+
         // P2（3.8.279）：冷启动扫描移出主线程——原来 init 里同步
         // 枚举 bundle 目录、逐个读两个 plist 建 LCAppInfo/Model，
         // 几十次解析堵在首帧之前。改后台扫：先出首帧，扫完回主
