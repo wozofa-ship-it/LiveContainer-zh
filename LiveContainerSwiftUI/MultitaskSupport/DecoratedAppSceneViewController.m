@@ -38,6 +38,11 @@
 // 3.8.587（BLACKLAUNCH-1）：启动加载遮罩——客场景渲染出第一帧之前窗口是黑底（systemBackground），看着像死了；遮罩盖住黑底、居中转圈，内容一到就撤。
 @property(nonatomic) UIView *czfLoadingOverlay;
 @property(nonatomic) BOOL czfHideLoadingOnNextSettingsUpdate;
+// 3.8.789：标题栏上方玻璃条（拉满到顶时盖住状态栏区的那一截），
+// 与标题栏同材质同染色；高度由 czfStripHeightConstraint 管，
+// 只在「最大化 + 顶部栏 + 栏可见」时为安全区顶距，其余恒 0/隐藏。
+@property(nonatomic) UIVisualEffectView *czfGlassStrip;
+@property(nonatomic) NSLayoutConstraint *czfStripHeightConstraint;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -268,7 +273,10 @@
                 // 小窗尺寸仍记进 originalFrame，以后还原小窗时位置才对；
                 // 窗从建出来就是全屏，场景激活时还会再按最大化刷一遍。
                 self.originalFrame = CGRectMake([savedState[@"nx"] doubleValue], [savedState[@"ny"] doubleValue], sw, sh);
-                CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
+                // 3.8.789：最大化帧与 updateMaximizedFrameWithSettings
+                // 同口径——整窗拉满到顶，不再是安全区内缩帧（激活时
+                // 还会按同一口径再刷一遍，这里先摆对免得首帧露带）。
+                CGRect maxFrame = self.view.window.frame;
                 if (!CGRectIsEmpty(maxFrame)) {
                     self.view.frame = maxFrame;
                 }
@@ -300,32 +308,68 @@
     // Navigation bar
     UINavigationBar *navigationBar = [[UINavigationBar alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width, navBarHeight)];
     navigationBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    // 标题栏色差（3.8.279）：默认外观在 iOS 26 是半透明毛玻璃，
-    // 实测标题栏 244、状态栏 252、客内容 251，三条白不在一个色
-    // 上，顶上看得到一条缝。改不透明 + 跟窗口同色
-    // systemBackgroundColor，标题栏与窗口、状态栏同色。
+    // 标题栏玻璃半透明（3.8.789，用户 2026-12-01 点单「实白丑」）：
+    // 与 App 页搜索框玻璃同路（3.8.787）——透明底 + 系统超薄材质
+    // 模糊 + 白染色（浅 0.35 / 深 0.18，随外观动态），透出窗口
+    // 背后的宿主壁纸。取代 3.8.279 的不透明同色（那是治「三条白
+    // 不在一个色上」的缝，用户现在明确要玻璃、不要实色）。
+    // 透光的前提：窗口根视图背景改透明（见下），内容区的实色
+    // 兜底挪到内容容器上（见下），内容区观感不变。
     UINavigationBarAppearance *czfBarAppearance = [[UINavigationBarAppearance alloc] init];
-    [czfBarAppearance configureWithOpaqueBackground];
-    czfBarAppearance.backgroundColor = UIColor.systemBackgroundColor;
+    [czfBarAppearance configureWithTransparentBackground];
+    czfBarAppearance.backgroundEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    czfBarAppearance.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traitCollection) {
+        return traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithWhite:1.0 alpha:0.18]
+            : [UIColor colorWithWhite:1.0 alpha:0.35];
+    }];
     navigationBar.standardAppearance = czfBarAppearance;
     navigationBar.scrollEdgeAppearance = czfBarAppearance;
-    navigationBar.translucent = NO;
+    navigationBar.translucent = YES;
     UINavigationItem *navigationItem = [[UINavigationItem alloc] initWithTitle:self.title];
     navigationBar.items = @[navigationItem];
     
     self.view.axis = UILayoutConstraintAxisVertical;
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    // 3.8.789：根视图背景改透明，标题栏玻璃才透得出去（见上方
+    // 标题栏注释）；内容区的实色兜底挪到内容容器上（见下）。
+    self.view.backgroundColor = UIColor.clearColor;
     self.view.layer.cornerRadius = 10;
     self.view.layer.masksToBounds = YES;
 
     self.navigationBar = navigationBar;
     self.navigationItem = navigationBar.items.firstObject;
+    // 3.8.789：玻璃条排在标题栏之前（栈内第一段）。为什么不用
+    // 「把标题栏加高」：同构实测——独立 UINavigationBar（非导航
+    // 控制器托管）不按自身安全区布局内容，栏加高到 106 后标题
+    // 与按钮仍贴在栏顶（y≈4），正撞状态栏/灵动岛。故栏保持 44、
+    // 内容落点一字不动，上面另加一截同材质玻璃条盖住状态栏区：
+    // 超薄材质模糊 + 与栏相同的动态白染色，视觉上是同一块玻璃。
+    // 纯装饰：不接手势（userInteractionEnabled=NO）。
+    UIVisualEffectView *czfStrip = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    UIView *czfStripTint = [[UIView alloc] initWithFrame:czfStrip.bounds];
+    czfStripTint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    czfStripTint.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traitCollection) {
+        return traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithWhite:1.0 alpha:0.18]
+            : [UIColor colorWithWhite:1.0 alpha:0.35];
+    }];
+    [czfStrip.contentView addSubview:czfStripTint];
+    czfStrip.userInteractionEnabled = NO;
+    czfStrip.hidden = YES;
+    self.czfGlassStrip = czfStrip;
+    self.czfStripHeightConstraint = [czfStrip.heightAnchor constraintEqualToConstant:0];
+    self.czfStripHeightConstraint.active = YES;
+    [self.view addArrangedSubview:czfStrip];
     if (!self.navigationBar.superview) {
         [self.view addArrangedSubview:self.navigationBar];
     }
     
     CGRect contentFrame = CGRectMake(0, 0, self.view.frame.size.width, self.view.frame.size.height - navBarHeight);
     UIView *fixedPositionContentView = [[UIView alloc] initWithFrame:contentFrame];
+    // 3.8.789：内容区实色兜底（原挂在根视图上；根视图为标题栏
+    // 玻璃改透明后挪到这里）——客内容未渲染/已终止时窗口主体
+    // 仍是实色，不透出宿主界面。
+    fixedPositionContentView.backgroundColor = UIColor.systemBackgroundColor;
     self.contentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     if([NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"]) {
         [self.view insertArrangedSubview:fixedPositionContentView atIndex:0];
@@ -835,7 +879,14 @@
         label.numberOfLines = 0;
         label.text = NSLocalizedString(@"lc.multitaskAppWindow.appTerminated", @"");
         label.textAlignment = NSTextAlignmentCenter;
-        [self.view insertSubview:label atIndex:0];
+        // 3.8.789：内容容器改自带实色兜底后（见 setupDecoratedView），
+        // 文案插到内容容器之上才看得见（原来插最底层、靠根视图实色
+        // 当底）；容器本身就是 systemBackground，文案的底与之前一致。
+        if (self.contentView.superview) {
+            [self.view insertSubview:label aboveSubview:self.contentView.superview];
+        } else {
+            [self.view insertSubview:label atIndex:0];
+        }
     }
 }
 
@@ -907,7 +958,9 @@
         } else {
             [self updateWindowedFrameWithSettings:settings];
         }
-        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - self.navigationBar.frame.size.height/self.scaleRatio);
+        // 3.8.789：客场景高 = 窗口高 − 顶部铬合金（玻璃条 + 标题
+        // 栏）；玻璃条高 0 时与原公式一字不差。
+        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - (self.navigationBar.frame.size.height + self.czfGlassStrip.frame.size.height)/self.scaleRatio);
         
         if(UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
             settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
@@ -961,7 +1014,17 @@
         } else {
             self.navigationItem.rightBarButtonItems = self.navigationItem.leftBarButtonItems;
             self.navigationItem.leftBarButtonItems = nil;
-            [self.view insertArrangedSubview:self.navigationBar atIndex:0];
+            // 3.8.789：玻璃条恒在最顶、标题栏紧随其后——切回顶部
+            // 栏时把两者的次序一并归位（条是后加的分段，只移栏
+            // 会让条落到栏下面）。
+            if (self.czfGlassStrip) {
+                [self.view removeArrangedSubview:self.czfGlassStrip];
+                [self.view insertArrangedSubview:self.czfGlassStrip atIndex:0];
+                [self.view removeArrangedSubview:self.navigationBar];
+                [self.view insertArrangedSubview:self.navigationBar atIndex:1];
+            } else {
+                [self.view insertArrangedSubview:self.navigationBar atIndex:0];
+            }
         }
         
         [self updateVerticalConstraints];
@@ -1080,7 +1143,19 @@
         // （藏标题栏），再点一下显示右上角状态栏加全屏——即
         // 245 的原规则：栏收起且最大化时藏标题栏。
         BOOL hideWindowBar = MultitaskDockManager.shared.isCollapsed && self.isMaximized;
-        CGFloat navBarHeight = hideWindowBar ? 0 : 44;
+        // 3.8.789：最大化拉满到顶后（窗口帧已含状态栏区，见
+        // updateMaximizedSafeAreaWithSettings），玻璃条撑起安全区
+        // 顶距盖住状态栏区；标题栏本体保持 44、标题与按钮的落点
+        // 与拉满前一字不变（同构实测：独立栏加高后内容不随安全
+        // 区下移、会撞状态栏，故用条不用高栏，见 setupDecoratedView
+        // 玻璃条注释）。navBarHeight 是「顶部铬合金」总高（条+栏），
+        // 客场景的顶锚点与高度公式都按它走，客内容高度不变
+        // （窗口高 −(顶距+44) ＝拉满前的可用高）。底部栏模式条恒
+        // 0：栏在底部，贴顶与它无关，原样。
+        CGFloat stripHeight = (!hideWindowBar && self.isMaximized && !bottomWindowBar) ? self.view.window.safeAreaInsets.top : 0;
+        self.czfStripHeightConstraint.constant = stripHeight;
+        self.czfGlassStrip.hidden = stripHeight <= 0;
+        CGFloat navBarHeight = hideWindowBar ? 0 : 44 + stripHeight;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;
         
@@ -1127,6 +1202,14 @@
     } else {
         settings.peripheryInsets = UIEdgeInsetsMake(0, safeAreaInsets.left, safeAreaInsets.bottom, safeAreaInsets.right);
         safeAreaInsets.bottom = safeAreaInsets.left = safeAreaInsets.right = 0;
+        // 3.8.789（用户 2026-12-01 点单）：最大化拉满到顶——本函数
+        // 的返回值决定窗口帧（updateMaximizedFrameWithSettings），
+        // 顶也归零，窗口上沿贴到屏幕顶边、不再露一条壁纸带。
+        // 标题栏随之加高一个顶距（见 updateVerticalConstraints），
+        // 客内容高度与之前一致（窗口高 −59 −44 ＝现在的窗口高
+        // −(59+44)）；客的 peripheryInsets 顶本来就是 0（标题栏
+        // 替它挡安全区），不变。
+        safeAreaInsets.top = 0;
     }
     
     // scale peripheryInsets to match the scale ratio
