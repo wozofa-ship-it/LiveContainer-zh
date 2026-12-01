@@ -74,6 +74,9 @@ struct CZFVPNSettingsView: View {
     @State var vpnPingTotal = 0
     @State var vpnPingPhase = "测延迟"
     @State private var showVPNHelp = false
+    // 第一百零四版：进入拨正顶部只做一次的标记（本视图实例内；
+    // 切分段重建实例会重置，正合“每次切进来拨一次”）。
+    @State private var czfDidSnapTopOnce = false
     // O-7：查看核心日志（只读展示尾部，脱敏后显示）
     @State var showCoreLog = false
     @State var coreLogText = ""
@@ -225,6 +228,23 @@ struct CZFVPNSettingsView: View {
             vpnSubURL = UserDefaults.standard.string(forKey: "CZFVPNSubscriptionURL") ?? ""
             refreshVPNState()
             autoUpdateSubscriptionIfNeeded()
+            // 第一百零四版：新实例首次出现（切分段进来/冷启直达）
+            // 把 Form 拨回真顶部一次——配合 LCTweaksView 的顶部
+            // 插层改法，堵住进入时整页高约 32pt 的错位（见
+            // LCTweaksView 本版注释）；从子页（分流规则等）返回
+            // 时实例还在、标记已置，不拨、不打断原位置。
+            if !czfDidSnapTopOnce {
+                czfDidSnapTopOnce = true
+                czfSnapVPNTop(czfVPNProxy)
+            }
+        }
+        // 第一百零四版：切 Tab 回到模块页时也拨正一次（实例
+        // 跨 Tab 切换存活、onAppear 标记已置的情形）；从子页
+        // 返回不改 selectedTab，不触发。
+        .onChange(of: sharedModel.selectedTab) { newTab in
+            if newTab == .tweaks {
+                czfSnapVPNTop(czfVPNProxy)
+            }
         }
         .onChange(of: vpnSubAutoUpdate) { newValue in
             if newValue {
@@ -1087,6 +1107,15 @@ struct CZFVPNSettingsView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             let text = CZFVPNManager.coreLogTail()
             DispatchQueue.main.async { coreLogText = text }
+        }
+    }
+
+    // 第一百零四版：无动画、下一拍把 Form 拨回真顶部——等进入
+    // 转场与首帧布局落定后再拨，只动滚动位置，不动任何 VPN
+    // 状态（节点/测速/核心/订阅一律不经手）。
+    private func czfSnapVPNTop(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.async {
+            proxy.scrollTo("czfVPNTop", anchor: .top)
         }
     }
 

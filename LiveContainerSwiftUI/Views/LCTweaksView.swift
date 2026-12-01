@@ -1005,7 +1005,27 @@ struct LCTweaksView: View {
 
     var body: some View {
         NavigationView {
-            VStack(spacing: 0) {
+            // 第一百零四版：分段控件从 VStack 流内挪到内容顶部
+            // 安全区插层（safeAreaInset）——原先 VStack{Picker; 滚动
+            // 视图} 里，滚动视图首帧布局未定时帧高按整块算、偏移
+            // 跟着错位：真机录屏逐帧实测，进模块页（切 Tab 回来
+            // 与切分段进来都是）VPN 页内容整体比真顶部高约 32pt
+            // （正好分段控件的高度），第一张卡贴控件过近；用户
+            // 第一次滚动后才弹回真顶部、上下留白才对（行与行
+            // 间距本身不变，错的只是整页纵向偏移）。改插层后
+            // 滚动视图从第一帧就是最终帧高、顶部留白由安全区
+            // 一次给准，进入即最终位置、不再跳。控件本体与
+            // 内边距一字未动，底色条照旧（白色 systemBackground，
+            // 与原条带实测一致），滚动时内容从条带下方过、不透出。
+            Group {
+                if selectedTab == .vpn {
+                    CZFVPNSettingsView()
+                } else {
+                    LCTweakFolderView(baseUrl: selectedTab == .shared ? LCPath.lcGroupTweakPath : LCPath.tweakPath, isRoot: true)
+                        .id(selectedTab)
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
                 // 3.8.413：标题放这层，三个分段都有——原来只在
                 // LCTweakFolderView 里设，切到 VPN 分段时
                 // CZFVPNSettingsView 没设标题，导航栏空了、
@@ -1020,12 +1040,8 @@ struct LCTweaksView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
                 .padding(.vertical, LCTheme.Spacing.s)
-                if selectedTab == .vpn {
-                    CZFVPNSettingsView()
-                } else {
-                    LCTweakFolderView(baseUrl: selectedTab == .shared ? LCPath.lcGroupTweakPath : LCPath.tweakPath, isRoot: true)
-                        .id(selectedTab)
-                }
+                .frame(maxWidth: .infinity)
+                .background(Color(.systemBackground))
             }
             .navigationTitle("lc.tabView.tweaks".loc)
         }
