@@ -82,19 +82,45 @@ struct CZFNavBarColorSchemePinModifier: ViewModifier {
 // 把底色还原成第一次探到时记下的系统原值。字段是系统在
 // 呈现搜索时才装进导航栏的，探针在入窗/更新/外观变化时
 // 多轮重试着色，探到后同值重设、无副作用。
+// 第一百二十一版：真机仍是近实白（用户 2026-12-02 11:24
+// 截图量测：框内 (226–232,239–245,249–254)，与系统默认
+// (233,246,255) 基本重合）——v113 的着色是一次性的：重试
+// 只到入窗后 1.2 秒、之后只在更新/外观变化时重刷；真机上
+// 字段被系统装入/重构（切 Tab、编辑态工具栏重排等）晚于
+// 这个窗口时底色被系统复位、再无人重刷，白板留到下次冷
+// 启。同构复刻里着色恰好能粘住，所以 v113 验收没暴露。
+// 本版三改：①查找放宽三路（原爬法→逐层祖先子树→全窗兜
+// 底，每次施刷都重找、认最新实例）；②在窗期间挂 0.4 秒
+// 自愈拍，底色/玻璃层被复位即补回（同构 harness 破坏模
+// 拟：t=2.5/4.0 把底色复位成实白并摘掉玻璃层，t=7 截
+// 图已自愈）；③iOS 26+ 不再用平色染色——字段底改真玻璃
+// （UIGlassEffect.regular 的效果视图作字段最底层子视图、
+// 字段本体底色清透明），与底部标签栏同种玻璃：同构量测
+// 搜索框内 (148,216,255)、参照玻璃胶囊与标签栏同为
+// (149,216,255)，各通道差 ≤1（平色染色对天空底只能到
+// (147,194,225)，与标签栏玻璃差 (2,22,30)、到不了 ≤10
+// 的口径）。iOS 26 以下回落 v113 的 α 染色（同带自愈
+// 拍）。壁纸关（enabled=false）仍还原系统原值、并摘玻
+// 璃层。只改底：文字、占位、图标、搜索绑定一字不动。
 private final class CZFSearchFieldGlassView: UIView {
     var glassEnabled = true
     private var czfCaptured: [(field: UISearchTextField, color: UIColor?)] = []
     private var czfCapturedBackgrounds: [(view: UIView, color: UIColor?)] = []
+    private weak var czfField: UISearchTextField?
+    private weak var czfGlassView: UIVisualEffectView?
+    private var czfTimer: Timer?
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        // iOS 17+ 外观变化走 trait 注册（旧的 traitCollectionDidChange
-        // 已弃用、仅作 iOS 15/16 回落保留在下面）。
         if #available(iOS 17.0, *) {
             registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: CZFSearchFieldGlassView, _: UITraitCollection) in
                 self.czfApply()
             }
+        }
+        if window != nil {
+            czfStartTimer()
+        } else {
+            czfStopTimer()
         }
         czfApplySoon()
     }
@@ -102,6 +128,20 @@ private final class CZFSearchFieldGlassView: UIView {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         czfApply()
+    }
+
+    private func czfStartTimer() {
+        czfStopTimer()
+        let t = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
+            self?.czfApply()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        czfTimer = t
+    }
+
+    private func czfStopTimer() {
+        czfTimer?.invalidate()
+        czfTimer = nil
     }
 
     func czfApplySoon() {
@@ -113,17 +153,6 @@ private final class CZFSearchFieldGlassView: UIView {
         }
     }
 
-    private func czfFindSearchField() -> UISearchTextField? {
-        var node: UIView? = self
-        while let current = node {
-            if current.subviews.contains(where: { $0 is UINavigationBar }) {
-                return czfSearchField(in: current)
-            }
-            node = current.superview
-        }
-        return nil
-    }
-
     private func czfSearchField(in view: UIView) -> UISearchTextField? {
         if let field = view as? UISearchTextField {
             return field
@@ -132,6 +161,34 @@ private final class CZFSearchFieldGlassView: UIView {
             if let found = czfSearchField(in: subview) {
                 return found
             }
+        }
+        return nil
+    }
+
+    private func czfFindSearchField() -> UISearchTextField? {
+        // 第一路（v113 原法）：向上爬到第一个直辖子视图里有
+        // 导航栏的祖先，在其子树里找。
+        var node: UIView? = self
+        while let current = node {
+            if current.subviews.contains(where: { $0 is UINavigationBar }) {
+                if let f = czfSearchField(in: current) {
+                    return f
+                }
+            }
+            node = current.superview
+        }
+        // 第二路：逐层祖先的子树直搜（字段可能被系统装在导航
+        // 容器之外的兄弟子树里，如独立的搜索呈现容器）。
+        node = superview
+        while let current = node {
+            if let f = czfSearchField(in: current) {
+                return f
+            }
+            node = current.superview
+        }
+        // 第三路：整个窗口兜底。
+        if let win = window {
+            return czfSearchField(in: win)
         }
         return nil
     }
@@ -151,17 +208,76 @@ private final class CZFSearchFieldGlassView: UIView {
         return result
     }
 
-    private func czfApply() {
-        guard window != nil, let field = czfFindSearchField() else { return }
-        let backgrounds = czfPaintedBackgroundViews(in: field)
-        if glassEnabled {
-            if !czfCaptured.contains(where: { $0.field === field }) {
-                czfCaptured.append((field, field.backgroundColor))
-                for bgView in backgrounds
-                where !czfCapturedBackgrounds.contains(where: { $0.view === bgView }) {
-                    czfCapturedBackgrounds.append((bgView, bgView.backgroundColor))
-                }
+    private func czfCaptureIfNeeded(field: UISearchTextField, backgrounds: [UIView]) {
+        if !czfCaptured.contains(where: { $0.field === field }) {
+            czfCaptured.append((field, field.backgroundColor))
+            for bgView in backgrounds
+            where !czfCapturedBackgrounds.contains(where: { $0.view === bgView }) {
+                czfCapturedBackgrounds.append((bgView, bgView.backgroundColor))
             }
+        }
+    }
+
+    private func czfRestore(field: UISearchTextField, backgrounds: [UIView]) {
+        czfGlassView?.removeFromSuperview()
+        czfGlassView = nil
+        if let saved = czfCaptured.first(where: { $0.field === field }) {
+            field.backgroundColor = saved.color
+        }
+        for bgView in backgrounds {
+            if let saved = czfCapturedBackgrounds.first(where: { $0.view === bgView }) {
+                bgView.backgroundColor = saved.color
+            }
+        }
+    }
+
+    func czfApply() {
+        guard window != nil, let field = czfFindSearchField() else { return }
+        czfField = field
+        let backgrounds = czfPaintedBackgroundViews(in: field)
+        if #available(iOS 26.0, *) {
+            czfApplyGlass(field: field, backgrounds: backgrounds)
+        } else {
+            czfApplyTint(field: field, backgrounds: backgrounds)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func czfApplyGlass(field: UISearchTextField, backgrounds: [UIView]) {
+        if !glassEnabled {
+            czfRestore(field: field, backgrounds: backgrounds)
+            return
+        }
+        czfCaptureIfNeeded(field: field, backgrounds: backgrounds)
+        var glass = czfGlassView
+        if glass == nil || glass?.superview !== field {
+            glass?.removeFromSuperview()
+            let effect = UIGlassEffect(style: .regular)
+            let gv = UIVisualEffectView(effect: effect)
+            gv.isUserInteractionEnabled = false
+            field.insertSubview(gv, at: 0)
+            czfGlassView = gv
+            glass = gv
+        }
+        if let gv = glass {
+            let b = field.bounds
+            if gv.frame != b {
+                gv.frame = b
+            }
+            let radius = b.height / 2
+            if gv.layer.cornerRadius != radius {
+                gv.layer.cornerRadius = radius
+                gv.layer.masksToBounds = true
+            }
+        }
+        if field.backgroundColor != .clear {
+            field.backgroundColor = .clear
+        }
+    }
+
+    private func czfApplyTint(field: UISearchTextField, backgrounds: [UIView]) {
+        if glassEnabled {
+            czfCaptureIfNeeded(field: field, backgrounds: backgrounds)
             let dark = field.traitCollection.userInterfaceStyle == .dark
             let glass = dark
                 ? UIColor.white.withAlphaComponent(0.18)
@@ -171,14 +287,7 @@ private final class CZFSearchFieldGlassView: UIView {
                 bgView.backgroundColor = glass
             }
         } else {
-            if let saved = czfCaptured.first(where: { $0.field === field }) {
-                field.backgroundColor = saved.color
-            }
-            for bgView in backgrounds {
-                if let saved = czfCapturedBackgrounds.first(where: { $0.view === bgView }) {
-                    bgView.backgroundColor = saved.color
-                }
-            }
+            czfRestore(field: field, backgrounds: backgrounds)
         }
     }
 }

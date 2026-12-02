@@ -133,7 +133,10 @@ struct CZFVPNSettingsView: View {
         // 释）。只改行高下限与边距，进页落点仍只由安全区插层
         // 决定：同构实测偏移恒等于 −adjustedContentInset、两
         // 时刻不动，落点不回退。
-        .environment(\.defaultMinListRowHeight, 40)
+        // 第一百二十一版：最小行高 40→46、行边距上下 6→8，
+        // 与模块文件夹列表同版同尺放回中间档（见 LCTweaksView
+        // 同版注释）；落点口径不变（插层决定、同构实测复核）。
+        .environment(\.defaultMinListRowHeight, 46)
         // 3.8.589（L121）：同一视图挂多个 .alert/.confirmationDialog 只有最后一个生效——
         // SwiftUI 同一分支只认最外层一个弹窗（sarunw 实证，L120 同款）。
         // 各挪一个 background 叶子、各占一条分支，宿主链上不再留弹窗类修饰符；触发点与按钮一字不动。
@@ -305,7 +308,8 @@ struct CZFVPNSettingsView: View {
         // 释）。本 Form 只有这一段，挂这里即全页生效。
         // 第一百一十六版：上下 10→6，与文件夹列表同尺（真杠杆
         // 是 Form 上的最小行高 40，见 body 处同版注释）。
-        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+        // 第一百二十一版：上下 6→8（同上，最小行高改 46）。
+        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
     }
 
     // O-14：由 vpnSection 拆出，只拆表达式不改逻辑、不改显示顺序。

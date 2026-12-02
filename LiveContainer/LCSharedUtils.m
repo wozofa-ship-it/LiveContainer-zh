@@ -3,7 +3,8 @@
 #import "UIKitPrivate.h"
 #import "utils.h"
 @import MachO;
-// 第一百一十七版：文件打点通道用 POSIX 直写（open/write/fsync）。
+// 第一百一十七版：文件打点通道用 POSIX 直写（open/write/fsync；
+// 第一百二十一版起去掉 fsync、只 open/write/close，见追加函数注）。
 #include <fcntl.h>
 #include <string.h>
 #include <unistd.h>
@@ -549,7 +550,7 @@ void CZFPrewarmCertSuiteRead(void) {
 // 里「死在打点写入本身」一直无法排除）；且旧通道产出的记录
 // 不带版本、无法自证是哪一版留的。本通道改走 app-group 容
 // 器内的普通文件：每步一行、同格式 "epochMs|step|extra"，
-// open/write/fsync 直写，不经 NSUserDefaults、不经
+// open/write 直写，不经 NSUserDefaults、不经
 // cfprefsd。路径由 LiveContainerMain 在进 invokeAppMain 前
 // 经 CZFClassicTraceFilePrepare 备好（lcAppGroupPath 全局在
 // 那时尚未赋值，用的是 LCSharedUtils 现成的 appGroupPath
@@ -618,7 +619,14 @@ static void CZFClassicTraceFileAppendLine(NSString *entry, NSString *step, long 
     const char *bytes = line.UTF8String;
     if (bytes) {
         write(fd, bytes, strlen(bytes));
-        fsync(fd);
+        // 第一百二十一版：去掉 v117 起每步一次的 fsync。本机
+        // 存储/容器链路已证损坏（见上注），v119 撤掉 defaults
+        // 同写后窗口早段只剩这处同步刷盘，真机仍卡死约 20 秒
+        // 被看门狗杀——数据每次都落盘可读（历次记录都收集得
+        // 到），卡的是刷盘确认本身。write 写入的数据在进程被
+        // 杀后仍在内核页缓存里、同次开机内宿主冷启动收集得
+        // 到；fsync 只防断电/崩溃丢数据，与「被杀后留痕」这
+        // 个用途无关，故撤掉，只 open/write/close。
     }
     close(fd);
 }

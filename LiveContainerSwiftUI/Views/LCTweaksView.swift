@@ -171,7 +171,8 @@ struct LCTweakFolderView : View {
                 // 左右 20，与设置页同一把尺。
                 // 第一百一十六版：上下 10→6（与主列表段同改，见
                 // List 链上同版注释：真杠杆是最小行高 40）。
-                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                // 第一百二十一版：上下 6→8（见 List 链同版注释）。
+                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
             }
             if tweakItems.isEmpty {
                 // 空态：照源页格式（图标 + 一句文案）；
@@ -190,7 +191,8 @@ struct LCTweakFolderView : View {
                 }
                 // 第一百一十三版：行边距同主列表段（Section 级）。
                 // 第一百一十六版：上下 10→6，同主列表段。
-                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                // 第一百二十一版：上下 6→8，同主列表段。
+                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
             }
             Section {
                 // 3.8.688（F1）：搜不到的空态——上面“暂无插件”只管
@@ -292,7 +294,8 @@ struct LCTweakFolderView : View {
             // 第一百一十三版：行边距挂本段（上下 10、左右 20，
             // 与设置页同一把尺；Section 级才下传，见设置页注释）。
             // 第一百一十六版：上下 10→6（见 List 链上同版注释）。
-            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            // 第一百二十一版：上下 6→8（同上）。
+            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
         }
         // 3.8.571（L102）：外部写盘后列表要跟上——源页/面板装
         // 插件直接写磁盘，不经过本视图的 tweakItems；切 Tab
@@ -320,6 +323,8 @@ struct LCTweakFolderView : View {
         // 只动数值，列表内容、顺序与动作一字未动。
         // （第一百一十六版续改：上下 10→6 并加最小行高 40，见
         // 下方 searchable 后的同版注释。）
+        // （第一百二十一版再放回中间档：上下 6→8、最小行高
+        // 40→46，见下方 searchable 后的同版注释。）
         // 3.8.688（F1）：插件搜索——挂 List 链上（NavigationView 内，
         // 与 App/源页同款挂法）；prompt 硬编码中文，0 新 key。
         .searchable(text: $czfSearchText, prompt: "搜索模块")
@@ -333,7 +338,14 @@ struct LCTweakFolderView : View {
         // 再配上下边距 6，每行整 40.0（52.3→40.0，−24%），留
         // 缝不贴死。只挂本 List（子文件夹页同一 struct 同尺），
         // 设置页与 App/源页不碰。
-        .environment(\.defaultMinListRowHeight, 40)
+        // 第一百二十一版：放回中间档（用户 2026-12-02 11:23
+        // 真机截图判「模块没间距、顶到本机」——40 行高把行贴
+        // 死、分段条与首卡只剩约 3pt）。对齐设置页现行口径
+        // （第一百二十版真机单行 46pt）：最小行高 40→46、段
+        // 级行边距上下 6→8，每行整 46.0；分段条下边距另在插
+        // 层处由 4 增至 10、条与首卡空档回到约 9pt（见插层
+        // 处同版注释）。VPN 页同尺（CZFVPNSettingsView 同改）。
+        .environment(\.defaultMinListRowHeight, 46)
         // 3.8.692（B2）：搜索后滚列表收键盘——源页/App 页 3.8.688
         // 已覆盖，插件页漏了；现成助手一行，iOS 15 下是 no-op。
         .czfScrollDismissesKeyboard()
@@ -1154,7 +1166,15 @@ struct LCTweaksView: View {
                 // 插层变矮后 Form 的 adjustedContentInset 同步变
                 // 小、首帧偏移仍恒等其负值（同构实测 −163→−155、
                 // 两时刻不动），无任何滚动干预（v111 红线）。
-                .padding(.vertical, LCTheme.Spacing.xs)
+                // 第一百二十一版：下边距 4→10（上边距仍 xs=4）：
+                // v116 收过头，分段条与首卡只剩约 3pt（用户
+                // 11:23 真机判「顶到本机」）；空档随下边距回到
+                // 约 9pt。插层变高后 adjustedContentInset 同步
+                // 变大、VPN 进页首帧偏移仍恒等其负值（同构实
+                // 测，v111 落点不回退）；条顶位置不变、条带下
+                // 沿随边距下移 6pt。
+                .padding(.top, LCTheme.Spacing.xs)
+                .padding(.bottom, 10)
                 .frame(maxWidth: .infinity)
                 .background(Color(.systemBackground))
             }
