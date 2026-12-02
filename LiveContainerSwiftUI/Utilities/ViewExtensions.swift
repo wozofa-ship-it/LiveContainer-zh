@@ -417,6 +417,21 @@ extension View {
         }
     }
 
+    // 滚动内容顶部边距（第一百二十三版）：contentMargins 是
+    // iOS 17+ API，低版本原样返回（本版间距修复只针对现行
+    // 系统，低版本维持现状）。用途见 LCTweaksView 同版注释：
+    // 把「分段条与首卡之间的空档」放进滚动内容里（页底色
+    // 区域），而不是塞进白色条带的内边距里——后者与卡片
+    // 同为白色、真机上看不见（第一百二十一版教训）。
+    @ViewBuilder
+    func czfTopContentMargin(_ length: CGFloat) -> some View {
+        if #available(iOS 17.0, *) {
+            self.contentMargins(.top, length, for: .scrollContent)
+        } else {
+            self
+        }
+    }
+
     // 搜索框玻璃底（第一百一十三版）：见 CZFSearchFieldGlassView
     // 的注释——探针必须挂在导航容器内部的内容上（要沿视图链
     // 爬到本页导航栏），与 czfPinNavBarColorScheme 同层。

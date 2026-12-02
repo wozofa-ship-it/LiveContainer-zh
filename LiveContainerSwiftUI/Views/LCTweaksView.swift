@@ -345,7 +345,21 @@ struct LCTweakFolderView : View {
         // 级行边距上下 6→8，每行整 46.0；分段条下边距另在插
         // 层处由 4 增至 10、条与首卡空档回到约 9pt（见插层
         // 处同版注释）。VPN 页同尺（CZFVPNSettingsView 同改）。
+        // （第一百二十三版更正：上句「空档回到约 9pt」在真机
+        // 上没兑现——插层下边距是条带内部的白边、看不见；
+        // 空档改由下方 czfTopContentMargin 给出，见其注释。）
         .environment(\.defaultMinListRowHeight, 46)
+        // 第一百二十三版：滚动内容顶边距 9pt——分段条与首卡
+        // 之间的空档放这里（页底色在安全区顶与首格之间透
+        // 出）：真结构同构实测（TabView 外壳＋真 List 整段
+        // 搬入）首格恒在安全区顶＋9pt，分段条底→首卡顶的
+        // 可见底色空档 0→约 8–9pt；静止偏移仍恒等于
+        // −adjustedContentInset、两时刻不动，无滚动干预。
+        // 子文件夹页同一 struct 同尺（页顶同样留这 9pt）。
+        // VPN 页（Form、分组样式）首段自带约 35pt 段头空
+        // 档、不缺空档，不挂本边距（同构实测：给 Form 挂
+        // 上反而把它的段头空档压没，不取）。
+        .czfTopContentMargin(9)
         // 3.8.692（B2）：搜索后滚列表收键盘——源页/App 页 3.8.688
         // 已覆盖，插件页漏了；现成助手一行，iOS 15 下是 no-op。
         .czfScrollDismissesKeyboard()
@@ -1166,15 +1180,19 @@ struct LCTweaksView: View {
                 // 插层变矮后 Form 的 adjustedContentInset 同步变
                 // 小、首帧偏移仍恒等其负值（同构实测 −163→−155、
                 // 两时刻不动），无任何滚动干预（v111 红线）。
-                // 第一百二十一版：下边距 4→10（上边距仍 xs=4）：
-                // v116 收过头，分段条与首卡只剩约 3pt（用户
-                // 11:23 真机判「顶到本机」）；空档随下边距回到
-                // 约 9pt。插层变高后 adjustedContentInset 同步
-                // 变大、VPN 进页首帧偏移仍恒等其负值（同构实
-                // 测，v111 落点不回退）；条顶位置不变、条带下
-                // 沿随边距下移 6pt。
+                // 第一百二十一版：下边距曾 4→10 想补空档——
+                // 第一百二十三版更正：那 6pt 加在白色条带内部、
+                // 与卡片同色，真机上看不见（用户 2026-12-02
+                // 14:56 截图实测：条带底 161.0pt、首格约 160pt，
+                // 底色空档为 0；v121 复刻页无 TabView 外壳、搜
+                // 索框落位不同，量出的 9pt 是复刻假象）。本版
+                // 下边距回到 xs=4（条带贴紧控件、条顶不变、带
+                // 高回到 40），空档改由列表侧的内容顶边距给
+                // 出（见 LCTweakFolderView 的 czfTopContentMargin
+                // 注释）；VPN 进页偏移仍恒等其负值（真结构同
+                // 构实测，v111 落点不回退）。
                 .padding(.top, LCTheme.Spacing.xs)
-                .padding(.bottom, 10)
+                .padding(.bottom, LCTheme.Spacing.xs)
                 .frame(maxWidth: .infinity)
                 .background(Color(.systemBackground))
             }
