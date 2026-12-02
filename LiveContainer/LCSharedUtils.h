@@ -21,18 +21,27 @@
 
 // 第一百零五版：经典（全屏）启动装载段打点。仅当待确认标记
 // CZFPendingClassicLaunch 在场（即经典交接后的新进程）时才写，
-// 多任务路恒为空操作。条目格式 "epochMs|step|extra"，存
-// lcUserDefaults 的 CZFClassicLoadTrace 数组；下次宿主冷启动由
-// CZFLaunchFailureLog.collectAtHostLaunch 并入失败记录详情。
-// 普通键值写，写失败最多丢一条痕迹，不影响启动流程本身。
-// 第一百一十七版：双写一条文件通道——app-group 容器内普通
-// 文件 CZFClassicLoadTrace.log，每步一行、同格式，
-// open/write/fsync 直写、不经 NSUserDefaults/cfprefsd；收集
-// 端优先读文件、无文件再回落本数组。路径由 LiveContainerMain
-// 在进 invokeAppMain 前经 CZFClassicTraceFilePrepare 备好。
+// 多任务路恒为空操作。条目格式 "epochMs|step|extra"；下次宿主
+// 冷启动由 CZFLaunchFailureLog.collectAtHostLaunch 并入失败记
+// 录详情。
+// 第一百一十七版：加一条文件通道——app-group 容器内普通文件
+// CZFClassicLoadTrace.log，每步一行、同格式，open/write/fsync
+// 直写、不经 NSUserDefaults/cfprefsd；收集端优先读文件、无文
+// 件再回落 defaults 数组。路径由 LiveContainerMain 在进
+// invokeAppMain 前经 CZFClassicTraceFilePrepare 备好。
+// 第一百一十九版：打点改纯文件——CZFClassicTraceAdd 系列不再
+// 读/写 lcUserDefaults、不再 synchronize（v117 真机记录：客进
+// 程约 6ms 走完 beforeWaitRead 后卡死约 20 秒被看门狗杀，窗口
+// 内剩余的 cfprefsd 暴露只剩打点自身每步两读一写一次全域同
+// 步）。标记状态改由 LiveContainerMain 在入口与 selected 等读
+// 同点读一次、经 CZFClassicTraceSetMarker 存进程全局，打点只
+// 查全局＋写文件；文件备不出来时打点静默跳过。收集端不动
+// （file 优先、defaults 回落读 v118 及更早的旧记录）。
 void CZFClassicTraceAdd(NSString *step);
 void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra);
 void CZFClassicTraceFilePrepare(NSString *appGroupPath);
+void CZFClassicTraceSetMarker(BOOL present, double markerTimeSeconds);
+BOOL CZFClassicTraceMarkerPresent(void);
 
 // 第一百一十二版：宿主侧预热——宿主 UI 进程启动时在后台
 // （CZFPrewarm 队列）先把客进程经典装载段的第一个读走一遍：

@@ -82,11 +82,21 @@ bool sideStoreExist = false;
 }
 @end
 
+// 第一百一十九版：LCIgnoreJITOnLaunch 的入口预读缓存。
+// LiveContainerMain 在入口与 selected 等读同点先读一次存进这
+// 里，checkJITEnabled 优先用缓存——invokeAppMain 的 JIT 门就
+// 此不再经 cfprefsd 读这个键。没经 LiveContainerMain 的进程
+// （客扩展路 LCPrepareGuestExtension / LCRunGuestExtension-
+// WithArgs）缓存无效、仍在调用点现读，与改前逐字一致；该键
+// 是用户设置、本进程内无人写，入口值与调用点值恒等。
+static BOOL czfIgnoreJITOnLaunch = NO;
+static BOOL czfIgnoreJITOnLaunchRead = NO;
+
 static BOOL checkJITEnabled() {
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
     return YES;
 #else
-    if([lcUserDefaults boolForKey:@"LCIgnoreJITOnLaunch"]) {
+    if(czfIgnoreJITOnLaunchRead ? czfIgnoreJITOnLaunch : [lcUserDefaults boolForKey:@"LCIgnoreJITOnLaunch"]) {
         return NO;
     }
     // check if jailbroken
@@ -408,7 +418,12 @@ static NSURL *CZFClassicContainerURLBounded(NSString *groupID, BOOL *outTimedOut
     if (outTimedOut) {
         *outTimedOut = NO;
     }
-    if (![lcUserDefaults dictionaryForKey:@"CZFPendingClassicLaunch"]) {
+    // 第一百一十九版：标记在场与否改查进程全局（LiveContainerMain
+    // 入口读一次存好，见 CZFClassicTraceSetMarker）——本函数在
+    // invokeAppMain 窗口内，不再为判标记现读偏好。标记在本程
+    // 内只在 invokeAppMain 末尾（beforeClear 后）才删，晚于本
+    // 函数全部调用点，入口值与现读值恒等。
+    if (!CZFClassicTraceMarkerPresent()) {
         return [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:groupID];
     }
     __block NSURL *result = nil;
@@ -449,7 +464,10 @@ static NSString *CZFClassicCertificatePasswordBounded(BOOL *outTimedOut) {
     if (outTimedOut) {
         *outTimedOut = NO;
     }
-    if (![lcUserDefaults dictionaryForKey:@"CZFPendingClassicLaunch"]) {
+    // 第一百一十九版：同 CZFClassicContainerURLBounded——标记
+    // 改查进程全局，本函数位于 beforeCertRead→afterCertRead
+    // 窗口正中，不再现读偏好判标记。
+    if (!CZFClassicTraceMarkerPresent()) {
         return LCSharedUtils.certificatePassword;
     }
     __block NSString *result = nil;
@@ -468,7 +486,7 @@ static NSString *CZFClassicCertificatePasswordBounded(BOOL *outTimedOut) {
     return result;
 }
 
-static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, BOOL czfWaitForDebugger, int argc, char *argv[]) {
+static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, BOOL czfWaitForDebugger, NSString *czfHostUrlScheme, NSString *czfSideStoreContainerPath, int argc, char *argv[]) {
     NSString *appError = nil;
     // 第一百零五版：装载段打点（仅经典路写，机制见 LCSharedUtils
     // 的 CZFClassicTraceAdd）。每步一行、只写时间戳，不改本函数
@@ -519,6 +537,13 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 只有键为真时的 sleep(100)。窗口内就此只剩 czfHasCert
     // 指针比较与打点写入本身：下次文件通道的记录停在哪一步，
     // 死点就在那一步的写入或其后的指针比较，再无可推诿的读。
+    // 第一百一十九版：v117 真机记录显示本窗口约 6ms 走完后仍
+    // 卡死约 20 秒——defaults 同写就此撤掉、打点改纯文件（每
+    // 步不再两读一写一次全域同步），判标记与窗口内剩余的标
+    // 准域读（LCIgnoreJITOnLaunch、hostUrlScheme、
+    // specifiedSideStoreContainerPath）全部前挪到
+    // LiveContainerMain 入口同批读完。本窗口现在只剩指针比
+    // 较、键为真时的 sleep(100) 与文件追加写。
     CZFClassicTraceAdd(@"beforeWaitRead");
     if(czfWaitForDebugger) {
         sleep(100);
@@ -627,7 +652,11 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     CZFClassicTraceAddWithExtra(@"afterBundle", [guestAppInfo[@"doUseLCBundleId"] boolValue] ? @"lcid=1" : @"lcid=0");
     
     if(isLiveProcess && !isSideStore) {
-        lcAppUrlScheme = [lcUserDefaults stringForKey:@"hostUrlScheme"];
+        // 第一百一十九版：值改用 LiveContainerMain 入口预读的
+        // 参数（该键由 LiveProcess/main.m 在进 LiveContainerMain
+        // 前刚写入、本进程内其后无人再写，入口值与此处现读恒
+        // 等）；删除动作留在原地、时机不变。
+        lcAppUrlScheme = czfHostUrlScheme;
         [lcUserDefaults removeObjectForKey:@"hostUrlScheme"];
     }
     
@@ -720,7 +749,10 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
 
     if(isSideStore) {
         if(isLiveProcess) {
-            newHomePath = [lcUserDefaults stringForKey:@"specifiedSideStoreContainerPath"];;
+            // 第一百一十九版：同 hostUrlScheme——值改用入口预读
+            // 参数（LiveProcess/main.m 写入、本进程内无人再写），
+            // 删除动作留在原地、时机不变。
+            newHomePath = czfSideStoreContainerPath;
             [lcUserDefaults removeObjectForKey:@"specifiedSideStoreContainerPath"];
         } else {
             newHomePath = [docPath stringByAppendingPathComponent:@"SideStore"];
@@ -1105,10 +1137,16 @@ int LiveContainerMain(int argc, char *argv[]) {
     // defaults 同写）。标记不在场时备路只是存一个字符串、不
     // 落任何文件，宿主 UI 进程与多任务路无感。
     CZFClassicTraceFilePrepare([LCSharedUtils appGroupPath].path);
+    // 第一百一十九版：待确认标记在本入口只读这一次、存进程
+    // 全局（CZFClassicTraceSetMarker）——此后打点与两个限时兜
+    // 底函数（证书密码/容器查询）判标记都查全局，invokeAppMain
+    // 窗口内不再为打点或判标记现读偏好。与下方 selected 等读
+    // 同点：经典客进程能走到这里就证明这一段的偏好读是通的。
+    NSDictionary *czfPendingClassicLaunch = [lcUserDefaults dictionaryForKey:@"CZFPendingClassicLaunch"];
+    CZFClassicTraceSetMarker(czfPendingClassicLaunch != nil, [czfPendingClassicLaunch[@"time"] doubleValue]);
     // 第一百一十四版：进门前段打点。经典路新进程进到本函数的
-    // 第一个可写点（打点靠 lcUserDefaults，上一行刚赋值；待确
-    // 认标记不在场时 CZFClassicTraceAdd 自行返回，宿主 UI 进
-    // 程与多任务路零写入）。判读预置：下次失败记录有 mainEntry
+    // 第一个可写点（待确认标记不在场时 CZFClassicTraceAdd 自
+    // 行返回，宿主 UI 进程与多任务路零写入）。判读预置：下次失败记录有 mainEntry
     // 无 enter＝死在本函数进 invokeAppMain 之前的段内（套件建
     // 置、containerURLForSecurityApplicationGroupIdentifier 查
     // 询、moveSharedAppFolderBack、dumpPreferenceToPath 等都
@@ -1136,6 +1174,17 @@ int LiveContainerMain(int argc, char *argv[]) {
     // 不再有经 cfprefsd 的读；sleep(100) 仍留在 invokeAppMain
     // 原位、仅键为真时执行，语义一字不变，只换读取发生的位置。
     BOOL czfWaitForDebugger = [[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue];
+    // 第一百一十九版：invokeAppMain 窗口内剩余的标准域读一并
+    // 在这里同批读完，窗口内就此零偏好读（打点已纯文件、判标
+    // 记查全局，见上方）。LCIgnoreJITOnLaunch 存 checkJITEnabled
+    // 的入口缓存；hostUrlScheme / specifiedSideStoreContainerPath
+    // 以参数传进 invokeAppMain（两键都由 LiveProcess/main.m 在
+    // 进本函数前写入、本进程内其后无人再写，入口值与窗口内现
+    // 读恒等；两处删除动作仍留在 invokeAppMain 原地、时机不变）。
+    czfIgnoreJITOnLaunch = [lcUserDefaults boolForKey:@"LCIgnoreJITOnLaunch"];
+    czfIgnoreJITOnLaunchRead = YES;
+    NSString *czfHostUrlScheme = [lcUserDefaults stringForKey:@"hostUrlScheme"];
+    NSString *czfSideStoreContainerPath = [lcUserDefaults stringForKey:@"specifiedSideStoreContainerPath"];
     NSString *launchUrl = nil;
     do {
         if(selectedApp) {
@@ -1280,7 +1329,7 @@ int LiveContainerMain(int argc, char *argv[]) {
             lcLaunchURL = launchUrl;
             [lcUserDefaults removeObjectForKey:@"launchAppUrlScheme"];
         }
-        NSString *appError = invokeAppMain(selectedApp, selectedContainer, czfWaitForDebugger, argc, argv);
+        NSString *appError = invokeAppMain(selectedApp, selectedContainer, czfWaitForDebugger, czfHostUrlScheme, czfSideStoreContainerPath, argc, argv);
         if (appError) {
             if(isLiveProcess) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{

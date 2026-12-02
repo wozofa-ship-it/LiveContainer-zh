@@ -553,9 +553,24 @@ void CZFPrewarmCertSuiteRead(void) {
 // cfprefsd。路径由 LiveContainerMain 在进 invokeAppMain 前
 // 经 CZFClassicTraceFilePrepare 备好（lcAppGroupPath 全局在
 // 那时尚未赋值，用的是 LCSharedUtils 现成的 appGroupPath
-// ——同一容器、同值）。旧 defaults 通道保留同写（下方原逻
-// 辑一字未动）：新通道若有未知坑，旧记录还在，不至于全丢。
+// ——同一容器、同值）。v117 时旧 defaults 通道保留同写保底。
+// 第一百一十九版：defaults 同写撤掉、打点改纯文件（理由见
+// LCSharedUtils.h 的 v119 注）。标记不再由打点逐步现读：
+// LiveContainerMain 入口读一次、经 CZFClassicTraceSetMarker
+// 存下面两个进程全局，打点只查全局。收集端仍 file 优先、
+// defaults 回落，v118 及更早的旧记录照常能读。
 static NSString *czfClassicTraceFilePath = nil;
+static BOOL czfClassicTraceMarkerArmed = NO;
+static long long czfClassicTraceMarkerMs = 0;
+
+void CZFClassicTraceSetMarker(BOOL present, double markerTimeSeconds) {
+    czfClassicTraceMarkerArmed = present;
+    czfClassicTraceMarkerMs = (long long)(markerTimeSeconds * 1000.0);
+}
+
+BOOL CZFClassicTraceMarkerPresent(void) {
+    return czfClassicTraceMarkerArmed;
+}
 
 void CZFClassicTraceFilePrepare(NSString *appGroupPath) {
     if (appGroupPath.length == 0) {
@@ -609,45 +624,19 @@ static void CZFClassicTraceFileAppendLine(NSString *entry, NSString *step, long 
 }
 
 // 打点只在经典路新进程里活：宿主交接时立的待确认标记不在场
-// （多任务客、宿主自身）就直接返回，一个键都不写。enter 步
-// 负责清旧账：上一程经典启动成功后打点数组会残留（标记被客
-// 自己清掉、没人收数组），新一程 enter 时若首条时间早于本次
-// 标记，整表丢弃重记，免得下次失败记录串上旧步进。
+// （多任务客、宿主自身）就直接返回，什么都不写。标记状态查
+// 进程全局（LiveContainerMain 入口经 CZFClassicTraceSetMarker
+// 存好），本函数全程不碰偏好服务：组一行、走文件追加（含头
+// 两步的清旧账截断，口径见 CZFClassicTraceFileAppendLine）。
+// 文件路径没备好（非 LiveContainerMain 进程里的零星打点）时
+// 追加函数静默跳过，与 v118 及之前的表现一致。
 void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra) {
-    NSDictionary *pending = [lcUserDefaults dictionaryForKey:@"CZFPendingClassicLaunch"];
-    if (!pending) {
+    if (!czfClassicTraceMarkerArmed) {
         return;
     }
     long long nowMs = (long long)([NSDate date].timeIntervalSince1970 * 1000.0);
     NSString *entry = [NSString stringWithFormat:@"%lld|%@|%@", nowMs, step, extra ?: @""];
-    // 第一百一十七版：文件通道先写——若进程正死在 defaults 的
-    // synchronize 上，这一步已经落盘，收集端能确证它走到了。
-    CZFClassicTraceFileAppendLine(entry, step, (long long)([pending[@"time"] doubleValue] * 1000.0));
-    NSMutableArray<NSString *> *trace = [[lcUserDefaults arrayForKey:@"CZFClassicLoadTrace"] mutableCopy];
-    if ([step isEqualToString:@"enter"] && trace.count > 0) {
-        long long markerMs = (long long)([pending[@"time"] doubleValue] * 1000.0);
-        NSString *first = trace.firstObject;
-        long long firstMs = [[first componentsSeparatedByString:@"|"].firstObject longLongValue];
-        if (firstMs < markerMs - 1000) {
-            trace = nil;
-        }
-    }
-    if (!trace) {
-        trace = [NSMutableArray array];
-    }
-    [trace addObject:entry];
-    while (trace.count > 40) {
-        [trace removeObjectAtIndex:0];
-    }
-    [lcUserDefaults setObject:trace forKey:@"CZFClassicLoadTrace"];
-    // 第一百一十版：打点可信度修复——此前只 setObject 不刷盘，
-    // 进程被 SIGKILL（看门狗/系统杀，正是本机制要观测的死法）
-    // 时未刷出的步进会静默丢失，宿主收集端只读到「下限」、
-    // 会把死点误判在更早的位置（v109 后 AdsPower 记录仍只有
-    // enter 即此嫌疑）。本函数仅在经典标记在场时才真正写，
-    // 经典路每步强制刷盘：每步一次 IPC+落盘、毫秒级、每程
-    // 十余步，换打点从「下限」变「确证」。
-    [lcUserDefaults synchronize];
+    CZFClassicTraceFileAppendLine(entry, step, czfClassicTraceMarkerMs);
 }
 
 void CZFClassicTraceAdd(NSString *step) {
