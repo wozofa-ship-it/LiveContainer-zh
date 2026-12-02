@@ -545,7 +545,19 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // LiveContainerMain 入口同批读完。本窗口现在只剩指针比
     // 较、键为真时的 sleep(100) 与文件追加写。
     CZFClassicTraceAdd(@"beforeWaitRead");
-    if(czfWaitForDebugger) {
+    // 第一百二十四版：经典路（待确认标记在场）跳过这段睡眠。
+    // 定案证据：用户 2026-12-02 崩溃日志（3.8.795）——进程启
+    // 动正好 20.00 秒被 FRONTBOARD 以 0x8BADF00D（进程启动
+    // 看门狗）杀死，主线程栈 sleep → invokeAppMain +500，死
+    // 点就是这个 sleep(100)：经典进程处于 20 秒启动看门狗
+    // 下，键为真时睡 100 秒必被杀。sleep 与键读本身是上游原
+    // 装（与上游 LCBootstrap 逐字一致），病在本机标准域里这
+    // 个值为真（写入方之一是 fork 独有的设置备份恢复，本版
+    // 已把该键移出备份表断复活链）。此处再断一道：标记在场
+    // ＝经典客进程，直接不睡、其余流程逐字不变。多任务/
+    // LiveProcess 路（标记不在场）保留上游原语义，等待调试
+    // 器在那条路上仍可用（那条路不在这个看门狗预算里）。
+    if(czfWaitForDebugger && !CZFClassicTraceMarkerPresent()) {
         sleep(100);
     }
     CZFClassicTraceAdd(@"afterWaitRead");

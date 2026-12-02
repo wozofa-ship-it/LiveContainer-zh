@@ -2212,7 +2212,14 @@ struct LCDataManagementView : View {
         "LCLaunchMultitaskMaximized", "LCLaunchInMultitaskMode",
         "LCFrameShortcutIcons", "LCLoadTweaksToSelf",
         "LCKeepSelectedWhenQuit", "LCKeepAliveEnabled",
-        "LCIgnoreJITOnLaunch", "LCWaitForDebugger",
+        "LCIgnoreJITOnLaunch",
+        // LCWaitForDebugger（等待调试器）不进备份——调试键与
+        // 证书/密码同例排除：旧备份里这个键若是 true，恢复写
+        // 回标准域后，经典启动会在 invokeAppMain 的 sleep(100)
+        // 里被 20 秒启动看门狗杀死（2026-12-02 崩溃日志定案，
+        // 3.8.795）。移出本表后导出不再带它、恢复端
+        // applySettingsDictionary 也不会再写回（导出与恢复共
+        // 用本表这一张）。设置页开关本身与该键的读写一概不动。
         "LCSharePrivateDataWithLiveProcess",
         // 已添加源：2026-10-31 10:59 用户改口，设置备份导出
         // 也要包括已添加源（推翻 04:18 不进备份的决定）。源地址
