@@ -127,7 +127,22 @@
     closeImage = [closeImage imageWithConfiguration:closeConfig];
     UIBarButtonItem *closeButton = [[UIBarButtonItem alloc] initWithImage:closeImage style:UIBarButtonItemStylePlain target:self action:@selector(closeWindow)];
     closeButton.tintColor = [UIColor secondaryLabelColor];
-    
+
+    // 3.8.792（用户 2026-12-02 判「还是有点色差」）：iOS 26+ 给
+    // 导航栏右端一组按钮套了一块共用玻璃胶囊，那是独立于标题栏
+    // 的另一层玻璃——真机采样胶囊内 (213,223,232) 比相邻栏
+    // (199,213,224) 亮 Δ≈(+14,+10,+8)，像浮在栏上的一块亮斑。
+    // 关掉共用背景后三钮直接落在标题栏玻璃上，与栏同一层材质；
+    // 同构实测（天空蓝渐变底）胶囊区与相邻栏 Δ=0、深色底标题
+    // 对比 8.82:1 与改前一致。只动背景层：图标、动作、灰染色
+    // 一律不碰（系统在无胶囊时把按钮命中框放到 44×44 标准
+    // 尺寸，字形落点与大小不变）。
+    if (@available(iOS 26.0, *)) {
+        minimizeButton.hidesSharedBackground = YES;
+        self.maximizeButton.hidesSharedBackground = YES;
+        closeButton.hidesSharedBackground = YES;
+    }
+
     NSArray *barButtonItems = @[closeButton, self.maximizeButton, minimizeButton];
     if([NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"]) {
         // resize handle overlaps the close button, so put the buttons on the left
@@ -348,10 +363,15 @@
     UIVisualEffectView *czfStrip = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
     UIView *czfStripTint = [[UIView alloc] initWithFrame:czfStrip.bounds];
     czfStripTint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    // 3.8.792：浅色下条染色比栏略浓（0.40 对栏的 0.35）——栏的
+    // backgroundColor 合成强度比「模糊层上盖一层染色」略大，同
+    // 构实测同 alpha 时条比栏暗约 Δ(5,3,1)、0.40 时条与栏上/
+    // 中/下三点 Δ≤(4,2,0)；深色实测 0.18 已对齐（Δ≤(4,1,4)，
+    // 0.22 反而过亮），深色不动。
     czfStripTint.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traitCollection) {
         return traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
             ? [UIColor colorWithWhite:1.0 alpha:0.18]
-            : [UIColor colorWithWhite:1.0 alpha:0.35];
+            : [UIColor colorWithWhite:1.0 alpha:0.40];
     }];
     [czfStrip.contentView addSubview:czfStripTint];
     czfStrip.userInteractionEnabled = NO;
