@@ -3574,7 +3574,11 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // ViewExtensions 的 CZFSearchFieldGlassView 注释。
             // 只改底色，搜索绑定/过滤/结果与第一百版的明暗钉
             // 版、第九十版的 placement 都不动。
-            .czfGlassSearchField(enabled: czfBackgroundEnabled)
+            // 第一百二十六版：本调用点（.czfGlassSearchField）
+            // 随探针整套撤除——搜索框改走导航栏抽屉、下拉才
+            // 显示（czfIntegratedSearchable），不再常驻顶栏，
+            // 玻璃底无对象。壁纸开关 czfBackgroundEnabled 本
+            // 体保留（下方壁纸背景仍用）。
             // 全屏壁纸（第一百零六版挂页面根、第一百零七版改挂
             // 内容根）：106 版把 .background 挂在 NavigationView
             // 本体（右括号外）——真机上导航容器的不透明底把图
@@ -4253,6 +4257,8 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         }
         // 第九十版：搜索改为一体——走 czfIntegratedSearchable
         //（iOS 17+ 搜索框进顶栏本体，不再吊一坨在顶栏下方）。
+        // 第一百二十六版：呈现改导航栏抽屉（隐藏、下拉才显
+        // 示），见 czfIntegratedSearchable 同版注释。
         .czfIntegratedSearchable(text: $searchContext.query)
         .sheet(isPresented: $czfGridSettingsShow) {
             CZFAppGridSettingsView(columns: $czfGridColumns, iconSize: $czfGridIconSize, gridMode: $czfGridMode)

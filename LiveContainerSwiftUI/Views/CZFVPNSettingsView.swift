@@ -137,6 +137,19 @@ struct CZFVPNSettingsView: View {
         // 与模块文件夹列表同版同尺放回中间档（见 LCTweaksView
         // 同版注释）；落点口径不变（插层决定、同构实测复核）。
         .environment(\.defaultMinListRowHeight, 46)
+        // 第一百二十六版：本 Form 也挂内容顶边距 9pt，与本机
+        // 段同尺（第一百二十三版文件夹 List 同款助手）。第
+        // 一百二十三版没挂的理由是同构 harness 里 Form 首段
+        // 自带约 35pt 段头空档——用户 2026-12-02 18:21 真
+        // 机截图证明该空档在真机（iOS 26.0）为零：VPN 卡片
+        // 顶死分段条、一点缝没有（harness 的 iOS 27.2 模拟
+        // 器段头模型与真机不符，又一次复刻假象）。按真机事
+        // 实（段头高为 0）建模复验：挂边距后首格＝安全区顶
+        // ＋9，边距并入 adjustedContentInset、静止偏移仍恒
+        // 等于其负值（进页落点口径不变、第一百一十一版红
+        // 线不回退，量测见本版 harness 记录）。行高 46 与
+        // 段级行边距 8/20 不动。
+        .czfTopContentMargin(9)
         // 3.8.589（L121）：同一视图挂多个 .alert/.confirmationDialog 只有最后一个生效——
         // SwiftUI 同一分支只认最外层一个弹窗（sarunw 实证，L120 同款）。
         // 各挪一个 background 叶子、各占一条分支，宿主链上不再留弹窗类修饰符；触发点与按钮一字不动。
