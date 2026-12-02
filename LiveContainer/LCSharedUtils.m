@@ -563,14 +563,31 @@ void CZFPrewarmCertSuiteRead(void) {
 static NSString *czfClassicTraceFilePath = nil;
 static BOOL czfClassicTraceMarkerArmed = NO;
 static long long czfClassicTraceMarkerMs = 0;
+// 第一百二十二版实验：标记「在场」信号独立保存（见下方
+// CZFClassicTraceSetMarker 注）——LCBootstrap 的两个限时兜底
+// （证书密码读、containerURL）靠 CZFClassicTraceMarkerPresent
+// 判经典路，本版只关打点写入，这一信号保持原口径不变。
+static BOOL czfClassicTraceMarkerPresentFlag = NO;
 
 void CZFClassicTraceSetMarker(BOOL present, double markerTimeSeconds) {
-    czfClassicTraceMarkerArmed = present;
+    czfClassicTraceMarkerPresentFlag = present;
+    // 第一百二十二版实验（单变量二分）：武装状态恒存未武装——
+    // CZFClassicTraceAdd/AddWithExtra 在所有进程里直接返回，不
+    // 读偏好、不开文件、不写任何东西，客进程装载路回到 v105
+    // 之前的无打点状态。背景：v119 打点改纯文件＋窗口零偏好
+    // 读、v121 撤 fsync 后真机仍判经典闪退未修好，「等待调试
+    // 器」开关亦已排除；历次记录都停在 beforeWaitRead，其后只
+    // 剩已排除的 sleep 分支与 afterWaitRead 的打点调用本身。
+    // 本版验证打点本身是否真凶：关停后经典启动恢复即坐实打
+    // 点；仍失败则病灶在打点之前的原装路径，转 .ips 终止原因
+    // 定案。调用点、文件通道代码本体、收集端全部保留不删，
+    // 结论出来后决定恢复（武装改回存 present）或根除。
+    czfClassicTraceMarkerArmed = NO;
     czfClassicTraceMarkerMs = (long long)(markerTimeSeconds * 1000.0);
 }
 
 BOOL CZFClassicTraceMarkerPresent(void) {
-    return czfClassicTraceMarkerArmed;
+    return czfClassicTraceMarkerPresentFlag;
 }
 
 void CZFClassicTraceFilePrepare(NSString *appGroupPath) {
