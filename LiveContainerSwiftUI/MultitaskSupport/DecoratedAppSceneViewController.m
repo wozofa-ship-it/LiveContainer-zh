@@ -1210,6 +1210,22 @@
         self.czfStripHeightConstraint.constant = stripHeight;
         self.czfGlassStrip.hidden = stripHeight <= 0;
         CGFloat navBarHeight = hideWindowBar ? 0 : 44 + stripHeight;
+        // 3.8.799（第一百二十五版）：标题栏自身的高度约束只给
+        // 栏本体（44），不再给「条+栏」总高。原先栏帧高 =
+        // navBarHeight（44+条高），栏内容贴在帧顶（3.8.789 实
+        // 测），于是栏的半透明背景（超薄模糊+白染色、自带向下
+        // 渐隐）顺势多盖住客区顶部一条（条高那么多），在客内
+        // 容上方糊出一条蓝色渐变带——用户 2026-12-02 18:13 真
+        // 机报「打开APP颜色不统一」（带约 90→140pt，
+        // (200,216,228) 渐变到客底色）。同构 harness 复现并定
+        // 罪：栏帧 44+条时带出现、栏帧只给 44 时带消失（客区
+        // 顶部采样与客内容 Δ=0）。navBarHeight 仍是客顶锚点与
+        // 场景高度公式的「顶部铬合金总高」，一字不动；栏帧改
+        // 44 后场景公式（栏帧高+条高）也正好等于总高，不再重
+        // 复扣一条（此前客场景比客视图矮一条高、底部露兜底）。
+        // 底部栏模式条恒 0、总高即 44，此改动对它无影响；非最
+        // 大化时条高 0，同样无影响。
+        CGFloat barOnlyHeight = hideWindowBar ? 0 : 44;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;
         
@@ -1227,13 +1243,13 @@
             self.activatedVerticalConstraints = @[
                 [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor],
                 [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-navBarHeight],
-                [self.navigationBar.heightAnchor constraintEqualToConstant:navBarHeight]
+                [self.navigationBar.heightAnchor constraintEqualToConstant:barOnlyHeight]
             ];
         } else {
             self.activatedVerticalConstraints = @[
                 [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:navBarHeight],
                 [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-                [self.navigationBar.heightAnchor constraintEqualToConstant:navBarHeight]
+                [self.navigationBar.heightAnchor constraintEqualToConstant:barOnlyHeight]
             ];
         }
         [NSLayoutConstraint activateConstraints:self.activatedVerticalConstraints];
