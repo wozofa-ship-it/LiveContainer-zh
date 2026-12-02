@@ -3,6 +3,10 @@
 #import "UIKitPrivate.h"
 #import "utils.h"
 @import MachO;
+// 第一百一十七版：文件打点通道用 POSIX 直写（open/write/fsync）。
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
 
 extern NSUserDefaults *lcUserDefaults;
 extern NSString *lcAppUrlScheme;
@@ -538,6 +542,72 @@ void CZFPrewarmCertSuiteRead(void) {
 
 #pragma mark - 第一百零五版：经典启动装载段打点
 
+// 第一百一十七版：文件打点通道。defaults 通道的每步写入含
+// 全域 synchronize、经 cfprefsd 落盘，而本机偏好/容器守护
+// 链路已证损坏（小组件自检 containerURL 为空、宿主改过包
+// 名、双份 LC 并存），写入本身有久等/丢步嫌疑（v114 判读表
+// 里「死在打点写入本身」一直无法排除）；且旧通道产出的记录
+// 不带版本、无法自证是哪一版留的。本通道改走 app-group 容
+// 器内的普通文件：每步一行、同格式 "epochMs|step|extra"，
+// open/write/fsync 直写，不经 NSUserDefaults、不经
+// cfprefsd。路径由 LiveContainerMain 在进 invokeAppMain 前
+// 经 CZFClassicTraceFilePrepare 备好（lcAppGroupPath 全局在
+// 那时尚未赋值，用的是 LCSharedUtils 现成的 appGroupPath
+// ——同一容器、同值）。旧 defaults 通道保留同写（下方原逻
+// 辑一字未动）：新通道若有未知坑，旧记录还在，不至于全丢。
+static NSString *czfClassicTraceFilePath = nil;
+
+void CZFClassicTraceFilePrepare(NSString *appGroupPath) {
+    if (appGroupPath.length == 0) {
+        czfClassicTraceFilePath = nil;
+        return;
+    }
+    // 文件名与 CZFLaunchFailureLog.swift 收集端的字面量对齐，
+    // 改名须两处一起改。
+    czfClassicTraceFilePath = [appGroupPath stringByAppendingPathComponent:@"CZFClassicLoadTrace.log"];
+}
+
+// 追加一行到打点文件。本程头两步（mainEntry / enter）写前先
+// 清旧账：文件首行时间早于本次标记（留着上一程的步进）就整
+// 表截断重记，与 defaults 通道在 enter 清旧数组同口径；
+// mainEntry 也查，是因为它排在 enter 之前——defaults 侧 enter
+// 的清账会连刚写的 mainEntry 一起丢（旧数组首条是旧步进时整
+// 表丢弃），文件通道在这里先截断反而能把 mainEntry 保住。
+// 路径没备好（非 LiveContainerMain 进程里的零星打点，如
+// SecItem 探针在扩展进程）就静默跳过，defaults 通道照常。
+static void CZFClassicTraceFileAppendLine(NSString *entry, NSString *step, long long markerMs) {
+    NSString *path = czfClassicTraceFilePath;
+    if (!path) {
+        return;
+    }
+    const char *cpath = path.fileSystemRepresentation;
+    if ([step isEqualToString:@"mainEntry"] || [step isEqualToString:@"enter"]) {
+        int rfd = open(cpath, O_RDONLY);
+        if (rfd >= 0) {
+            char buf[32];
+            ssize_t n = read(rfd, buf, sizeof(buf) - 1);
+            close(rfd);
+            if (n > 0) {
+                buf[n] = '\0';
+                if (strtoll(buf, NULL, 10) < markerMs - 1000) {
+                    truncate(cpath, 0);
+                }
+            }
+        }
+    }
+    int fd = open(cpath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) {
+        return;
+    }
+    NSString *line = [entry stringByAppendingString:@"\n"];
+    const char *bytes = line.UTF8String;
+    if (bytes) {
+        write(fd, bytes, strlen(bytes));
+        fsync(fd);
+    }
+    close(fd);
+}
+
 // 打点只在经典路新进程里活：宿主交接时立的待确认标记不在场
 // （多任务客、宿主自身）就直接返回，一个键都不写。enter 步
 // 负责清旧账：上一程经典启动成功后打点数组会残留（标记被客
@@ -549,6 +619,10 @@ void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra) {
         return;
     }
     long long nowMs = (long long)([NSDate date].timeIntervalSince1970 * 1000.0);
+    NSString *entry = [NSString stringWithFormat:@"%lld|%@|%@", nowMs, step, extra ?: @""];
+    // 第一百一十七版：文件通道先写——若进程正死在 defaults 的
+    // synchronize 上，这一步已经落盘，收集端能确证它走到了。
+    CZFClassicTraceFileAppendLine(entry, step, (long long)([pending[@"time"] doubleValue] * 1000.0));
     NSMutableArray<NSString *> *trace = [[lcUserDefaults arrayForKey:@"CZFClassicLoadTrace"] mutableCopy];
     if ([step isEqualToString:@"enter"] && trace.count > 0) {
         long long markerMs = (long long)([pending[@"time"] doubleValue] * 1000.0);
@@ -561,7 +635,7 @@ void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra) {
     if (!trace) {
         trace = [NSMutableArray array];
     }
-    [trace addObject:[NSString stringWithFormat:@"%lld|%@|%@", nowMs, step, extra ?: @""]];
+    [trace addObject:entry];
     while (trace.count > 40) {
         [trace removeObjectAtIndex:0];
     }

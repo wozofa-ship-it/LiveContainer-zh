@@ -39,6 +39,13 @@
 //  两侧读写的是同一份）；所有写入都是普通键值写，失败最多
 //  丢一条记录，不反过来影响启动流程。
 //
+//  第一百一十七版起，装载段步进多一条文件通道：guest 每步
+//  以 open/write/fsync 直写 app-group 容器内的
+//  CZFClassicLoadTrace.log（不经 cfprefsd；defaults 数组保
+//  留同写），mainEntry 步的 extra 带宿主版本号。收集时优先
+//  读文件、解析不出有效步进再回落 defaults 数组；弹窗文案
+//  格式不变。
+//
 
 import Foundation
 
@@ -125,17 +132,9 @@ enum CZFLaunchFailureLog {
                 }
             }
         }
-        if let raw = defaults.array(forKey: loadTraceKey) as? [String] {
-            defaults.removeObject(forKey: loadTraceKey)
-            let pendingMs = Int64(pendingTime.timeIntervalSince1970 * 1000)
-            var steps: [(ms: Int64, name: String, extra: String)] = []
-            for entry in raw {
-                let parts = entry.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
-                if parts.count >= 2, let entryMs = Int64(parts[0]), entryMs >= pendingMs - 5000 {
-                    let extra = parts.count > 2 ? String(parts[2]) : ""
-                    steps.append((ms: entryMs, name: String(parts[1]), extra: extra))
-                }
-            }
+        let pendingMs = Int64(pendingTime.timeIntervalSince1970 * 1000)
+        let steps = czfLoadTraceSteps(defaults: defaults, pendingMs: pendingMs)
+        if !steps.isEmpty {
             if let first = steps.first {
                 var segments: [String] = []
                 var prev = first.ms
@@ -159,6 +158,46 @@ enum CZFLaunchFailureLog {
         }
         if notes.isEmpty { return "" }
         return "（" + notes.joined(separator: "；") + "）"
+    }
+
+    /// 解析打点条目（"epochMs|step|extra"），丢掉早于本次标记
+    /// 5 秒以上的旧步进。文件与 defaults 两条通道同格式、同口径。
+    private static func czfParseTraceEntries(_ raw: [String], pendingMs: Int64) -> [(ms: Int64, name: String, extra: String)] {
+        var steps: [(ms: Int64, name: String, extra: String)] = []
+        for entry in raw {
+            let parts = entry.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+            if parts.count >= 2, let entryMs = Int64(parts[0]), entryMs >= pendingMs - 5000 {
+                let extra = parts.count > 2 ? String(parts[2]) : ""
+                steps.append((ms: entryMs, name: String(parts[1]), extra: extra))
+            }
+        }
+        return steps
+    }
+
+    /// 取装载段步进：第一百一十七版起优先文件通道（app-group
+    /// 容器内的 CZFClassicLoadTrace.log，guest 每步 write+fsync
+    /// 直写、不经 cfprefsd；文件名与 LCSharedUtils.m 里
+    /// CZFClassicTraceFilePrepare 的字面量对齐，改名须两处一起
+    /// 改）。文件读后即删（与旧键用后即清同口径）；文件不在、
+    /// 读不出或解析不出有效步进时，回落旧 defaults 通道。
+    private static func czfLoadTraceSteps(defaults: UserDefaults, pendingMs: Int64) -> [(ms: Int64, name: String, extra: String)] {
+        if let groupPath = LCSharedUtils.appGroupPath()?.path {
+            let filePath = (groupPath as NSString).appendingPathComponent("CZFClassicLoadTrace.log")
+            if let content = try? String(contentsOfFile: filePath, encoding: .utf8) {
+                try? FileManager.default.removeItem(atPath: filePath)
+                let lines = content.components(separatedBy: "\n").filter { !$0.isEmpty }
+                let steps = czfParseTraceEntries(lines, pendingMs: pendingMs)
+                if !steps.isEmpty {
+                    defaults.removeObject(forKey: loadTraceKey)
+                    return steps
+                }
+            }
+        }
+        if let raw = defaults.array(forKey: loadTraceKey) as? [String] {
+            defaults.removeObject(forKey: loadTraceKey)
+            return czfParseTraceEntries(raw, pendingMs: pendingMs)
+        }
+        return []
     }
 
     static func allRecords() -> [Record] { loadRecords() }

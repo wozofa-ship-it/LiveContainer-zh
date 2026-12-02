@@ -468,7 +468,7 @@ static NSString *CZFClassicCertificatePasswordBounded(BOOL *outTimedOut) {
     return result;
 }
 
-static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
+static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, BOOL czfWaitForDebugger, int argc, char *argv[]) {
     NSString *appError = nil;
     // 第一百零五版：装载段打点（仅经典路写，机制见 LCSharedUtils
     // 的 CZFClassicTraceAdd）。每步一行、只写时间戳，不改本函数
@@ -511,8 +511,16 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 偏好/容器守护链路已证损坏（小组件自检 containerURL 为
     // 空），若日后坐实死在写入里，候选修法是打点改走普通文件
     // write+fsync、绕开 cfprefsd。本版只加打点，零行为变更。
+    // 第一百一十七版：上面登记的候选修法落地——打点已改文件
+    // 通道先行（write+fsync、不经 cfprefsd，defaults 同写保
+    // 底）；且本窗口唯一的读（LCWaitForDebugger）已挪到
+    // LiveContainerMain 与 selected 等读同点执行、结果以参数
+    // 传入（见 LiveContainerMain 里的注释），这两步现在夹住的
+    // 只有键为真时的 sleep(100)。窗口内就此只剩 czfHasCert
+    // 指针比较与打点写入本身：下次文件通道的记录停在哪一步，
+    // 死点就在那一步的写入或其后的指针比较，再无可推诿的读。
     CZFClassicTraceAdd(@"beforeWaitRead");
-    if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
+    if(czfWaitForDebugger) {
         sleep(100);
     }
     CZFClassicTraceAdd(@"afterWaitRead");
@@ -1090,6 +1098,13 @@ static void exceptionHandler(NSException *exception) {
 int LiveContainerMain(int argc, char *argv[]) {
     lcMainBundle = [NSBundle mainBundle];
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
+    // 第一百一十七版：文件打点通道备路（见 LCSharedUtils 打点
+    // 节）。lcAppGroupPath 全局在下方才赋值，这里先用
+    // LCSharedUtils 现成的 appGroupPath（同一容器、同值）拼出
+    // 打点文件路径备好，mainEntry 起每步双写（文件先行＋旧
+    // defaults 同写）。标记不在场时备路只是存一个字符串、不
+    // 落任何文件，宿主 UI 进程与多任务路无感。
+    CZFClassicTraceFilePrepare([LCSharedUtils appGroupPath].path);
     // 第一百一十四版：进门前段打点。经典路新进程进到本函数的
     // 第一个可写点（打点靠 lcUserDefaults，上一行刚赋值；待确
     // 认标记不在场时 CZFClassicTraceAdd 自行返回，宿主 UI 进
@@ -1100,7 +1115,11 @@ int LiveContainerMain(int argc, char *argv[]) {
     // 在这段）；mainEntry 都没有＝死在本函数之前（dyld 装载阶
     // 段，或系统启动看门狗预算在进门前已烧完）。只加这一步，
     // 不动本函数其他逻辑。
-    CZFClassicTraceAdd(@"mainEntry");
+    // 第一百一十七版：mainEntry 的 extra 带上宿主版本号——旧
+    // 通道的记录不带版本、无法自证是哪一版留的（用户 2026-12-02
+    // 早发来的弹窗就是昨晚旧记录、与新版对不上）；带上版本后
+    // 弹窗里第一步就写明产出版本，新旧一望便知。
+    CZFClassicTraceAddWithExtra(@"mainEntry", [NSString stringWithFormat:@"ver=%@", lcMainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"?"]);
 
     lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName: [LCSharedUtils appGroupID]];
     lcAppUrlScheme = NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0];
@@ -1110,6 +1129,13 @@ int LiveContainerMain(int argc, char *argv[]) {
 
     NSString *selectedApp = [lcUserDefaults stringForKey:@"selected"];
     NSString *selectedContainer = [lcUserDefaults stringForKey:@"selectedContainer"];
+    // 第一百一十七版：LCWaitForDebugger 的读挪到这里——与
+    // selected 等标准域读同点（经典客进程能走到 invokeAppMain
+    // 就证明这一段的标准域读是通的），结果传进 invokeAppMain。
+    // 原窗口内（afterCertRead→afterWait，全窗口唯一的读）就此
+    // 不再有经 cfprefsd 的读；sleep(100) 仍留在 invokeAppMain
+    // 原位、仅键为真时执行，语义一字不变，只换读取发生的位置。
+    BOOL czfWaitForDebugger = [[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue];
     NSString *launchUrl = nil;
     do {
         if(selectedApp) {
@@ -1254,7 +1280,7 @@ int LiveContainerMain(int argc, char *argv[]) {
             lcLaunchURL = launchUrl;
             [lcUserDefaults removeObjectForKey:@"launchAppUrlScheme"];
         }
-        NSString *appError = invokeAppMain(selectedApp, selectedContainer, argc, argv);
+        NSString *appError = invokeAppMain(selectedApp, selectedContainer, czfWaitForDebugger, argc, argv);
         if (appError) {
             if(isLiveProcess) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
