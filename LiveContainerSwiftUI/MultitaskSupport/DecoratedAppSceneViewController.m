@@ -35,6 +35,8 @@
 @property(nonatomic) BOOL czfMinimized;
 // 3.8.586（GEST-4）：还原小窗尺寸净化（定义在 updateOriginalFrame 上方；返回 CGSize，须先声明，否则调用点按 id 推断编不过）。
 - (CGSize)czfSanitizedSmallSizeWithMaxFrame:(CGRect)maxFrame;
+// 3.8.794（第一百二十版）：客场景视图与内容容器的层级显式定序（定义在 setupDecoratedView 下方）。
+- (void)czfAssertGuestViewAboveContentContainer;
 // 3.8.587（BLACKLAUNCH-1）：启动加载遮罩——客场景渲染出第一帧之前窗口是黑底（systemBackground），看着像死了；遮罩盖住黑底、居中转圈，内容一到就撤。
 @property(nonatomic) UIView *czfLoadingOverlay;
 @property(nonatomic) BOOL czfHideLoadingOnNextSettingsUpdate;
@@ -455,6 +457,11 @@
         [_appSceneVC.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_appSceneVC.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]
     ]];
+    // 3.8.794（第一百二十版）：层级显式定序——客视图必须在内容
+    // 容器之上（见下方 czfAssertGuestViewAboveContentContainer
+    // 注释）；setup 的权威位置在此，运行时重排后在 KVO 处理里
+    // 再重申一次。
+    [self czfAssertGuestViewAboveContentContainer];
     
     
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
@@ -463,6 +470,28 @@
     [self updateOriginalFrame];
     // 3.8.587（BLACKLAUNCH-1）：启动加载遮罩（见 interface 注释）。
     [self czfShowLoadingOverlay];
+}
+
+// 3.8.794（第一百二十版）：白屏层级定序——客场景视图必须在内容
+// 容器（fixedPositionContentView，3.8.789 起自带 systemBackground
+// 实色兜底）之上：容器是不透明的，客视图一旦落到它下面，窗口主
+// 体就是一片白（用户 2026-12-02 09:51 真机实报：多任务开 App 一
+// 片白）。此前这条层级只靠 UIStackView 内部重排兜底：setup 里容
+// 器先 sendSubviewToBack、客视图后 insertSubview:atIndex:0（最
+// 底层），平时渲染正常全凭栈视图归位 arranged 子视图时的相对
+// 次序；底部栏开关的 KVO 处理在运行时重加 arranged 子视图（栏
+// 与玻璃条），次序可被翻转，代码里没有任何一处把这条层级写
+// 死。这里在权威位置显式重申：setup 末尾一次、KVO 重排后再一
+// 次。用 insertSubview:aboveSubview: 只把客视图提到容器正上
+// 方——标题栏、玻璃条、缩放手柄、加载遮罩原本都在容器之上，
+// 改后仍在客视图之上，层级关系与此前正常时逐一相同；容器兜底
+// 色、窗口几何（3.8.789）、标题栏三钮（3.8.792）一律不动。已
+// 在正确位置时是原地重插、无副作用。
+- (void)czfAssertGuestViewAboveContentContainer {
+    UIView *container = self.contentView.superview;
+    UIView *guestView = _appSceneVC.view;
+    if (!container || !guestView || guestView.superview != self.view) return;
+    [self.view insertSubview:guestView aboveSubview:container];
 }
 
 
@@ -1048,6 +1077,11 @@
         }
         
         [self updateVerticalConstraints];
+        // 3.8.794（第一百二十版）：上面刚重加/重排过 arranged 子
+        // 视图（栏与玻璃条），客视图与内容容器的层级可能被栈视
+        // 图内部归位翻转——显式重申一次（见 setupDecoratedView
+        // 下方的 czfAssertGuestViewAboveContentContainer 注释）。
+        [self czfAssertGuestViewAboveContentContainer];
         [self adjustNavigationBarButtonSpacingWithNegativeSpacing:-8.0 rightMargin:-4.0];
         
         if(_isMaximized) {

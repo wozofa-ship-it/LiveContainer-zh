@@ -64,11 +64,14 @@ struct LCSettingsIcon: View {
 // 第一百一十三版：用户改令「间距平均稍微小点、留一点缝就行」
 // ——52 → 36 收紧（与模块页 czfModuleSectionSpacing 同值、
 // 同一把尺），仍是 iOS 17+ 才有此口径、低系统保持默认。
+// 第一百二十版：用户 2026-12-02 09:52 真机截图仍判「设置间距
+// 太大」——36 → 20 再收一档（与行高下限 40 + 行边距上下 6 配
+// 套，见 body 处注释）；仍是 iOS 17+ 才有此口径、低系统默认。
 private extension View {
     @ViewBuilder
     func czfSettingsSectionSpacing() -> some View {
         if #available(iOS 17.0, *) {
-            self.listSectionSpacing(36)
+            self.listSectionSpacing(20)
         } else {
             self
         }
@@ -325,13 +328,19 @@ struct LCSettingsView: View {
                 // 的行边距放宽大半没生效）。行级自带 listRowInsets
                 // 的行仍以行级为准。
                 czfHostExpiryBannerSection
-                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 czfSettingsSections
                     .id("czfSettingsTop")
-                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 versionFooter
-                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             }
+            // 第一百二十版：行高下限 40——模块页第一百一十六版验
+            // 过的真杠杆：行高此前被系统默认下限顶住，光改行边
+            // 距压不下去；下限降到 40 后，行边距上下 6 才真正落
+            // 地（单行总高 58.7 → 约 46）。与模块页/VPN 页同值
+            // 同挂法（挂在 Form 本体、经 environment 往行下传）。
+            .environment(\.defaultMinListRowHeight, 40)
             .navigationBarTitle("lc.tabView.settings".loc)
             // 第一百零三版（头号修复）：顶部大空白的根因——本页
             // 一直没钉标题显示模式，NavigationView 默认按大标题
@@ -368,6 +377,12 @@ struct LCSettingsView: View {
             // 法不下传）；图标块 34 不是间距、不动。收完与模
             // 块页同一把尺（行 10/20、节 36）。仍只动数值，
             // 控件、顺序、键、默认值、动作与业务条件一字未动。
+            // 第一百二十版：用户 09:52 真机截图仍判「设置间距太
+            // 大」——引进模块页第一百一十六版验过的行高下限杠
+            // 杆：Form 挂 defaultMinListRowHeight 40（见 Form
+            // 后注释），行边距上下 10 → 6，节间距 36 → 20（见
+            // czfSettingsSectionSpacing）。目标单行总高 58.7 →
+            // 约 46。仍只动数值，普查对账仍是 9 区 44 个控件。
             .czfSettingsSectionSpacing()
             // B-12：32 位 App 全删光、段隐藏时，残留的
             // selected32BitEmulator 选值在 UI 上没处清。
