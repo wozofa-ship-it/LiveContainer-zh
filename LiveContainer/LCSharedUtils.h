@@ -37,6 +37,13 @@
 // 同点读一次、经 CZFClassicTraceSetMarker 存进程全局，打点只
 // 查全局＋写文件；文件备不出来时打点静默跳过。收集端不动
 // （file 优先、defaults 回落读 v118 及更早的旧记录）。
+// 第一百二十二版：单变量实验曾把武装恒置未武装（打点全关
+// 对照）；第一百二十四版定案死点是 sleep(100) 被启动看门狗
+// 杀（0x8BADF00D）、打点洗清。第一百二十七版：武装恢复按
+// 标记在场存 present，通道形态不变；invokeAppMain 后半段
+// （afterWaitRead→beforeClear）另补八步，覆盖容器切换完成
+// 点、伪装钩子段、tweak 注入前后、bundle 加载前、入口找到
+// 后与跳 main 前最后一步，收集端照旧全步拼弹窗。
 void CZFClassicTraceAdd(NSString *step);
 void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra);
 void CZFClassicTraceFilePrepare(NSString *appGroupPath);

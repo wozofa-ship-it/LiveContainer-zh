@@ -566,23 +566,25 @@ static long long czfClassicTraceMarkerMs = 0;
 // 第一百二十二版实验：标记「在场」信号独立保存（见下方
 // CZFClassicTraceSetMarker 注）——LCBootstrap 的两个限时兜底
 // （证书密码读、containerURL）靠 CZFClassicTraceMarkerPresent
-// 判经典路，本版只关打点写入，这一信号保持原口径不变。
+// 判经典路，v122 只关打点写入，这一信号保持原口径不变。
+// 第一百二十四版起 sleep 门控也查它；第一百二十七版打点武
+// 装恢复后它仍是同一口径，两个用途互不影响。
 static BOOL czfClassicTraceMarkerPresentFlag = NO;
 
 void CZFClassicTraceSetMarker(BOOL present, double markerTimeSeconds) {
     czfClassicTraceMarkerPresentFlag = present;
-    // 第一百二十二版实验（单变量二分）：武装状态恒存未武装——
-    // CZFClassicTraceAdd/AddWithExtra 在所有进程里直接返回，不
-    // 读偏好、不开文件、不写任何东西，客进程装载路回到 v105
-    // 之前的无打点状态。背景：v119 打点改纯文件＋窗口零偏好
-    // 读、v121 撤 fsync 后真机仍判经典闪退未修好，「等待调试
-    // 器」开关亦已排除；历次记录都停在 beforeWaitRead，其后只
-    // 剩已排除的 sleep 分支与 afterWaitRead 的打点调用本身。
-    // 本版验证打点本身是否真凶：关停后经典启动恢复即坐实打
-    // 点；仍失败则病灶在打点之前的原装路径，转 .ips 终止原因
-    // 定案。调用点、文件通道代码本体、收集端全部保留不删，
-    // 结论出来后决定恢复（武装改回存 present）或根除。
-    czfClassicTraceMarkerArmed = NO;
+    // 第一百二十二版实验（单变量二分）：武装曾恒置未武装，打
+    // 点全关、客进程装载路回到无打点状态做对照——真机仍死，
+    // 其后用户发来的崩溃日志（3.8.795）定案：死点是 invokeAppMain
+    // 的 sleep(100) 被 20 秒启动看门狗杀（0x8BADF00D），打点洗
+    // 清；第一百二十四版已给 sleep 加经典标记门控、经典路不再
+    // 睡。第一百二十七版：实验结论已定，武装恢复原口径——按
+    // 标记在场存 present。通道形态仍是 v117–v121 定版的纯文件
+    // （open/write/close、无 fsync、无 defaults 读写）。残留症
+    // 状是「首开死、二开成」，第一下死在 afterWaitRead 之后、
+    // 清标记之前的后半段，本版在那段补步进（见 LCBootstrap
+    // invokeAppMain 的 v127 注），下次失败记录直接点名死步。
+    czfClassicTraceMarkerArmed = present;
     czfClassicTraceMarkerMs = (long long)(markerTimeSeconds * 1000.0);
 }
 

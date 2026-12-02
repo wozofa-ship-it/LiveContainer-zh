@@ -561,6 +561,26 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         sleep(100);
     }
     CZFClassicTraceAdd(@"afterWaitRead");
+    // 第一百二十七版：后半段补步进。v124 绕开 sleep 后经典启
+    // 动能开，但残留「首开死、二开成」（用户 2026-12-02
+    // 18:20 定性：第一下闪退、不会自己重开、手点第二次才打
+    // 开）——第一下死在本步之后、beforeClear 之间的后半段。
+    // 这段此前只有 v108 的粗点（afterAppInfo / afterBundle /
+    // beforeBookmark / afterBookmark / afterNUD / afterSecItem /
+    // afterDyldInit / dlopenBegin / dlopenEnd / bundleLoaded /
+    // beforeClear），容器切换完成点、伪装钩子段、TweakLoader
+    // 实际 dlopen 注入、loadAndReturnError 本体、跳进客 main
+    // 前都没有步。本版补八步：afterTweakSetup（tweak 目录与
+    // TweakLoader 软链备好后）、afterHomeSwitch（新 HOME 定
+    // 下、目录建好、容器登记后）、afterSpoofHooks（IDFV/指纹/
+    // 定位伪装钩子装完后）、beforeTweakLoad / afterTweakLoad
+    // （TweakLoader 与 SideStoreSupport 的 dlopen 注入前后）、
+    // beforeBundleLoad（loadAndReturnError 之前）、
+    // afterEntryPoint（客 main 入口找到后）、beforeJump（清标
+    // 记后、跳进客 main 前的最后一步）。每步只走现成的
+    // CZFClassicTraceAdd 单行文件追加，不改任何调用顺序、参
+    // 数与返回值；武装已在 LCSharedUtils 恢复（v122 关停实
+    // 验结论：打点无罪，见彼处注）。本版纯诊断、零行为变更。
     // 第一百一十版：enter→afterJITGate 窗口内再切一刀。
     // afterWait 之前只有两件读：证书密码（共享套件+标准域；
     // 第一百一十二版更正：套件与 appGroupID 虽已在
@@ -695,6 +715,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         NSString *target = [bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"];
         symlink(target.UTF8String, tweakLoaderPath.UTF8String);
     }
+
+    // 第一百二十七版步进：tweak 目录与 TweakLoader 软链备好。
+    CZFClassicTraceAdd(@"afterTweakSetup");
 
     // If JIT is enabled, bypass library validation so we can load arbitrary binaries
     bool isJitEnabled = checkJITEnabled();
@@ -840,6 +863,11 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     
     [LCSharedUtils setContainerUsingByLC:lcAppUrlScheme folderName:dataUUID auditToken:0];
 
+    // 第一百二十七版步进：数据容器切换完成（书签解析、新
+    // HOME 选定、HOME/CFFIXED_USER_HOME 已设、tmp/Inbox 软链
+    // 与目录建好、LCContainerInfo 已读、容器已登记）。
+    CZFClassicTraceAdd(@"afterHomeSwitch");
+
     // Overwrite NSBundle
     overwriteMainNSBundle(appBundle);
 
@@ -983,6 +1011,10 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         }
     }
 
+    // 第一百二十七版步进：伪装钩子段走完（IDFV、设备指纹、
+    // 虚拟定位/朝向，含各段 plist 取值校验与装钩）。
+    CZFClassicTraceAdd(@"afterSpoofHooks");
+
     bool is32bit = [guestAppInfo[@"is32bit"] boolValue];
     if(is32bit) {
         // 3.8.900（L563-3）：32 位崩溃日志键清除与读取不在同一套 defaults——
@@ -1062,6 +1094,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         return appError;
     }
     
+    // 第一百二十七版步进：TweakLoader / SideStoreSupport 的
+    // dlopen 注入之前（客可执行体已 dlopenEnd，这段是注入段）。
+    CZFClassicTraceAdd(@"beforeTweakLoad");
     if([guestAppInfo[@"dontInjectTweakLoader"] boolValue] && ![guestAppInfo[@"dontLoadTweakLoader"] boolValue]) {
         tweakLoaderLoaded = true;
         if([guestAppInfo[@"hideLiveContainer"] boolValue]) {
@@ -1084,9 +1119,14 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         }
     }
     
+    // 第一百二十七版步进：tweak 注入段走完。
+    CZFClassicTraceAdd(@"afterTweakLoad");
+
     // Fix dynamic properties of some apps
     [NSUserDefaults performSelector:@selector(initialize)];
 
+    // 第一百二十七版步进：客 bundle 正式加载（loadAndReturnError）之前。
+    CZFClassicTraceAdd(@"beforeBundleLoad");
     // Attempt to load the bundle. 32-bit bundle will always fail because of 32-bit main executable, so ignore it
     if (!is32bit && ![appBundle loadAndReturnError:&error]) {
         appError = error.localizedDescription;
@@ -1106,6 +1146,10 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         return appError;
     }
 
+    // 第一百二十七版步进：客 main 入口已找到（getAppEntryPoint
+    // 返回非空）。
+    CZFClassicTraceAdd(@"afterEntryPoint");
+
     // 第十六版：guest 已加载完、入口已找到，马上跳进 main——
     // 在这里清掉经典交接的待确认标记（LCSharedUtils 交接开始
     // 时立的 CZFPendingClassicLaunch）。清掉 = 这个 App 起来
@@ -1115,6 +1159,10 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 删是空操作。
     CZFClassicTraceAdd(@"beforeClear");
     [lcUserDefaults removeObjectForKey:@"CZFPendingClassicLaunch"];
+
+    // 第一百二十七版步进：跳进客 main 前的最后一步——记录走
+    // 到这里即证明装载全程走完，死点不在 invokeAppMain 内。
+    CZFClassicTraceAdd(@"beforeJump");
 
     // Go!
     NSLog(@"[LCBootstrap] jumping to main %p", appMain);
