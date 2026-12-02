@@ -655,6 +655,22 @@ struct CZFAppGridCell: View {
     // 设置 #37：App 名晕影按 colorScheme 换色——浅色白晕影、
     // 深色黑晕影（源格子 CZFSourceGridView.swift:316 同款）。
     @Environment(\.colorScheme) private var colorScheme
+    // 第一百二十八版：壁纸明暗判定（CZFBackgroundStore 在设
+    // 定/读取壁纸时算好存标准库）——浅色模式＋壁纸开＋深壁纸
+    // 时名字/版本转白字黑影（现行黑字＋白晕在深绿山水上发糊，
+    // 用户 2026-12-02 19:18 实报）。深色模式本来就是白字，
+    // 不进这条；亮壁纸/无壁纸维持现行口径一字不动。
+    @AppStorage("CZFAppBackgroundEnabled") private var czfBackgroundEnabled = true
+    @AppStorage("CZFAppBackgroundDark") private var czfBackgroundDark = false
+
+    private var czfLightTextOnDarkWallpaper: Bool {
+        colorScheme == .light && czfBackgroundEnabled && czfBackgroundDark
+    }
+    // 影色开关：深色模式（原有）或深壁纸白字（128 版）都用
+    // 黑影，其余用白晕——原 colorScheme 三元的同口径扩展。
+    private var czfUseDarkShadow: Bool {
+        colorScheme == .dark || czfLightTextOnDarkWallpaper
+    }
 
     // O-13：图标归属键——bundlePath 每个 App 唯一 + 明暗。
     private var czfCurrentIconKey: String {
@@ -762,6 +778,10 @@ struct CZFAppGridCell: View {
                     //（3.8.428，设置审计 #37：源格子同款，深色黑晕影、
                     // 浅色白晕影），黑字压在深色背景图上也能读。
                     .font(.footnote)
+                    // 第一百二十八版：深壁纸时名字转白字（影色在
+                    // 下两条 shadow 里随 czfUseDarkShadow 切黑）；
+                    // 其余情形 .primary 与原默认前景一字不差。
+                    .foregroundStyle(czfLightTextOnDarkWallpaper ? Color.white : Color.primary)
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
                     .multilineTextAlignment(.center)
@@ -770,8 +790,8 @@ struct CZFAppGridCell: View {
                     // 压在高对比底图（佛像/水面那类）上仍糊（用户
                     // 18:38 截图），双层后深浅区域都读得清；无背景
                     // 图时晕影色与系统底同向、观感不变。
-                    .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
-                    .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
+                    .shadow(color: czfUseDarkShadow ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
+                    .shadow(color: czfUseDarkShadow ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
             }
             // 副行（F2 3.8.639 立）：原来版本号与签名到期拼在同一行
             //（`"版本 · 剩 5 天"`）。第九十版：到期改走图标角标
@@ -789,11 +809,14 @@ struct CZFAppGridCell: View {
             if !czfCaptionText.isEmpty {
                 Text(czfCaptionText)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    // 第一百二十八版：深壁纸时版本转浅灰白（白
+                    // 0.92，harness 量测后由 0.85 上调保对比度）；
+                    // 其余情形 .secondary 与原口径一致。
+                    .foregroundStyle(czfLightTextOnDarkWallpaper ? Color.white.opacity(0.92) : Color.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
-                    .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
+                    .shadow(color: czfUseDarkShadow ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
+                    .shadow(color: czfUseDarkShadow ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
             }
         }
         // 去阴影（3.8.418）：417 刚加的 AppBannerBG 卡片底撤掉——
@@ -883,14 +906,29 @@ struct CZFAppGridCell: View {
         // 是 App+明暗，cell 复用/滚动走后旧 task 即取消，
         // 取消了就不刷 state，不会刷到已复用的别的 cell。
         .task(id: czfCurrentIconKey) {
-            if CZFAppIconLoader.cachedIconOnly(for: app.appInfo, darkModeIcon: darkModeIcon) != nil {
-                return
-            }
             let key = czfCurrentIconKey
-            let icon = await CZFAppIconLoader.loadIcon(for: app.appInfo, darkModeIcon: darkModeIcon)
-            guard !Task.isCancelled else { return }
-            czfLoadedIcon = icon
-            czfLoadedIconKey = key
+            // 第一百二十八版：取不到图时有界重试——刚装完的 App
+            // 首次生成可能赶上装机写盘未稳而返 nil（GitVault 实
+            // 报），原来一次 nil 就永久占位到 cell 重建；现在每
+            // 轮先复查缓存（别路生成好就直接用），再走后台生
+            // 成（含 128 版模型层兜底解析），最多 3 轮、间隔
+            // 1.2 秒；真没图标的包 3 轮后仍占位，不死循环。
+            for attempt in 0..<3 {
+                if Task.isCancelled { return }
+                if CZFAppIconLoader.cachedIconOnly(for: app.appInfo, darkModeIcon: darkModeIcon) != nil {
+                    return
+                }
+                let icon = await CZFAppIconLoader.loadIcon(for: app.appInfo, darkModeIcon: darkModeIcon)
+                guard !Task.isCancelled else { return }
+                if let icon {
+                    czfLoadedIcon = icon
+                    czfLoadedIconKey = key
+                    return
+                }
+                if attempt < 2 {
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                }
+            }
         }
     }
 
@@ -1190,6 +1228,43 @@ final class CZFBackgroundStore {
     let versionKey: String
     let fileName: String
     var fileURL: URL { LCPath.docPath.appendingPathComponent(fileName) }
+    // 第一百二十八版：壁纸明暗判定——save/load 时算一次平均亮
+    // 度（降采样 48×48、逐像素 0.299/0.587/0.114 加权，量纲为
+    // 0–1 的 sRGB 平均亮度），判定存标准库：darkKey 存 Bool
+    // （深壁纸与否）、lumaKey 存原值备查。阈值 0.52：用户两张
+    // 真壁纸按截图采样推算原图——亮天佛像 ≈0.58、深绿山水
+    // ≈0.45，两侧各留余量。格子文字据此在黑字白晕/白字黑影
+    // 间切换（CZFAppGridCell）；压暗滑杆等既有语义不动。
+    var darkKey: String { versionKey.replacingOccurrences(of: "Version", with: "Dark") }
+    private var lumaKey: String { darkKey + "Luma" }
+    static let czfDarkLumaThreshold = 0.52
+
+    static func czfMeanLuma(of image: UIImage) -> Double? {
+        let side = 48
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let cg = image.cgImage,
+              let ctx = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var sum = 0.0
+        var count = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let a = Double(pixels[i + 3]) / 255.0
+            // 读数是预乘值，先除 alpha 还原（壁纸全不透明时 a=1、无影响）。
+            let r = a > 0 ? Double(pixels[i]) / a : 0
+            let g = a > 0 ? Double(pixels[i + 1]) / a : 0
+            let b = a > 0 ? Double(pixels[i + 2]) / a : 0
+            sum += 0.299 * r + 0.587 * g + 0.114 * b
+            count += 1
+        }
+        guard count > 0 else { return nil }
+        return sum / Double(count) / 255.0
+    }
+
+    private func czfRefreshDarkDecision(from image: UIImage) {
+        guard let luma = Self.czfMeanLuma(of: image) else { return }
+        UserDefaults.standard.set(luma, forKey: lumaKey)
+        UserDefaults.standard.set(luma < Self.czfDarkLumaThreshold, forKey: darkKey)
+    }
     // O-31 壁纸缓存：解码后的图放内存里，版本号没变就直接
     // 用，不再每次进页都从磁盘重读重解一张 1600px 的 JPEG
     //（切 Tab 一次就解一次）。版本键是选图/清除时 +1 的
@@ -1208,6 +1283,11 @@ final class CZFBackgroundStore {
         let image = UIImage(contentsOfFile: fileURL.path)
         cachedImage = image
         cachedVersion = version
+        // 第一百二十八版：旧版本存的壁纸没有明暗判定——首次读
+        // 到时补算一次并存下，之后不再重算（save/clear 维护）。
+        if let image, UserDefaults.standard.object(forKey: darkKey) == nil {
+            czfRefreshDarkDecision(from: image)
+        }
         return image
     }
     func save(_ image: UIImage) {
@@ -1222,10 +1302,17 @@ final class CZFBackgroundStore {
         guard let data = (scaled ?? image).jpegData(compressionQuality: 0.85) else { return }
         try? data.write(to: fileURL, options: .atomic)
         cachedImage = nil
+        // 第一百二十八版：新壁纸存好即算明暗判定（用缩放后的
+        // 图算，与实际存盘内容一致）。
+        czfRefreshDarkDecision(from: scaled ?? image)
     }
     func clear() {
         try? FileManager.default.removeItem(at: fileURL)
         cachedImage = nil
+        // 第一百二十八版：图清了判定一并清，免得残留判定让
+        // 无壁纸时文字还按深壁纸走。
+        UserDefaults.standard.removeObject(forKey: darkKey)
+        UserDefaults.standard.removeObject(forKey: lumaKey)
     }
     var hasImage: Bool {
         FileManager.default.fileExists(atPath: fileURL.path)

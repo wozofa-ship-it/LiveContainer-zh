@@ -23,6 +23,84 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
     return cache;
 }
 
+// 第一百二十八版：图标生成兜底解析——IconServices 生成返 nil
+// 时（用户 2026-12-02 19:18 实报：刚装完的 GitVault 在网格里
+// 一直是占位灰块，同页其他 App 图标正常），按 Info.plist 的图
+// 标声明自己找图，找到就走原路存盘缓存（LCAppIconLight/Dark
+// .png），下次起全走快路径。两路：
+// ① 松散图标文件：CFBundleIcons / CFBundleIcons~ipad 的
+//    CFBundlePrimaryIcon → CFBundleIconFiles（旧式再加
+//    CFBundleIconFile），逐个试 @3x/@2x/.png 后缀，高分优先；
+// ② Asset Catalog：CFBundleIconName（缺省 AppIcon）用
+//    NSBundle 按名取图（与本地 IPA 文件夹 extractIpaInfo 的
+//    已验证路同款），明暗按 traitCollection 选变体。
+// 两路都取不到才返 nil，调用方保持占位（cell 侧另有重试）。
+static UIImage *CZFFallbackIconFromBundleContents(NSString *bundlePath, NSDictionary *infoPlist, BOOL isDarkIcon) {
+    if (bundlePath.length == 0 || ![infoPlist isKindOfClass:NSDictionary.class]) {
+        return nil;
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *baseNames = [NSMutableArray array];
+    for (NSString *iconsKey in @[@"CFBundleIcons", @"CFBundleIcons~ipad"]) {
+        NSDictionary *icons = infoPlist[iconsKey];
+        NSDictionary *primary = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
+        NSArray *files = [primary isKindOfClass:NSDictionary.class] ? primary[@"CFBundleIconFiles"] : nil;
+        if ([files isKindOfClass:NSArray.class]) {
+            for (id f in files) {
+                if ([f isKindOfClass:NSString.class]) {
+                    [baseNames addObject:f];
+                }
+            }
+        }
+    }
+    if ([infoPlist[@"CFBundleIconFile"] isKindOfClass:NSString.class]) {
+        [baseNames addObject:infoPlist[@"CFBundleIconFile"]];
+    }
+    for (NSString *base in baseNames) {
+        NSArray<NSString *> *candidates;
+        if (base.pathExtension.length > 0) {
+            candidates = @[base];
+        } else {
+            candidates = @[
+                [base stringByAppendingString:@"@3x.png"],
+                [base stringByAppendingString:@"@2x.png"],
+                [base stringByAppendingString:@".png"],
+                [base stringByAppendingString:@"@3x"],
+                [base stringByAppendingString:@"@2x"],
+            ];
+        }
+        for (NSString *name in candidates) {
+            NSString *path = [bundlePath stringByAppendingPathComponent:name];
+            if ([fm fileExistsAtPath:path]) {
+                UIImage *img = [UIImage imageWithContentsOfFile:path];
+                if (img) {
+                    return img;
+                }
+            }
+        }
+    }
+    NSString *iconName = nil;
+    NSDictionary *icons = infoPlist[@"CFBundleIcons"];
+    NSDictionary *primary = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
+    if ([primary isKindOfClass:NSDictionary.class] && [primary[@"CFBundleIconName"] isKindOfClass:NSString.class]) {
+        iconName = primary[@"CFBundleIconName"];
+    } else if ([infoPlist[@"CFBundleIconName"] isKindOfClass:NSString.class]) {
+        iconName = infoPlist[@"CFBundleIconName"];
+    }
+    NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
+    if (bundle) {
+        UITraitCollection *traits = [UITraitCollection traitCollectionWithUserInterfaceStyle:isDarkIcon ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight];
+        NSArray<NSString *> *names = iconName ? @[iconName, @"AppIcon"] : @[@"AppIcon"];
+        for (NSString *name in names) {
+            UIImage *img = [UIImage imageNamed:name inBundle:bundle compatibleWithTraitCollection:traits];
+            if (img) {
+                return img;
+            }
+        }
+    }
+    return nil;
+}
+
 
 @implementation LCAppInfo
 
@@ -303,6 +381,14 @@ static NSCache<NSString *, UIImage *> *LCAppInfoIconCache(void) {
     // generate and save icon cache to disk
     if(!uiIcon) {
         uiIcon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:isDarkIcon hasBorder:YES];
+        // 第一百二十八版：IconServices 生成返 nil 时走兜底解析
+        // （见 CZFFallbackIconFromBundleContents）——刚装完的
+        // App 若生成赶上装机写盘/签名未稳会返 nil，原来就永
+        // 久占位；兜底按 Info.plist 声明找松散图/资产目录图，
+        // 找到同样存盘，之后全走快路径。
+        if(!uiIcon) {
+            uiIcon = CZFFallbackIconFromBundleContents(_bundlePath, _infoPlist, isDarkIcon);
+        }
         saveCGImage([uiIcon CGImage], cachedIconUrl);
     }
     
