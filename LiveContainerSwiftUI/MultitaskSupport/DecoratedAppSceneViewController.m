@@ -388,10 +388,11 @@
     
     CGRect contentFrame = CGRectMake(0, 0, self.view.frame.size.width, self.view.frame.size.height - navBarHeight);
     UIView *fixedPositionContentView = [[UIView alloc] initWithFrame:contentFrame];
-    // 3.8.789：内容区实色兜底（原挂在根视图上；根视图为标题栏
-    // 玻璃改透明后挪到这里）——客内容未渲染/已终止时窗口主体
-    // 仍是实色，不透出宿主界面。
-    fixedPositionContentView.backgroundColor = UIColor.systemBackgroundColor;
+    // 3.8.807：内容容器底色改回透明（撤 3.8.789 的实色兜底）——
+    // 一变量验证 Mori 全白：定序断言有盲区（客视图晚挂接时静默
+    // 返回），客视图落到不透明容器之下即被盖成纯白；改回透明后
+    // 层序翻转也看得见。定序逻辑与断言本身不动。
+    fixedPositionContentView.backgroundColor = UIColor.clearColor;
     self.contentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     if([NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"]) {
         [self.view insertArrangedSubview:fixedPositionContentView atIndex:0];
