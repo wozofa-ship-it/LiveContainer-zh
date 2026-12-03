@@ -922,7 +922,18 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 钥匙串想进备份，唯一路是钩子把它重定向到共享组（桥能读的 128 组里）。
     // 只开 SecItem 不开 NSFM：后台“App已被终止”是 2026-10-19 禁三个钩子
     // 的原因，NSFM（AppGroup 重定向）继续保持禁用以避开它。
-    SecItemGuestHooksInit();
+    // 3.8.810（第一百三十六版·Mori 全白第二刀，一变量验证）：恢复 3.8.372
+    // 之前的门控——SecItem 钩子只给隔离容器装，非隔离容器跳过，条件与
+    // 2026-10-27（cc4d064f）定版逐字一致。背景：Mori 多任务全白，第一刀
+    // （3.8.807 窗口容器底改透明）已排除、单 App VPN 用户已排除；审计
+    // 第 3 名指向本钩子：无条件安装＋访问组改写（SecItem.m:118-160），
+    // 启动早期先读自有组令牌的 App 拿到改道后的空结果、首帧永不出。
+    // Mori 出画面即坐实；仍白则本名排除。代价先说清：非隔离 App 的
+    // 钥匙串不再被重定向进共享组，钥匙串桥对这部分 App 的备份覆盖
+    // 回到 3.8.372 之前的状态；隔离容器的隔离行为一字不变。
+    if ([guestContainerInfo[@"isolateAppGroup"] boolValue]) {
+        SecItemGuestHooksInit();
+    }
     CZFClassicTraceAdd(@"afterSecItem");
     if ([guestContainerInfo[@"isolateAppGroup"] boolValue]) {
         NSFMGuestHooksInit();
