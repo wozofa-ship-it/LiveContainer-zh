@@ -49,6 +49,49 @@ static void CZFMTGuestTrace(NSString *step, NSString *extra) {
     close(fd);
 }
 
+// 第一百三十八版 [MT] 探针（客侧窗口定点）：811 真机判读
+// 已定「场景递到、连上、内容挂上、引导跑完，病在连上没画
+// 出」，但 Mori 的主窗口本身什么状态一直没测过。本版把镜
+// 头对准窗口：显形/装根 VC 的关键时刻记 frame/hidden/
+// windowScene/场景 bounds/根 VC/层级，再在场景连接落地后
+// +1s/+3.5s 各 dump 一次全量窗口（等宿主 settings diff 传
+// 播完的落定态），同行带 UIScreen 主屏 bounds 与场景
+// coordinateSpace bounds——下一轮就能判「窗口生下来就是零
+// 尺寸（尺寸源在出生那刻是 {0,0}）」还是「窗口好端端、内
+// 容没装上/没提交」。只写日志、零行为改动：新增的
+// setRootViewController: 钩子只在原实现之后记一行，
+// makeKeyAndVisible 的加记也在原实现之后。
+static NSString *CZFMTWindowState(UIWindow *w) {
+    if (!w) return @"win=nil";
+    NSString *sceneBounds = @"-";
+    if (w.windowScene) {
+        sceneBounds = NSStringFromCGRect(w.windowScene.coordinateSpace.bounds);
+    }
+    return [NSString stringWithFormat:@"win=%p|cls=%@|f=%@|hid=%d|scene=%d|sb=%@|root=%@|lvl=%g|key=%d|sup=%d",
+        (void *)w, NSStringFromClass(w.class), NSStringFromCGRect(w.frame), (int)w.hidden,
+        w.windowScene != nil, sceneBounds,
+        w.rootViewController ? NSStringFromClass(w.rootViewController.class) : @"nil",
+        w.windowLevel, (int)w.isKeyWindow, w.layer.superlayer != nil];
+}
+
+static void CZFMTDumpWindows(NSString *tag) {
+    NSMutableString *sb = [NSMutableString stringWithFormat:@"tag=%@|screen=%@",
+        tag, NSStringFromCGRect(UIScreen.mainScreen.bounds)];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class]) {
+            [sb appendFormat:@"|scb=%@", NSStringFromCGRect(((UIWindowScene *)scene).coordinateSpace.bounds)];
+            break;
+        }
+    }
+    NSArray<UIWindow *> *windows = UIApplication.sharedApplication.windows;
+    [sb appendFormat:@"|n=%lu", (unsigned long)windows.count];
+    NSUInteger cap = MIN(windows.count, (NSUInteger)6);
+    for (NSUInteger i = 0; i < cap; i++) {
+        [sb appendFormat:@";%@", CZFMTWindowState(windows[i])];
+    }
+    CZFMTGuestTrace(@"guestWinDump", sb);
+}
+
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
@@ -663,6 +706,20 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // 第一百三十七版 [MT] 探针 P2：原实现返回后连接落没落
     // 地——看已连接场景数（0＝原实现没连上）。
     CZFMTGuestTrace(@"guestConnectEnd", [NSString stringWithFormat:@"scenes=%lu", (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
+    // 第一百三十八版 [MT] 探针：连接落地后 +1s/+3.5s 各
+    // dump 一次全量窗口状态——等宿主 settings 传播完，看老
+    // App 主窗口的落定 frame/scene/根 VC。每进程最多两轮，
+    // 防重连刷屏（写入器另有 400 行总上限兜底）。
+    static int czfMTDumpRounds = 0;
+    if (czfMTDumpRounds < 2) {
+        czfMTDumpRounds++;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            CZFMTDumpWindows(@"+1s");
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            CZFMTDumpWindows(@"+3.5s");
+        });
+    }
 }
 
 -(BOOL)hook__handleDelegateCallbacksWithOptions:(id)arg1 isSuspended:(BOOL)arg2 restoreState:(BOOL)arg3 {
@@ -722,6 +779,9 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
             swizzle(UIWindow.class, @selector(makeKeyAndVisible), @selector(hook_makeKeyAndVisible));
             swizzle(UIWindow.class, @selector(makeKeyWindow), @selector(hook_makeKeyWindow));
             swizzle(UIWindow.class, @selector(setHidden:), @selector(hook_setHidden:));
+            // 第一百三十八版 [MT] 探针：根 VC 装窗时刻留痕（只记
+            // 录、原实现之后，见 UIWindow(hook) 的 hook_setRootViewController:）。
+            swizzle(UIWindow.class, @selector(setRootViewController:), @selector(hook_setRootViewController:));
             // Fix apps that do not support UISceneDelegate getting 0 status bar frame
             swizzle(UIApplication.class, @selector(statusBarFrame), @selector(hook_statusBarFrame));
         }
@@ -837,6 +897,15 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 - (void)hook_makeKeyAndVisible {
     [self updateWindowScene];
     [self hook_makeKeyAndVisible];
+    // 第一百三十八版 [MT] 探针：窗口被要求显形之后的当刻
+    // 状态（updateWindowScene 记的是显形前，这条补显形后）。
+    CZFMTGuestTrace(@"guestWinShow", CZFMTWindowState(self));
+}
+- (void)hook_setRootViewController:(UIViewController *)rootViewController {
+    [self hook_setRootViewController:rootViewController];
+    // 第一百三十八版 [MT] 探针：根 VC 装上窗口的这一刻——
+    // 内容有没有提交给窗口、提交时窗口是什么状态。
+    CZFMTGuestTrace(@"guestWinRoot", CZFMTWindowState(self));
 }
 - (void)hook_makeKeyWindow {
     [self updateWindowScene];
@@ -860,6 +929,8 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // 第一百三十七版 [MT] 探针 P3：老 App 窗口补 scene 的结
     // 果——当时已连接场景几个、本窗挂上没（scenes=0 或
     // attached=0 又永不纠正，即考古名次 4 的失效形态）。
-    CZFMTGuestTrace(@"guestUpdateWindowScene", [NSString stringWithFormat:@"scenes=%lu|attached=%d", (unsigned long)UIApplication.sharedApplication.connectedScenes.count, self.windowScene != nil]);
+    // 第一百三十八版续：尾巴带上本窗全状态（frame/scene
+    // bounds/根 VC/层级），与 guestWinShow/guestWinRoot 对照。
+    CZFMTGuestTrace(@"guestUpdateWindowScene", [NSString stringWithFormat:@"scenes=%lu|attached=%d|%@", (unsigned long)UIApplication.sharedApplication.connectedScenes.count, self.windowScene != nil, CZFMTWindowState(self)]);
 }
 @end
