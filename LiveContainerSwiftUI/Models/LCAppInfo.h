@@ -88,4 +88,7 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 - (NSDictionary *)generateWebClipConfigWithContainerId:(NSString*)containerId iconStyle:(GeneratedIconStyle)style;
 - (void)save;
 - (void)patchExecAndSignIfNeedWithCompletionHandler:(void(^)(bool success, NSString* errorInfo))completetionHandler progressHandler:(void(^)(NSProgress* progress))progressHandler  forceSign:(BOOL)forceSign;
+// 第一百三十版：首开校验预热——待办标记取走（置位点在 patchExecAndSignIfNeed 两处存指纹处）＋全包验签预热本体，见 .m 实现处注释。
+- (BOOL)czfTakeSignPrewarmPending;
+- (NSInteger)czfPrewarmCodeSignatures;
 @end

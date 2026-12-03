@@ -1500,6 +1500,24 @@ class LCAppModel: ObservableObject, Hashable {
                 try? FileManager.default.removeItem(at: preloadURL)
             }
         }
+        // 第一百三十版：首开校验预热——客包刚（重）签完、从未
+        // 执行后的第一次启动，客进程要在 20 秒看门狗预算内
+        // 逐页验签＋冷页载入，第一下可能烧满被杀、第二下全热
+        // 稳过（深挖报告头号嫌疑）。签名落盘指纹时 LCAppInfo
+        // 置了待办标记（含安装时签的包——那种包启动时指纹命
+        // 中、靠指纹变化判定轮不到），在三路交接分发之前取
+        // 走：置着就先在宿主进程把全包验签跑完再交接；没置
+        // 位（常规启动）不调预热本体、零新增开销。每启一行
+        // 日志留证（与 runApp 出口行同渠道）：pending/files/
+        // ms 三项，常规启动 pending=0、files=0、ms≈0。
+        let czfPrewarmStart = Date()
+        let czfPrewarmPending = await MainActor.run { appInfo.czfTakeSignPrewarmPending() }
+        var czfPrewarmFiles = 0
+        if czfPrewarmPending {
+            czfPrewarmFiles = appInfo.czfPrewarmCodeSignatures()
+        }
+        let czfPrewarmMs = Int(Date().timeIntervalSince(czfPrewarmStart) * 1000)
+        CZFHitTestLog.czfHitTestLogLine("[CZF-Launch] prewarm pending=\(czfPrewarmPending) files=\(czfPrewarmFiles) ms=\(czfPrewarmMs)")
         // JIT 确认取消时不盖“最近启动”：delegate 的 jitLaunch 返 Bool，
         // 取消返 false；其它路（多任务/直接启动）照常盖戳。
         var czfDidLaunch = true

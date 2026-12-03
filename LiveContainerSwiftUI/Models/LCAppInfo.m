@@ -780,6 +780,9 @@ static UIImage *CZFFallbackIconFromBundleContents(NSString *bundlePath, NSDictio
                 if (execSize && execMtime) {
                     info[@"LCLastVerifiedExecSize"] = execSize;
                     info[@"LCLastVerifiedExecMtime"] = execMtime;
+                    // 第一百三十版：指纹刚落盘＝这批文件刚被验过/签过
+                    // 且从未执行，置首开预热待办（启动路取走后预热）。
+                    info[@"CZFSignPrewarmPending"] = @YES;
                     [self save];
                 }
                 [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
@@ -816,6 +819,10 @@ static UIImage *CZFFallbackIconFromBundleContents(NSString *bundlePath, NSDictio
                                 if (currentTeam) {
                                     info[@"LCLastVerifiedExecTeam"] = currentTeam;
                                 }
+                                // 第一百三十版：同上，刚重签完置首开预热
+                                // 待办——装完就签的包靠它在第一次打开时
+                                // 也能预热（那种包启动时指纹是命中的）。
+                                info[@"CZFSignPrewarmPending"] = @YES;
                                 [self save];
                             }
                             completetionHandler(YES, [error localizedDescription]);
@@ -832,6 +839,98 @@ static UIImage *CZFFallbackIconFromBundleContents(NSString *bundlePath, NSDictio
             if (progress) {
                 progressHandler(progress);
             }
+}
+
+// 第一百三十版：首开预热待办的取走——patchExecAndSignIfNeed
+// 两处存指纹点在（重）签/验签落盘时置 CZFSignPrewarmPending，
+// 启动路（LCAppModel.runApp 交接前）调本方法取走：置着就清掉
+// 落盘并返 YES，调用方随即跑下面的全包预热；没置位返 NO、
+// 零动作。为什么不用「启动前后指纹变没变」当触发：安装路装
+// 完就签一遍、指纹在装机时已落盘，第一次打开时指纹是命中
+// 的、启动前后不变——正是用户报的「刚装完首开死」那种包，
+// 靠指纹变化判定永远轮不到预热。待办标记把「刚签完、从未
+// 执行」这个状态本身存下来，装机签的与启动时重签的两路都
+// 覆盖。改 _info＋save，须在主线程调（调用方已包 MainActor）。
+- (BOOL)czfTakeSignPrewarmPending {
+    if (![_info[@"CZFSignPrewarmPending"] boolValue]) {
+        return NO;
+    }
+    [_info removeObjectForKey:@"CZFSignPrewarmPending"];
+    [self save];
+    return YES;
+}
+
+// 第一百三十版：首开校验预热本体——把客包的逐页验签＋冷页
+// 载入提前在宿主进程里跑完。机制：刚（重）签完的客包全部
+// Mach-O 从未执行，客进程首启要在 20 秒启动看门狗预算内
+// dlopen 时逐页验签＋冷载入，本机热等级高时第一下可能烧满
+// 被杀、第二下全热稳过（深挖报告 firstopen-audit.md 头号
+// 嫌疑）。这里对主可执行、Frameworks 内的框架本体与 dylib、
+// PlugIns 内的 appex 可执行、包根目录 dylib 逐个走与签名
+// 判定同源的 checkCodeSignature（F_ADDFILESIGS_RETURN＋
+// F_CHECK_LV，内核侧完成整文件验签、已验页状态记在 vnode
+// 上跨进程生效），再顺读一遍文件把页带进页缓存。返回实际
+// 预热的文件数。只读盘、不写文件、不改任何状态；只用 init
+// 后不变的 _bundlePath＋磁盘读（不碰 _info/_infoPlist），
+// 可在后台线程调。
+- (NSInteger)czfPrewarmCodeSignatures {
+    NSString *appPath = self.bundlePath;
+    if (appPath.length == 0) {
+        return 0;
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *targets = [NSMutableArray array];
+    // 主可执行（Info.plist 从盘读）
+    NSDictionary *mainInfo = [NSDictionary dictionaryWithContentsOfFile:[appPath stringByAppendingPathComponent:@"Info.plist"]];
+    NSString *mainExec = [mainInfo isKindOfClass:NSDictionary.class] ? mainInfo[@"CFBundleExecutable"] : nil;
+    if ([mainExec isKindOfClass:NSString.class] && mainExec.length > 0) {
+        [targets addObject:[appPath stringByAppendingPathComponent:mainExec]];
+    }
+    // Frameworks：框架本体＋dylib
+    NSString *frameworksPath = [appPath stringByAppendingPathComponent:@"Frameworks"];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:frameworksPath error:nil]) {
+        NSString *full = [frameworksPath stringByAppendingPathComponent:name];
+        if ([name.pathExtension isEqualToString:@"framework"]) {
+            NSString *bin = [full stringByAppendingPathComponent:name.stringByDeletingPathExtension];
+            if ([fm fileExistsAtPath:bin]) {
+                [targets addObject:bin];
+            }
+        } else if ([name.pathExtension isEqualToString:@"dylib"]) {
+            [targets addObject:full];
+        }
+    }
+    // 包根目录 dylib（注入件若落在此处一并带上）
+    for (NSString *name in [fm contentsOfDirectoryAtPath:appPath error:nil]) {
+        if ([name.pathExtension isEqualToString:@"dylib"]) {
+            [targets addObject:[appPath stringByAppendingPathComponent:name]];
+        }
+    }
+    // PlugIns：appex 可执行
+    NSString *pluginsPath = [appPath stringByAppendingPathComponent:@"PlugIns"];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:pluginsPath error:nil]) {
+        if (![name.pathExtension isEqualToString:@"appex"]) {
+            continue;
+        }
+        NSString *appexPath = [pluginsPath stringByAppendingPathComponent:name];
+        NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:[appexPath stringByAppendingPathComponent:@"Info.plist"]];
+        NSString *exec = [plist isKindOfClass:NSDictionary.class] ? plist[@"CFBundleExecutable"] : nil;
+        if ([exec isKindOfClass:NSString.class] && exec.length > 0) {
+            [targets addObject:[appexPath stringByAppendingPathComponent:exec]];
+        }
+    }
+    NSInteger warmed = 0;
+    uint8_t *buffer = malloc(1024 * 1024);
+    for (NSString *path in targets) {
+        checkCodeSignature(path.fileSystemRepresentation);
+        NSInputStream *stream = [NSInputStream inputStreamWithFileAtPath:path];
+        [stream open];
+        while ([stream read:buffer maxLength:1024 * 1024] > 0) {
+        }
+        [stream close];
+        warmed++;
+    }
+    free(buffer);
+    return warmed;
 }
 
 - (NSString *)patchGuestExtensions {
