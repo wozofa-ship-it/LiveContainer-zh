@@ -1157,6 +1157,15 @@ private struct LCSourcesRootView: View, Equatable {
     @State private var sourcePendingRemoval: AltStoreSourcesViewModel.SourceItem?
     @ObservedObject public var searchContext: SearchContext = SearchContext()
     @State private var expandedSources: Set<URL> = []
+    // 第一百三十五版：源页改手风琴——默认全收起、一次只展开一个
+    // （用户 2026-12-03 20:12 亲定：源多了全铺开、几十个图标一起
+    // 现加载直接卡）。expandedSources 自此至多一个元素；展开对象
+    // 持久化：CZFSourceExpandedID 存展开源的 feed URL 原文（空串 =
+    // 无展开，用户手动全收起也是合法状态），CZFSourceExpandedInit
+    // 区分「从没存过」（首次安装 → 默认展开第一个）与「存过且为
+    // 空」。写回统一走 onChange(of: expandedSources) 一处。
+    @AppStorage("CZFSourceExpandedID") private var czfStoredExpandedSourceID: String = ""
+    @AppStorage("CZFSourceExpandedInit") private var czfSourceExpandedInit: Bool = false
     // 源中 #3：上次见过的源 id 集合——onChange 里用它判断哪个
     // 源是真正新加入的（只用 expandedSources 作基准不行：
     // 被用户收起的旧源也不在展开集里，会被误判为新源）。
@@ -1593,7 +1602,13 @@ private struct LCSourcesRootView: View, Equatable {
                                 // 再按本源 apps 取子集；实参按声明顺序，
                                 // 在 dylibInstallingIDs 之后。
                                 updatableAppsForSource: czfUpdatableApps(for:),
-                                onUpdateSourceApps: czfUpdateSourceApps(apps:)
+                                onUpdateSourceApps: czfUpdateSourceApps(apps:),
+                                // 第一百三十五版：手风琴——网格模式与列表
+                                // 模式共用同一份展开集（至多一个元素）；
+                                // 展开对象取集合首元，点头部箭头走同一处
+                                // toggleExpansion（展开一个、收起其余）。
+                                expandedSourceID: expandedSources.first,
+                                onToggleExpand: { toggleExpansion(for: $0) }
                             )
                             .padding(.horizontal)
                         } else {
@@ -2300,14 +2315,18 @@ private struct LCSourcesRootView: View, Equatable {
             if czfIpaFolderURL == nil {
                 czfIpaFolderURL = CZFLocalIpaFolderStore.restore()
             }
-            // 设置 #22：只在首次出现时全展开，之后切 Tab 回源页
-            // 保留 expandedSources，不再无条件全展开。原来这行
-            // 写在 isViewAppeared 守卫之外，每次出现都全展开；
-            // 且 isViewAppeared 原来只在有 deepLink 时才置真，
-            // 无深链时永远 false、首次判断也失效——这里首次出
-            // 现时先置真，deepLink 只在首次出现时处理一次。
+            // 设置 #22：只在首次出现时定展开集，之后切 Tab 回源页
+            // 保留 expandedSources。原来这行写在 isViewAppeared
+            // 守卫之外，每次出现都全展开；且 isViewAppeared 原来
+            // 只在有 deepLink 时才置真，无深链时永远 false、首次
+            // 判断也失效——这里首次出现时先置真，deepLink 只在
+            // 首次出现时处理一次。
+            // 第一百三十五版：展开集改手风琴恢复——存过的展开对象
+            // 还在就恢复它，没有存过（首次安装）默认展开第一个；
+            // 源还没加载完（sources 为空）时这里定不了，交给
+            // onChange(of: viewModel.sources) 在加载完成时补定。
             if !isViewAppeared {
-                expandedSources = Set(viewModel.sources.map { $0.id })
+                czfSyncAccordion(newSources: viewModel.sources)
                 czfKnownSourceIDs = Set(viewModel.sources.map { $0.id })
                 isViewAppeared = true
                 guard sharedModel.selectedTab == .sources, let link = sharedModel.deepLink else { return }
@@ -2322,14 +2341,17 @@ private struct LCSourcesRootView: View, Equatable {
         }
         .onChange(of: viewModel.sources) { newSources in
             refreshUpdatableCache()
-            let newSet = Set(newSources.map { $0.id })
-            // 源中 #3：只把真正新加入的源加进展开集——新加入 =
-            // 在新列表里、不在上次见过的源 id 里。原来
-            // intersection(newSet).union(newSet) 恒等于全部源，
-            // 收起的源一刷新就又展开。
-            let newlyAdded = newSet.subtracting(czfKnownSourceIDs)
-            expandedSources = expandedSources.intersection(newSet).union(newlyAdded)
-            czfKnownSourceIDs = newSet
+            // 第一百三十五版：展开集维护改走手风琴同步（新源成为
+            // 唯一展开、展开中的源被删落到第一个、首次加载完成
+            // 补定默认展开；逻辑与判据见 czfSyncAccordion）。
+            czfSyncAccordion(newSources: newSources)
+            czfKnownSourceIDs = Set(newSources.map { $0.id })
+        }
+        // 第一百三十五版：展开对象写回持久化——展开集一切变化
+        // （点头部切换、恢复、新源顶替、删源回落）都经这一处落盘，
+        // 杀进程重进按存下的对象恢复（见 czfSyncAccordion）。
+        .onChange(of: expandedSources) { newExpanded in
+            czfStoredExpandedSourceID = newExpanded.first?.absoluteString ?? ""
         }
         // 3.8.658（F2）：停用/恢复源即重算可更新名单与红点——
         // togglePauseSource 不改 sources，上面那路 onChange 不触发。
@@ -3351,11 +3373,47 @@ private struct LCSourcesRootView: View, Equatable {
     
     private func toggleExpansion(for id: URL) {
         withAnimation(.easeInOut) {
+            // 第一百三十五版：手风琴——点已展开的源收起（回到全
+            // 收起），点收起的源展开它、原展开的自动收起；展开集
+            // 至多一个元素。列表组头与网格组头共用这一处。
             if expandedSources.contains(id) {
-                expandedSources.remove(id)
+                expandedSources = []
             } else {
-                expandedSources.insert(id)
+                expandedSources = [id]
             }
+        }
+    }
+
+    // 第一百三十五版：手风琴展开集同步——onAppear 首次出现与
+    // onChange(of: viewModel.sources) 共用。规则：
+    // ①恢复点（从没存过展开状态，或本进程还没见过任何源——
+    //   czfKnownSourceIDs 是进程内 @State，杀进程重进天然为空，
+    //   这时按「新加入」判会把全名单误判为新源、展开错对象，
+    //   harness135 复刻实证）：源还没加载完（空）先不定，等加
+    //   载完成的那轮 onChange 再补；有源时恢复存下的对象（还
+    //   在名单里），否则默认展开第一个；定下即置 Init。
+    // ②进程内名单变化：真正新加入的源成为唯一展开（沿「源中
+    //   #3／新源组直接现身」的旧意——加源成功后新组要立刻看
+    //   得见，只是现在一次只开一个）；展开中的源被删 → 落到
+    //   第一个剩余源（无源则全收起）；用户手动全收起（展开集
+    //   为空）时刷新不许自动展开任何源。
+    private func czfSyncAccordion(newSources: [AltStoreSourcesViewModel.SourceItem]) {
+        let newSet = Set(newSources.map { $0.id })
+        if !czfSourceExpandedInit || czfKnownSourceIDs.isEmpty {
+            guard !newSources.isEmpty else { return }
+            if let stored = URL(string: czfStoredExpandedSourceID), newSet.contains(stored) {
+                expandedSources = [stored]
+            } else {
+                expandedSources = [newSources[0].id]
+            }
+            czfSourceExpandedInit = true
+            return
+        }
+        let newlyAdded = newSet.subtracting(czfKnownSourceIDs)
+        if let firstNew = newSources.first(where: { newlyAdded.contains($0.id) }) {
+            expandedSources = [firstNew.id]
+        } else if let current = expandedSources.first, !newSet.contains(current) {
+            expandedSources = newSources.first.map { [$0.id] } ?? []
         }
     }
     
@@ -3793,8 +3851,19 @@ private struct CZFTwoYiSection: View {
     var installedStatusText: String?
     var downloadSizeText: String
 
+    // 第一百三十五版：卡片可折叠（用户 2026-12-03 18:30 亲点：
+    // 安卓系统大卡占地方）——点头部行收起/展开，只剩头部一行；
+    // 状态持久化，重进保持。默认展开 = 改版前的常显形态。折叠
+    // 只动正文卡的渲染，头部行的下载进度/已装状态常显，安装/
+    // 打开/更新/删除动作与回调一字未动（收起时按钮不在场，与
+    // 源手风琴收起后格子不在场同理）。
+    @AppStorage("CZFTwoYiCardExpanded") private var czfCardExpanded: Bool = true
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.easeInOut) { czfCardExpanded.toggle() }
+            } label: {
             HStack {
                 Image(systemName: "apps.iphone")
                     .foregroundStyle(.secondary)
@@ -3835,7 +3904,15 @@ private struct CZFTwoYiSection: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                // 第一百三十五版：展开指示——与源组头同款箭头口径。
+                Image(systemName: czfCardExpanded ? "chevron.down" : "chevron.right")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
+            }
+            .buttonStyle(.plain)
+            .contentShape(Rectangle())
+            if czfCardExpanded {
             VStack(alignment: .leading, spacing: LCTheme.Spacing.s) {
                 // 3.8.714（F-2 补）：包大小动态读——desc 里“约 609 MB”是
                 // 1.1.0 的数；zh/en/zh-Hant 已改 %@ 占位，其余语言无占位、
@@ -3868,6 +3945,7 @@ private struct CZFTwoYiSection: View {
             // 圆角（UI 换新第二版）：原写死 14，不在 LCTheme 刻度
             // （12/18/22）上；此卡是页内表单式卡片，对齐 Radius.m。
             .clipShape(RoundedRectangle(cornerRadius: LCTheme.Radius.m, style: .continuous))
+            }
         }
     }
 }

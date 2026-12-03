@@ -105,6 +105,16 @@ struct CZFSourceGridView: View {
     // 组头按本源 apps 取子集；带默认值，旧调用点不传时按无可更新处理。
     var updatableAppsForSource: ([AltStoreSourceApp]) -> [AltStoreSourceApp] = { _ in [] }
     var onUpdateSourceApps: ([AltStoreSourceApp]) -> Void = { _ in }
+    // 第一百三十五版：源页手风琴——当前展开的源（nil = 全收起），
+    // 与列表模式共用父级同一份展开集；带默认值，旧调用点不传时
+    // expandedSourceID 为 nil。收起的源只渲染组头，内容视图
+    // （CZFSourceGridGroupContentView）不实例化——格子不存在，
+    // 图标请求（SourceIconView 的 .task）就不会发出，这是本版
+    // 的性能本意（用户 2026-12-03 20:12：多源全铺开、几十个
+    // 图标一起现加载直接卡）。过滤中与列表模式 S1 同口径：
+    // 可见组一律展开显示匹配结果，不受手风琴门控。
+    var expandedSourceID: URL? = nil
+    var onToggleExpand: (URL) -> Void = { _ in }
 
     // 3.8.604（O-18）：已装查找表在父级一次算好，往下传给组
     // 内容与格子（见 CZFInstalledLookup）。sharedModel 来自
@@ -185,6 +195,11 @@ struct CZFSourceGridView: View {
                 // 统一；组头原另带 .vertical 4 的 padding，
                 // 一并去掉，组头到网格正好 12、组与组之间
                 // 正好外层 16，不再叠数。
+                // 第一百三十五版：手风琴门控——过滤中一律展开
+                // （列表模式 S1 同口径）；平时只有 expandedSourceID
+                // 命中的源展开。收起时内容视图不实例化（见声明处
+                // 注释），组头单独成行（源名 + 上次检查 + 展开箭头）。
+                let czfIsOpen = isFiltering || expandedSourceID == item.id
                 VStack(alignment: .leading, spacing: 12) {
                     CZFSourceGridGroupHeaderView(
                         item: item,
@@ -207,28 +222,34 @@ struct CZFSourceGridView: View {
                         // 批量安装回调；实参按声明顺序，在
                         // dylibInstallingIDs 之后。
                         updateSourceApps: updatableAppsForSource(apps),
-                        onUpdateSourceApps: onUpdateSourceApps
+                        onUpdateSourceApps: onUpdateSourceApps,
+                        // 第一百三十五版：手风琴箭头——实参按声明
+                        // 顺序，在 onUpdateSourceApps 之后。
+                        isExpanded: czfIsOpen,
+                        onToggleExpand: { onToggleExpand(item.id) }
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    CZFSourceGridGroupContentView(
-                        item: item,
-                        apps: apps,
-                        isFiltering: isFiltering,
-                        // 3.8.604（O-18）：已装查找表往下传，格子只查表。
-                        installedLookup: czfInstalledLookup,
-                        columns: czfGridColumns,
-                        iconFactor: czfIconFactor,
-                        onRefresh: { onRefresh(item) },
-                        onInstall: onInstall,
-                        onInstallAsNew: onInstallAsNew,
-                        onDownload: onDownload,
-                        onDownloadVersion: onDownloadVersion,
-                        onRemove: { onRemove(item) },
-                        isBatchMode: isBatchMode,
-                        selectedIDs: selectedIDs,
-                        onToggleSelect: onToggleSelect
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if czfIsOpen {
+                        CZFSourceGridGroupContentView(
+                            item: item,
+                            apps: apps,
+                            isFiltering: isFiltering,
+                            // 3.8.604（O-18）：已装查找表往下传，格子只查表。
+                            installedLookup: czfInstalledLookup,
+                            columns: czfGridColumns,
+                            iconFactor: czfIconFactor,
+                            onRefresh: { onRefresh(item) },
+                            onInstall: onInstall,
+                            onInstallAsNew: onInstallAsNew,
+                            onDownload: onDownload,
+                            onDownloadVersion: onDownloadVersion,
+                            onRemove: { onRemove(item) },
+                            isBatchMode: isBatchMode,
+                            selectedIDs: selectedIDs,
+                            onToggleSelect: onToggleSelect
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -261,16 +282,21 @@ struct CZFSourceGridGroupHeaderView: View {
     // czfStableID 与该源 apps 取交集算好；空即无菜单项。
     let updateSourceApps: [AltStoreSourceApp]
     let onUpdateSourceApps: ([AltStoreSourceApp]) -> Void
+    // 第一百三十五版：手风琴展开态 + 箭头回调——带默认值，旧
+    // 调用点不传时按展开处理（箭头点了无反应，不改变旧观感
+    // 之外的任何行为）；源页调用点必传。
+    let isExpanded: Bool
+    let onToggleExpand: () -> Void
 
-    // 第一百零六版：组头文字晕影用（与 App 页格子同款双层，
-    // 见下面源名/角标/上次检查三处 .shadow）。
+    // 第一百零六版：组头文字晕影用（见下面源名/角标/上次检查
+    // 三处 .shadow；第一百三十五版已随 App 页同口径砍成单层）。
     @Environment(\.colorScheme) private var colorScheme
 
     // 3.8.673 修法（第四轮红字 1）：显式 init——带默认值的
     // dylibInstallingIDs 在 memberwise init 下调用点报
     // extra argument，显式声明兜底；参数顺序与声明一致，
     // dylibInstallingIDs 仍带默认值，旧调用点可省。
-    init(item: AltStoreSourcesViewModel.SourceItem, viewModel: AltStoreSourcesViewModel, apps: [AltStoreSourceApp], isFiltering: Bool, onRefresh: @escaping () -> Void, onInstall: @escaping (AltStoreSourceApp) -> Void, onInstallAsNew: @escaping (AltStoreSourceApp) -> Void, onDownload: @escaping (AltStoreSourceApp) -> Void, onDownloadVersion: @escaping (URL) -> Void, onRemove: @escaping () -> Void, isBatchMode: Bool, selectedIDs: Set<String>, onBatchInstall: @escaping () -> Void, onToggleSelect: @escaping (URL, AltStoreSourceApp) -> Void, dylibInstallingIDs: Set<String> = [], updateSourceApps: [AltStoreSourceApp] = [], onUpdateSourceApps: @escaping ([AltStoreSourceApp]) -> Void = { _ in }) {
+    init(item: AltStoreSourcesViewModel.SourceItem, viewModel: AltStoreSourcesViewModel, apps: [AltStoreSourceApp], isFiltering: Bool, onRefresh: @escaping () -> Void, onInstall: @escaping (AltStoreSourceApp) -> Void, onInstallAsNew: @escaping (AltStoreSourceApp) -> Void, onDownload: @escaping (AltStoreSourceApp) -> Void, onDownloadVersion: @escaping (URL) -> Void, onRemove: @escaping () -> Void, isBatchMode: Bool, selectedIDs: Set<String>, onBatchInstall: @escaping () -> Void, onToggleSelect: @escaping (URL, AltStoreSourceApp) -> Void, dylibInstallingIDs: Set<String> = [], updateSourceApps: [AltStoreSourceApp] = [], onUpdateSourceApps: @escaping ([AltStoreSourceApp]) -> Void = { _ in }, isExpanded: Bool = true, onToggleExpand: @escaping () -> Void = {}) {
         self.item = item
         self.viewModel = viewModel
         self.apps = apps
@@ -288,6 +314,8 @@ struct CZFSourceGridGroupHeaderView: View {
         self.dylibInstallingIDs = dylibInstallingIDs
         self.updateSourceApps = updateSourceApps
         self.onUpdateSourceApps = onUpdateSourceApps
+        self.isExpanded = isExpanded
+        self.onToggleExpand = onToggleExpand
     }
 
     var body: some View {
@@ -296,6 +324,15 @@ struct CZFSourceGridGroupHeaderView: View {
         // 过为“尚未检查”）；组头原来只有标题一行，时间行与标题行距 2pt。
         VStack(alignment: .leading, spacing: 2) {
         HStack(alignment: .center, spacing: 12) {
+            // 第一百三十五版：手风琴展开箭头——位置与列表组头
+            // 同款（标题行最左）；标题本体仍是推入详情页的
+            // NavigationLink，导航行为一字未动，箭头是独立按钮。
+            Button(action: onToggleExpand) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isExpanded ? "收起" : "展开")
             NavigationLink {
                 CZFSourceDetailView(
                     item: item,
@@ -332,11 +369,13 @@ struct CZFSourceGridGroupHeaderView: View {
                         // 不挤占右侧 Menu（超大字体下也不挤）。
                         .lineLimit(1)
                         // 第一百零六版：壁纸全屏后组头直接压在
-                        // 照片上，源名补 App 页格子名字同款双层
-                        // 晕影（宽幅弱影 + 主层，第九十/九十三版
-                        // 口径），深浅区域都读得清；无背景图时
-                        // 晕影色与系统底同向、观感不变。
-                        .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
+                        // 照片上，源名补 App 页格子名字同款晕影
+                        // （第九十/九十三版口径），深浅区域都读
+                        // 得清；无背景图时晕影色与系统底同向、
+                        // 观感不变。
+                        // 第一百三十五版：双层砍单层——与 App 页
+                        // 第一百三十四版同口径，删 radius 8 宽晕
+                        // 层（离屏模糊最贵），留 radius 4 主层。
                         .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
                     // 3.8.718（F-1）：组头常显“n 个可更新”角标——
                     // 与菜单“更新本源全部 App（n）”同一份
@@ -348,8 +387,8 @@ struct CZFSourceGridGroupHeaderView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                            // 第一百零六版：与源名同款双层晕影。
-                            .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
+                            // 第一百零六版：与源名同款晕影；
+                            // 第一百三十五版同砍单层（见源名处）。
                             .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
                     }
                 }
@@ -362,6 +401,14 @@ struct CZFSourceGridGroupHeaderView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            // 第一百三十五版：收起时刷新失败无处显示（错误块在
+            // 未展开的内容里）——与列表组头同款补小黄三角，展开
+            // 看原因；展开/过滤/加载中不重复显示。
+            if item.error != nil && !isExpanded && !isFiltering && !item.isLoading {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundColor(.orange)
+            }
             if item.isLoading {
                 ProgressView()
             } else {
@@ -402,9 +449,8 @@ struct CZFSourceGridGroupHeaderView: View {
             Text(viewModel.czfLastCheckedText(for: item.url))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                // 第一百零六版：与源名同款双层晕影（压在照片
-                // 上读得清，口径见上）。
-                .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
+                // 第一百零六版：与源名同款晕影（压在照片上
+                // 读得清，口径见上）；第一百三十五版同砍单层。
                 .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
         }
     }
@@ -432,6 +478,20 @@ struct CZFSourceGridGroupContentView: View {
     let isBatchMode: Bool
     let selectedIDs: Set<String>
     let onToggleSelect: (URL, AltStoreSourceApp) -> Void
+
+    // 第一百三十五版：单元宽在组内容层按屏宽纯计算、传进格子，
+    // 格子不再逐格挂 GeometryReader 量测——与 App 页第一百三十
+    // 四版同款定稿。总宽 = 屏宽 − 页面左右 padding 32（源页对
+    // CZFSourceGridView 恒 .padding(.horizontal) 16/侧、整宽呈
+    // 现），列距 = 行内 HStack 间距 16：单元宽 =（总宽 −（列
+    // 数−1）×16）/ 列数，与 flexible 排布的实测同值。已知边界
+    // 与 134 版同：分屏等非整宽窗口下此式偏大，当前呈现路径
+    // 无此形态，届时再议。
+    private var czfCellWidth: CGFloat {
+        let count = max(1, columns.count)
+        let total = UIScreen.main.bounds.width - 32
+        return (total - CGFloat(count - 1) * 16) / CGFloat(count)
+    }
 
     var body: some View {
         // 组头瘦身（3.8.419，建议第 4 条）：副标题/host 行删掉，
@@ -471,6 +531,9 @@ struct CZFSourceGridGroupContentView: View {
                                             app: app,
                                             source: source,
                                             iconFactor: iconFactor,
+                                            // 第一百三十五版：单元宽由组
+                                            // 内容层算好传入（见 czfCellWidth）。
+                                            cellWidth: czfCellWidth,
                                             isBatchMode: isBatchMode,
                                             // U10：勾选键 = 源 feed URL + czfStableID
                                             //（包名 + 名字），同一 App 在两个源里不再
@@ -569,15 +632,20 @@ struct CZFSourceRefreshErrorRow: View {
     }
 }
 
-// App 格子：大图标 + 下方单行 App 名，图标取法与 CZFAppGridCell
-// 同款（GeometryReader + aspectRatio(1)，图标宽 = 单元宽 × 系数，
-// 最小 44，圆角 14）。点格子：批量模式切勾选，非批量打开应用
-// 详情 sheet（与列表点行一致）；长按菜单：安装 / 多开安装 /
-// 下载 / 应用详情，历史版本下载在详情 sheet 的“版本信息”里。
+// App 格子：大图标 + 下方单行 App 名，图标宽 = 单元宽 × 系数，
+// 最小 44，圆角走 LCTheme 比例。单元宽由组内容层按屏宽纯计算
+// 传入（第一百三十五版撤逐格 GeometryReader，见 cellWidth）。
+// 点格子：批量模式切勾选，非批量打开应用详情 sheet（与列表
+// 点行一致）；长按菜单：安装 / 多开安装 / 下载 / 应用详情，
+// 历史版本下载在详情 sheet 的“版本信息”里。
 struct CZFSourceAppGridCell: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
     var iconFactor: CGFloat
+    // 第一百三十五版：本格单元宽（组内容层 CZFSourceGridGroup-
+    // ContentView.czfCellWidth 按屏宽算好传入）；图标区正方形
+    // 边长与图标边长都由它算，格子不再自量。
+    var cellWidth: CGFloat
     var isBatchMode: Bool
     var isSelected: Bool
     var onToggleSelect: () -> Void
@@ -823,23 +891,24 @@ struct CZFSourceAppGridCell: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            GeometryReader { geo in
-                // U11：边长不小于 44，但不许超出单元格宽——屏宽
-                // ≤375pt 时单元格不足 44pt，旧写法图标比格子宽、
-                // 盖住相邻格子。iconFactor 逻辑不动。
-                let side = min(max(geo.size.width * iconFactor, 44), geo.size.width)
-                SourceIconView(url: app.iconURL)
-                    .frame(width: side, height: side)
-                    // 图标圆角（UI 换新第一版）：原写死 14，改走
-                    // LCTheme 统一比例，与 App 页三态同口径。
-                    .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: side), style: .continuous))
-                    // 图标淡底影（3.8.422，建议第 2 条）：很淡的一层黑影
-                    // （opacity 0.15），只把图标从亮背景（天空/云）上托
-                    // 出来一点；不是 418 撤掉的那种卡片底，别回去了。
-                    .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
-            }
-            .aspectRatio(1, contentMode: .fit)
+            // 第一百三十五版：逐格 GeometryReader 归零（App 页
+            // 第一百三十四版同款）——图标区改固定边长正方形
+            // （边长 = 传入的单元宽），图标在帧内居中（原靠
+            // .position 居中于量到的格宽正方形，视觉等价）。
+            // U11 钳制公式逐字保留：边长不小于 44、但不许超出
+            // 单元宽（屏宽 ≤375pt 时单元不足 44pt，旧写法图标
+            // 比格子宽、盖住相邻格子）；iconFactor 逻辑不动。
+            let czfIconSide = min(max(cellWidth * iconFactor, 44), cellWidth)
+            SourceIconView(url: app.iconURL)
+                .frame(width: czfIconSide, height: czfIconSide)
+                // 图标圆角（UI 换新第一版）：原写死 14，改走
+                // LCTheme 统一比例，与 App 页三态同口径。
+                .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: czfIconSide), style: .continuous))
+                // 图标淡底影（3.8.422，建议第 2 条）：很淡的一层黑影
+                // （opacity 0.15），只把图标从亮背景（天空/云）上托
+                // 出来一点；不是 418 撤掉的那种卡片底，别回去了。
+                .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
+                .frame(width: cellWidth, height: cellWidth)
             Text(app.name)
                 // 名字（3.8.421，建议第 3、4 条）：原两行口径——
                 // 长名字自动缩小（minimumScaleFactor 0.7）、最多
@@ -861,7 +930,8 @@ struct CZFSourceAppGridCell: View {
                 // 第一百零六版：补宽幅弱影层——App 页格子名字
                 // 是双层晕影（第九十三版补齐），源格子此前只有
                 // 主层，压在照片深色区域糊；补成同款双层。
-                .shadow(color: colorScheme == .dark ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
+                // 第一百三十五版：与 App 页第一百三十四版同口径
+                // 砍回单层（删 radius 8 宽晕层，留 radius 4 主层）。
                 .shadow(color: colorScheme == .dark ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
         }
         // 去阴影（3.8.418）：格子上的 AppBannerBG 卡片底撤掉——
