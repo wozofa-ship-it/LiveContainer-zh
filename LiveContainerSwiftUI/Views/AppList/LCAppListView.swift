@@ -3554,7 +3554,12 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 3.8.714（用户 13:37 令）：App 页顶标题改“解剖自我 🅥自用版”——
             // 只改这里（lc.appList.myApps 全仓仅此一处）；底部 tab 标签是
             // 另一 key（lc.tabView.apps，LCTabView:43），不动。
-            .navigationTitle("解剖自我 🅥自用版")
+            // 第一百三十四版（用户 2026-12-03 20:17 圈图令）：这行
+            // 牌子标题整行撤掉、标题位留空——只撤 App 页这一处；
+            // 左右“+”与“>”按钮及其功能不动，.inline 模式保留
+            // （顶栏仍是一行高，内容起点不移）。设置页版本页脚的
+            // 同款字样（LCUtils.getVersionInfo）不在本版范围。
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             // 顶栏透壁纸（3.8.453 立、第一百零九版改定）：之前实底
             // czfSolidToolbarBackground，App 页 .toolbarBackground

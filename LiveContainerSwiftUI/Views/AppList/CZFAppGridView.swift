@@ -129,6 +129,12 @@ struct CZFAppGridActions {
     var onViewBackups: (LCAppModel) -> Void = { _ in }
 }
 
+// 第一百三十四版：列宽改由网格层按屏宽算好传进格子（见
+// czfColumnWidth 注释），格子不再各自挂 GeometryReader 量自己
+// （审计线二第 2 名：逐格量测是 3.8.406 起的结构性滚动成本）；
+// 网格层实测量宽两通道均经 harness134 实证在本页层级送不到，
+// 故网格内不留任何量测件。
+
 struct CZFAppGridView: View {
     var apps: [LCAppModel]
     var hiddenApps: [LCAppModel]
@@ -176,6 +182,8 @@ struct CZFAppGridView: View {
     @AppStorage("CZFShowAppName") private var czfGridShowName = true
     @AppStorage("CZFShowAppVersion") private var czfGridShowVersion = true
     @State private var czfCellLumas: [Double] = []
+    // 第一百三十四版：本版起网格内不再有任何 GeometryReader
+    // （量宽方案的取舍见 czfColumnWidth 注释）。
 
     private func czfRefreshCellLumas() {
         czfCellLumas = CZFAppBackground.cellLumas(columns: columns, showsName: czfGridShowName, showsVersion: czfGridShowVersion, screenSize: UIScreen.main.bounds.size)
@@ -217,6 +225,24 @@ struct CZFAppGridView: View {
     private var czfGridColumns: [GridItem] {
         let count = max(3, min(6, columns))
         return Array(repeating: GridItem(.flexible(), spacing: 16), count: count)
+    }
+
+    // 第一百三十四版：列宽在网格层算好传进格子——与 LazyVGrid
+    // flexible 列的分配口径一致：（总宽 −（列数−1）×列距 16）/
+    // 列数。总宽 = 屏宽 − 页面左右 padding 32：本网格只经
+    // LCAppListView.czfGridContent 呈现，该处 .padding() 恒
+    // 16/侧、网格恒占满整宽，此式与实测同值（且与第一百二
+    // 十九版逐格采样用的标称格宽同源同值）。曾试网格层挂
+    // GeometryReader 实测（Preference 与 onChange 两通道）：
+    // harness134 窄边距对照跑实证量值在本页层级里送不到
+    // （图标区不随列宽变窄、仍按整宽溢出），而整宽场景下
+    // 计算值与实测逐项一致（12 组帧对照 Δ=0.00），故定稿
+    // 纯计算、不留量测件。已知边界：分屏等非整宽窗口下此
+    // 式会偏大，届时再议（当前呈现路径不存在该形态）。
+    private var czfColumnWidth: CGFloat {
+        let count = max(3, min(6, columns))
+        let total = UIScreen.main.bounds.width - 32
+        return (total - CGFloat(count - 1) * 16) / CGFloat(count)
     }
 
     // 图标尺寸：大/中/小 = 单元宽度的 1.0 / 0.85 / 0.7。
@@ -435,6 +461,7 @@ struct CZFAppGridView: View {
                 CZFAppGridCell(
                     app: app,
                     iconFactor: czfIconFactor,
+                    czfCellWidth: czfColumnWidth,
                     darkModeIcon: darkModeIcon,
                     batchMode: batchMode,
                     expiryDays: expiryDays,
@@ -465,6 +492,7 @@ struct CZFAppGridView: View {
                     CZFAppGridCell(
                         app: app,
                         iconFactor: czfIconFactor,
+                        czfCellWidth: czfColumnWidth,
                         darkModeIcon: darkModeIcon,
                         batchMode: batchMode,
                         expiryDays: expiryDays,
@@ -650,11 +678,16 @@ private struct CZFRunningDot: View {
 
 // 网格单元：大图标 + 下方单行名字。图标取法与 banner 同款
 //（O-13：CZFAppIconLoader 快路径同步读缓存，未命中后台生成）。
-// GeometryReader + aspectRatio(1) 让图标区成正方形，图标宽 =
-// 单元宽 × 系数（最小 44），不依赖父视图量宽。
+// 图标区是边长 = 格宽的正方形，图标宽 = 格宽 × 系数（最小
+// 44）；格宽由网格层算好传入（第一百三十四版起，格子不再自
+// 己挂 GeometryReader 量宽，见 czfCellWidth）。
 struct CZFAppGridCell: View {
     @ObservedObject var app: LCAppModel
     var iconFactor: CGFloat
+    // 第一百三十四版：本格列宽（网格层 CZFAppGridView.czfColumnWidth
+    // 按屏宽算好传入）；图标区正方形边长与图标边长都由它算，
+    // 公式与原逐格 GeometryReader 版逐字一致。
+    var czfCellWidth: CGFloat
     var darkModeIcon: Bool
     var batchMode: Bool
     // F1（3.8.635）：签名剩余天数（bundlePath → daysLeft），
@@ -748,12 +781,21 @@ struct CZFAppGridCell: View {
         return CZFAppIconLoader.cachedIconOnly(for: app.appInfo, darkModeIcon: darkModeIcon)
     }
 
+    // 第一百三十四版：图标边长——公式与原 GeometryReader 版逐字
+    // 一致（不小于 44、不超出格宽），只是宽改用网格层传入的
+    // czfCellWidth，不再逐格量测。
+    private var czfIconSide: CGFloat {
+        min(max(czfCellWidth * iconFactor, 44), czfCellWidth)
+    }
+
     var body: some View {
         VStack(spacing: 6) {
-            GeometryReader { geo in
-                // 图标边长不小于 44，但不许超出单元格宽（小屏格子不足 44pt
-                // 时原 max 会盖住相邻格子）；iconFactor 逻辑不动。
-                let side = min(max(geo.size.width * iconFactor, 44), geo.size.width)
+            // 第一百三十四版：图标区改固定边长正方形（边长 =
+            // 格宽）+ ZStack 居中，与原 GeometryReader +
+            // aspectRatio(1) + position 居中的几何逐项等价；
+            // 图标本体/占位两分支的帧与圆角、阴影、角标不动。
+            ZStack {
+                let side = czfIconSide
                 // 图标缺失占位（3.8.428，设置审计 #29）：图标取不到
                 // 或为空图时，原 ?? UIImage() 是一张 0 尺寸空图，
                 // 格子只剩名字；改显示与源格子同款灰底占位
@@ -772,14 +814,15 @@ struct CZFAppGridCell: View {
                         // 很淡的一层黑影（opacity 0.15），只把图标从亮背景
                         // 上托出来一点；不是 418 撤掉的那种卡片底。
                         .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
-                        // 第九十版：到期角标挂图标右下角（挂在
-                        // .position 之前，角标跟着图标本体走）。
+                        // 第九十版：到期角标挂图标右下角，角标
+                        // 跟着图标本体走（第一百三十四版起图标由
+                        // 外层 ZStack 居中，overlay 相对图标帧的
+                        // 位置与原 .position 版一致）。
                         .overlay(alignment: .bottomTrailing) {
                             if let daysLeft = expiryDays[app.appInfo.bundlePath()] {
                                 czfExpiryBadge(daysLeft: daysLeft)
                             }
                         }
-                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 } else {
                     ZStack {
                         Color(uiColor: .systemGray5)
@@ -798,10 +841,9 @@ struct CZFAppGridCell: View {
                             czfExpiryBadge(daysLeft: daysLeft)
                         }
                     }
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
             }
-            .aspectRatio(1, contentMode: .fit)
+            .frame(width: czfCellWidth, height: czfCellWidth)
             // 第八十五版：名称开关关时整行不渲染——连 minHeight
             // 34 的预留高一起去掉，格子高度随内容收，不留空行；
             // VoiceOver 标签是单独的 .accessibilityLabel，不受影响。
@@ -823,11 +865,16 @@ struct CZFAppGridCell: View {
                     .minimumScaleFactor(0.7)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, minHeight: 34, alignment: .top)
-                    // 第九十版：晕影加一层宽幅弱影——单层 radius 4
-                    // 压在高对比底图（佛像/水面那类）上仍糊（用户
-                    // 18:38 截图），双层后深浅区域都读得清；无背景
+                    // 晕影（第九十版曾加宽幅弱影成双层）；
+                    // 第一百三十四版砍回单层（审计线二第 1 名）：
+                    // 留主层 radius 4 / 0.95——它贴字形边缘、定
+                    // 可读性；撤第九十版的宽幅弱影层（radius 8 /
+                    // 0.6）——它是最贵的一次离屏模糊，且字色已由
+                    // 第一百二十九版逐格明暗先选对（暗格白字、
+                    // 亮格黑字），不再靠宽晕兜底。每格名字+版本
+                    // 各省一层，25 格约省 50 次离屏模糊。影色随
+                    // czfUseDarkShadow 切黑/白的口径不变；无背景
                     // 图时晕影色与系统底同向、观感不变。
-                    .shadow(color: czfUseDarkShadow ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
                     .shadow(color: czfUseDarkShadow ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
             }
             // 副行（F2 3.8.639 立）：原来版本号与签名到期拼在同一行
@@ -842,6 +889,9 @@ struct CZFAppGridCell: View {
             // （radius 4），缺名字那层宽幅弱影（radius 8/0.6）——
             // 本版补齐，与名字严格同款双层；晕影色随明暗与系统
             // 底同向，无背景图时观感不变的口径照旧。
+            // 第一百三十四版：与名字同版砍回单层主层（radius 4 /
+            // 0.95），宽幅弱影层撤除（审计线二第 1 名，理由见
+            // 名字处注释）；与名字严格同款的口径改为同款单层。
             let czfCaptionText = (czfShowAppVersion && app.version != "?") ? app.version : ""
             if !czfCaptionText.isEmpty {
                 Text(czfCaptionText)
@@ -852,7 +902,6 @@ struct CZFAppGridCell: View {
                     .foregroundStyle(czfLightTextOnDarkWallpaper ? Color.white.opacity(0.92) : Color.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .shadow(color: czfUseDarkShadow ? .black.opacity(0.6) : .white.opacity(0.6), radius: 8, x: 0, y: 0)
                     .shadow(color: czfUseDarkShadow ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
             }
         }
