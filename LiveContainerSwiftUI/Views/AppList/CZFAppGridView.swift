@@ -168,6 +168,24 @@ struct CZFAppGridView: View {
     // 3.8.653（B3）：筛选开着时显示同样是子集，同款不挂拖拽。
     @State private var czfGridDragID: String?
 
+    // 第一百二十九版：逐格名字带亮度——壁纸版本/列数/名版开关
+    // 任一变化就按当前布局向 CZFAppBackground 取一份（签名一致
+    // 走存量、不一致由 store 按当前布局重算）；格子按自己下标
+    // 取本格明暗，取不到（无壁纸/越界）回 128 版全局口径。
+    @AppStorage(CZFAppBackground.versionKey) private var czfWallpaperVersion = 0
+    @AppStorage("CZFShowAppName") private var czfGridShowName = true
+    @AppStorage("CZFShowAppVersion") private var czfGridShowVersion = true
+    @State private var czfCellLumas: [Double] = []
+
+    private func czfRefreshCellLumas() {
+        czfCellLumas = CZFAppBackground.cellLumas(columns: columns, showsName: czfGridShowName, showsVersion: czfGridShowVersion, screenSize: UIScreen.main.bounds.size)
+    }
+
+    private func czfCellDark(at index: Int) -> Bool? {
+        guard index >= 0, index < czfCellLumas.count else { return nil }
+        return czfCellLumas[index] < CZFBackgroundStore.czfCellDarkLumaThreshold
+    }
+
     // 网格拖拽提交（3.8.453）：与 LCAppListView.commitDragReorder
     // 同款——按可见顺序重排 customSortOrder、切到自定义排序；
     // 隐藏 App 追加在尾巴，不丢位置。写 customSortOrder 即写回
@@ -412,13 +430,15 @@ struct CZFAppGridView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: czfGridColumns, spacing: 12) {
-            ForEach(apps, id: \.self) { app in
+            ForEach(apps.indices, id: \.self) { idx in
+                let app = apps[idx]
                 CZFAppGridCell(
                     app: app,
                     iconFactor: czfIconFactor,
                     darkModeIcon: darkModeIcon,
                     batchMode: batchMode,
                     expiryDays: expiryDays,
+                    czfCellDark: czfCellDark(at: idx),
                     actions: czfCellActions()
                 )
                 // 网格拖拽重排（3.8.453）：长按图标拖到另一个图标上松手
@@ -440,13 +460,15 @@ struct CZFAppGridView: View {
                 ))
             }
             if hiddenUnlocked {
-                ForEach(hiddenApps, id: \.self) { app in
+                ForEach(hiddenApps.indices, id: \.self) { idx in
+                    let app = hiddenApps[idx]
                     CZFAppGridCell(
                         app: app,
                         iconFactor: czfIconFactor,
                         darkModeIcon: darkModeIcon,
                         batchMode: batchMode,
                         expiryDays: expiryDays,
+                        czfCellDark: czfCellDark(at: apps.count + idx),
                         actions: czfCellActions()
                     )
                     .onDrag {
@@ -495,6 +517,14 @@ struct CZFAppGridView: View {
                 }
         }
         }
+        // 第一百二十九版：逐格亮度在本视图出现时取一次，壁纸
+        // 版本/列数/名版开关变化时重取（store 按签名决定走存
+        // 量还是重算）；不挂任何弹窗类修饰符，不占 589 的分支。
+        .onAppear { czfRefreshCellLumas() }
+        .onChange(of: czfWallpaperVersion) { _ in czfRefreshCellLumas() }
+        .onChange(of: columns) { _ in czfRefreshCellLumas() }
+        .onChange(of: czfGridShowName) { _ in czfRefreshCellLumas() }
+        .onChange(of: czfGridShowVersion) { _ in czfRefreshCellLumas() }
         // 3.8.589（L121）：同一视图挂多个 .alert/.confirmationDialog 只有最后一个生效——
         // SwiftUI 同一分支只认最外层一个弹窗（sarunw 实证，L120 同款）。
         // 各挪一个 background 叶子、各占一条分支，宿主链上不再留弹窗类修饰符；触发点与按钮一字不动。
@@ -630,6 +660,9 @@ struct CZFAppGridCell: View {
     // F1（3.8.635）：签名剩余天数（bundlePath → daysLeft），
     // 列表页传进来；没读到的 App 不显示。
     var expiryDays: [String: Int] = [:]
+    // 第一百二十九版：本格名字带的逐格明暗（网格视图按下标
+    // 算好传进来）；nil = 无逐格数据（无壁纸/越界），回全局。
+    var czfCellDark: Bool? = nil
     var actions: CZFAppGridActions
 
     @State private var czfCellError: String?
@@ -663,8 +696,12 @@ struct CZFAppGridCell: View {
     @AppStorage("CZFAppBackgroundEnabled") private var czfBackgroundEnabled = true
     @AppStorage("CZFAppBackgroundDark") private var czfBackgroundDark = false
 
+    // 第一百二十九版：明暗改逐格——本格名字带亮度低于阈值就
+    // 按本格走白字，不再全页跟全图平均一刀切（混合明暗壁纸
+    // 上亮区格判黑、暗区格判白）；逐格数据缺失时回 128 版的
+    // 全局判定，口径不变。
     private var czfLightTextOnDarkWallpaper: Bool {
-        colorScheme == .light && czfBackgroundEnabled && czfBackgroundDark
+        colorScheme == .light && czfBackgroundEnabled && (czfCellDark ?? czfBackgroundDark)
     }
     // 影色开关：深色模式（原有）或深壁纸白字（128 版）都用
     // 黑影，其余用白晕——原 colorScheme 三元的同口径扩展。
@@ -1238,6 +1275,18 @@ final class CZFBackgroundStore {
     var darkKey: String { versionKey.replacingOccurrences(of: "Version", with: "Dark") }
     private var lumaKey: String { darkKey + "Luma" }
     static let czfDarkLumaThreshold = 0.52
+    // 第一百二十九版：逐格判定单独用 0.48（全局口径不动）——
+    // harness129 实测：平底对比度的黑白交叉点在 sRGB 亮度
+    // ≈0.46；亮度 0.496 的格子走白字时簇环绕 p10 只有 4.15
+    // （<4.5），走黑字平底 ≈5.2。0.48 落在交叉点与原阈值之
+    // 间：用户两张真壁纸的逐格亮度分布在此区间内没有其他格
+    // 子（佛像暗格 0.357/0.246、最近亮格 0.580；山水仅该格
+    // 0.496 被翻到黑字，其余格判定不变）。
+    static let czfCellDarkLumaThreshold = 0.48
+    // 第一百二十九版：逐格判定只挂 App 页壁纸（源页无网格文字）。
+    let czfForAppGrid: Bool
+    private var cellLumaKey: String { darkKey + "CellLumas" }
+    private var cellSigKey: String { darkKey + "CellSig" }
 
     static func czfMeanLuma(of image: UIImage) -> Double? {
         let side = 48
@@ -1264,6 +1313,119 @@ final class CZFBackgroundStore {
         guard let luma = Self.czfMeanLuma(of: image) else { return }
         UserDefaults.standard.set(luma, forKey: lumaKey)
         UserDefaults.standard.set(luma < Self.czfDarkLumaThreshold, forKey: darkKey)
+        czfRefreshCellLumas(from: image)
+    }
+
+    // 第一百二十九版：逐格名字带亮度——128 版全图平均一刀切在
+    // 混合明暗壁纸上判错格（用户 21:45 佛像图：全图 ≈0.58 判亮、
+    // 全员黑字，但最下排 Mori/twoyi 的名字压在莲座暗部上，77 按
+    // 真机截图逐格量：其余格 ≥0.6、这两格 ≈0.44/0.34）。本版在
+    // 壁纸设定/读取时按网格标称几何逐格采样名字带局部平均亮度，
+    // 存 [Double]（行优先）+ 布局签名（列数|名版开关|屏尺寸）；
+    // 签名不符（改列数/开关/换机）由读取端按当前布局重算。
+    // 全局 darkKey 口径保留不动，其他消费方不受影响。
+    static func czfCellSignature(columns: Int, showsName: Bool, showsVersion: Bool, screenSize: CGSize) -> String {
+        "\(max(3, min(6, columns)))|\(showsName ? 1 : 0)\(showsVersion ? 1 : 0)|\(Int(screenSize.width.rounded()))x\(Int(screenSize.height.rounded()))"
+    }
+
+    // 采样几何与真机标定（用户 21:45 截图 440×956pt 逐点量）：
+    // 边距 16、列距 16、行距 12；格宽 =(屏宽−32−(列−1)×16)/列；
+    // 文字区高：名+版 59（间距 6＋名框 34＋间距 6＋版行 ≈13）、
+    // 仅名 40、仅版 19；首行格顶 212pt（该机实测：搜索抽屉与分
+    // 段条之下的内容起点；±数 pt 只让采样带在文字带内微移，带
+    // 高约 38pt、容差足够）。采样带 = 格顶＋格宽＋4 到格底−1、
+    // 左右各内收 2pt，落在名字/版本号文字带上。图按
+    // scaledToFill 铺满屏的映射渲进 2× 点尺寸位图采样；
+    // 位图内存首行即所绘图顶行（harness129 合成图实测：上白
+    // 下黑图按自顶向下行序读回一致；曾按自底向上翻转读过，
+    // 合成自检当场判反——勿再翻）。
+    static func czfCellBandLumas(of image: UIImage, columns: Int, showsName: Bool, showsVersion: Bool, screenSize: CGSize) -> [Double] {
+        guard screenSize.width > 0, screenSize.height > 0, let cg = image.cgImage else { return [] }
+        let cols = max(3, min(6, columns))
+        let scale: CGFloat = 2
+        let bufW = Int((screenSize.width * scale).rounded())
+        let bufH = Int((screenSize.height * scale).rounded())
+        guard bufW > 0, bufH > 0 else { return [] }
+        var pixels = [UInt8](repeating: 0, count: bufW * bufH * 4)
+        guard let ctx = CGContext(data: &pixels, width: bufW, height: bufH, bitsPerComponent: 8, bytesPerRow: bufW * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
+        let iw = CGFloat(cg.width)
+        let ih = CGFloat(cg.height)
+        let fill = max(screenSize.width / iw, screenSize.height / ih)
+        let dw = iw * fill * scale
+        let dh = ih * fill * scale
+        ctx.draw(cg, in: CGRect(x: (CGFloat(bufW) - dw) / 2, y: (CGFloat(bufH) - dh) / 2, width: dw, height: dh))
+        let cellW = (screenSize.width - 32 - CGFloat(cols - 1) * 16) / CGFloat(cols)
+        let textZone: CGFloat = (showsName && showsVersion) ? 59 : (showsName ? 40 : (showsVersion ? 19 : 0))
+        let cellH = cellW + textZone
+        let pitch = cellH + 12
+        let gridTop: CGFloat = 212
+        var result: [Double] = []
+        var row = 0
+        while row < 12 {
+            let cellTop = gridTop + pitch * CGFloat(row)
+            let bandTop = cellTop + cellW + 4
+            if bandTop > screenSize.height - 16 { break }
+            let bandBottom = min(cellTop + cellH - 1, screenSize.height)
+            for col in 0..<cols {
+                let cellX = 16 + CGFloat(col) * (cellW + 16)
+                let px0 = max(0, Int(((cellX + 2) * scale).rounded()))
+                let px1 = min(bufW, Int(((cellX + cellW - 2) * scale).rounded()))
+                let pyTop = max(0, Int((bandTop * scale).rounded()))
+                let pyBot = min(bufH, Int((bandBottom * scale).rounded()))
+                guard px1 > px0, pyBot > pyTop else { result.append(1); continue }
+                var sum = 0.0
+                var count = 0
+                for py in pyTop..<pyBot {
+                    var idx = (py * bufW + px0) * 4
+                    for _ in px0..<px1 {
+                        let a = Double(pixels[idx + 3]) / 255.0
+                        let r = a > 0 ? Double(pixels[idx]) / a : 0
+                        let g = a > 0 ? Double(pixels[idx + 1]) / a : 0
+                        let b = a > 0 ? Double(pixels[idx + 2]) / a : 0
+                        sum += 0.299 * r + 0.587 * g + 0.114 * b
+                        count += 1
+                        idx += 4
+                    }
+                }
+                result.append(count > 0 ? sum / Double(count) / 255.0 : 1)
+            }
+            row += 1
+        }
+        return result
+    }
+
+    // 按当前布局（标准库里的列数/名版开关 + 当前屏尺寸）采样并
+    // 存逐格亮度 + 签名；仅 App 页 store 执行（源页直接返回）。
+    private func czfRefreshCellLumas(from image: UIImage) {
+        guard czfForAppGrid else { return }
+        let d = UserDefaults.standard
+        let columns = (d.object(forKey: "CZFAppGridColumns") as? Int) ?? 5
+        let showsName = (d.object(forKey: "CZFShowAppName") as? Bool) ?? true
+        let showsVersion = (d.object(forKey: "CZFShowAppVersion") as? Bool) ?? true
+        let size = UIScreen.main.bounds.size
+        let lumas = Self.czfCellBandLumas(of: image, columns: columns, showsName: showsName, showsVersion: showsVersion, screenSize: size)
+        guard !lumas.isEmpty else { return }
+        d.set(lumas, forKey: cellLumaKey)
+        d.set(Self.czfCellSignature(columns: columns, showsName: showsName, showsVersion: showsVersion, screenSize: size), forKey: cellSigKey)
+    }
+
+    // 读取端（网格视图）：签名与当前布局一致直接用存量；不一致
+    // （改过列数/开关、或 128 版老壁纸还没逐格数据）按当前布局
+    // 从存盘壁纸重算并回存。无壁纸返回空数组，格子回全局口径。
+    func czfCellLumas(columns: Int, showsName: Bool, showsVersion: Bool, screenSize: CGSize) -> [Double] {
+        guard czfForAppGrid else { return [] }
+        let sig = Self.czfCellSignature(columns: columns, showsName: showsName, showsVersion: showsVersion, screenSize: screenSize)
+        if UserDefaults.standard.string(forKey: cellSigKey) == sig {
+            let stored = (UserDefaults.standard.array(forKey: cellLumaKey) ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }
+            if !stored.isEmpty { return stored }
+        }
+        guard let image = loadImage() else { return [] }
+        let lumas = Self.czfCellBandLumas(of: image, columns: columns, showsName: showsName, showsVersion: showsVersion, screenSize: screenSize)
+        if !lumas.isEmpty {
+            UserDefaults.standard.set(lumas, forKey: cellLumaKey)
+            UserDefaults.standard.set(sig, forKey: cellSigKey)
+        }
+        return lumas
     }
     // O-31 壁纸缓存：解码后的图放内存里，版本号没变就直接
     // 用，不再每次进页都从磁盘重读重解一张 1600px 的 JPEG
@@ -1271,9 +1433,10 @@ final class CZFBackgroundStore {
     // 唯一失效信号；save()/clear() 里也清缓存，双保险。
     private var cachedImage: UIImage?
     private var cachedVersion: Int = -1
-    init(versionKey: String, fileName: String) {
+    init(versionKey: String, fileName: String, czfForAppGrid: Bool = false) {
         self.versionKey = versionKey
         self.fileName = fileName
+        self.czfForAppGrid = czfForAppGrid
     }
     func loadImage() -> UIImage? {
         let version = UserDefaults.standard.integer(forKey: versionKey)
@@ -1285,8 +1448,14 @@ final class CZFBackgroundStore {
         cachedVersion = version
         // 第一百二十八版：旧版本存的壁纸没有明暗判定——首次读
         // 到时补算一次并存下，之后不再重算（save/clear 维护）。
-        if let image, UserDefaults.standard.object(forKey: darkKey) == nil {
-            czfRefreshDarkDecision(from: image)
+        // 第一百二十九版：已有全局判定但没逐格数据的（128 版
+        // 老壁纸），逐格一份单独补算。
+        if let image {
+            if UserDefaults.standard.object(forKey: darkKey) == nil {
+                czfRefreshDarkDecision(from: image)
+            } else if czfForAppGrid, UserDefaults.standard.object(forKey: cellLumaKey) == nil {
+                czfRefreshCellLumas(from: image)
+            }
         }
         return image
     }
@@ -1313,6 +1482,9 @@ final class CZFBackgroundStore {
         // 无壁纸时文字还按深壁纸走。
         UserDefaults.standard.removeObject(forKey: darkKey)
         UserDefaults.standard.removeObject(forKey: lumaKey)
+        // 第一百二十九版：逐格亮度与签名一并清。
+        UserDefaults.standard.removeObject(forKey: cellLumaKey)
+        UserDefaults.standard.removeObject(forKey: cellSigKey)
     }
     var hasImage: Bool {
         FileManager.default.fileExists(atPath: fileURL.path)
@@ -1320,7 +1492,7 @@ final class CZFBackgroundStore {
 }
 
 enum CZFAppBackground {
-    private static let store = CZFBackgroundStore(versionKey: "CZFAppBackgroundVersion", fileName: "CZFAppBackground.jpg")
+    private static let store = CZFBackgroundStore(versionKey: "CZFAppBackgroundVersion", fileName: "CZFAppBackground.jpg", czfForAppGrid: true)
     static var versionKey: String { store.versionKey }
     static var fileName: String { store.fileName }
     static var fileURL: URL { store.fileURL }
@@ -1328,6 +1500,10 @@ enum CZFAppBackground {
     static func save(_ image: UIImage) { store.save(image) }
     static func clear() { store.clear() }
     static var hasImage: Bool { store.hasImage }
+    // 第一百二十九版：逐格名字带亮度（网格视图按当前布局取）。
+    static func cellLumas(columns: Int, showsName: Bool, showsVersion: Bool, screenSize: CGSize) -> [Double] {
+        store.czfCellLumas(columns: columns, showsName: showsName, showsVersion: showsVersion, screenSize: screenSize)
+    }
 }
 
 // MARK: - 源页自定义背景（3.8.453）：与 App 页分开存。
