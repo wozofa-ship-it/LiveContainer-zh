@@ -45,12 +45,126 @@ struct SafariView: UIViewControllerRepresentable {
 // iOS 15 仍走 czfIntegratedSearchable 的默认 placement 回
 // 落）。结构体随之改名 CZFDrawerSearchableModifier。搜索绑
 // 定、过滤与结果一字不动。
-@available(iOS 16.0, *)
-struct CZFDrawerSearchableModifier: ViewModifier {
-    let text: Binding<String>
+// 第一百三十一版：抽屉退役——.automatic 在用户真机
+// （iOS 26.0）上停在页顶时字段照样常驻（2026-12-03 08:35
+// 真机截图实证：大白胶囊挂在页顶），显隐解析权在系统手
+// 里、源页走默认 placement 又是另一套表现。改自研下拉显
+// 形（CZFPullRevealSearchModifier，见下）：平时不渲染＝
+// 零像素，下拉越过阈值浮出，查询非空强制保持可见。
+// CZFDrawerSearchableModifier 与 czfIntegratedSearchable
+// 一并删除；绑定仍走各页原有 searchContext.query，过滤链
+// 不动。
+// 搜索下拉显形（第一百三十一版）：自研显隐，不再经系统
+// 搜索控制器呈现。信号走 iOS 18 的 onScrollGeometryChange
+// （CZFPullRevealSearchModifier）：把 contentOffset 换算成
+// 「相对顶部位移」——静止在顶恒 0、下拉（回弹）为正、上
+// 滑为负；越过 +26 判下拉浮出、跌破 −52 且查询为空且未
+// 编辑时收起。GeometryReader＋PreferenceKey 量偏移的老路
+// 已被 harness131 三轮实证堵死（iOS 26/27 的
+// HostingScrollView 滚动时只搬平台视图帧、不重跑布局，
+// 偏好读数恒为初值：命名空间量法恒 0、全局帧差恒 0、直
+// 接元素探针根本不投递；同场 UIKit 帧证明内容确实在
+// 动）——故信号必须取滚动几何本体。
+// ② CZFPullRevealSearchModifier——挂在滚动容器本体：位移
+// 越过 +26 判「下拉」→ 搜索胶囊以 overlay 浮在滚动区顶
+// 部；收起条件＝位移跌破 −52 且查询为空且未在编辑；查询
+// 非空时 onChange 强制置 shown、overlay 呈现条件也带非空
+// 判断，双保险不被收起逻辑吞掉（验收口径③）。
+// ③ CZFPullSearchField——胶囊本体：放大镜＋输入框＋清除钮
+// （仓库自研搜索先例 LCContainerView 同款）＋「取消」钮
+// （清查询、收键盘、收胶囊，与 .searchable 的取消语义一
+// 致）。平时不渲染＝页面上零搜索像素（口径①）；绑定仍走
+// 各页原有 searchContext.query，防抖、过滤与结果链一字
+// 未动（口径②④）。主路 iOS 18+；15–17 在挂点助手内回落
+// 抽屉呈现（登记项）。两页同一套代码路径、无系统解析
+// 差异。
+struct CZFPullSearchField: View {
+    @Binding var text: String
+    @Binding var editing: Bool
+    var onCancel: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("搜索", text: $text)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .focused($focused)
+                if !text.isEmpty {
+                    Button { text = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除")
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 36)
+            .background(Color(.systemBackground).opacity(0.78),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(.ultraThinMaterial,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if editing || !text.isEmpty {
+                Button("取消") {
+                    focused = false
+                    onCancel()
+                }
+                .transition(.opacity)
+            }
+        }
+        .onChange(of: focused) { newValue in
+            editing = newValue
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+struct CZFPullRevealSearchModifier: ViewModifier {
+    @Binding var text: String
+    @State private var shown = false
+    @State private var editing = false
+
     func body(content: Content) -> some View {
         content
-            .searchable(text: text, placement: .navigationBarDrawer(displayMode: .automatic))
+            .overlay(alignment: .top) {
+                if shown || !text.isEmpty {
+                    CZFPullSearchField(text: $text, editing: $editing) {
+                        text = ""
+                        withAnimation(.easeInOut(duration: 0.22)) { shown = false }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            // 相对顶部位移：contentOffset.y 在顶时恒为
+            // −contentInsets.top，换算后静止为 0、下拉为正、
+            // 上滑为负（harness131 量测口径）。
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                -(geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, topDelta in
+                handleOffset(topDelta)
+            }
+            .onChange(of: text) { newValue in
+                if !newValue.isEmpty, !shown {
+                    withAnimation(.easeInOut(duration: 0.22)) { shown = true }
+                }
+            }
+    }
+
+    private func handleOffset(_ topDelta: CGFloat) {
+        if topDelta > 26 {
+            if !shown {
+                withAnimation(.easeInOut(duration: 0.22)) { shown = true }
+            }
+        } else if topDelta < -52, shown, text.isEmpty, !editing {
+            withAnimation(.easeInOut(duration: 0.22)) { shown = false }
+        }
     }
 }
 
@@ -79,8 +193,8 @@ struct CZFNavBarColorSchemePinModifier: ViewModifier {
 // CZFSearchFieldGlassBridgeView 与挂点助手 czfGlassSearchField
 // 连同 App 页唯一调用点一并清除，不留死代码。缘由：用户
 // 2026-12-02 18:23 定调 App 页搜索框改「隐藏、下拉才显
-// 示」（.navigationBarDrawer，见 CZFDrawerSearchableModifier
-// 与 czfIntegratedSearchable）——搜索框不再常驻顶栏，「底色
+// 示」（下拉显形，第一百三十一版改自研实现，见文件上方
+// CZFPullRevealSearchModifier 的注释）——搜索框不再常驻顶栏，「底色
 // 与壁纸/标签栏同色」的前提不复存在，探针无存在意义。它与
 // 壁纸开关的唯一耦合是 enabled 入参（跟 CZFAppBackgroundEnabled
 // 走、关壁纸时还原系统原值）；删除后壁纸开关本体与其余职责
@@ -178,18 +292,25 @@ extension View {
     // 绑定/过滤/结果与 iOS 15/16 回落分支一字不动。
     // 第一百二十六版：呈现再改——用户 2026-12-02 18:23 亲
     // 定搜索框「隐藏、下拉才显示」：iOS 16+ 走导航栏抽屉
-    // placement（.navigationBarDrawer(displayMode:
-    // .automatic)，CZFDrawerSearchableModifier），平时不占
-    // 顶栏、下拉出现；原 .toolbar 常驻呈现（第九十版）就此
-    // 退役。iOS 15 无抽屉 placement，仍走默认呈现（登记
-    // 项，与此前 iOS 15/16 回落同级）。绑定、过滤与结果
-    // 不变；经祖先层挂载的层级扫描安装机制与第一百版的结
-    // 论不变（抽屉同样由搜索控制器安装）。
+    // placement，平时不占顶栏、下拉出现；原 .toolbar 常驻
+    // 呈现（第九十版）就此退役。
+    // 第一百三十一版：抽屉与本助手（czfIntegratedSearchable）
+    // 在现行系统上一并退役——真机证明 .automatic 停顶常驻，
+    // 改自研下拉显形（见文件上方 CZFPullRevealSearchModifier
+    // 的注释）；挂点助手随之改名 czfPullRevealSearch、改挂
+    // 滚动容器本体。iOS 15–17 无 onScrollGeometryChange，
+    // 在助手内回落抽屉呈现（登记项）。绑定、过滤与结果
+    // 不变。
     @ViewBuilder
-    func czfIntegratedSearchable(text: Binding<String>) -> some View {
-        if #available(iOS 16.0, *) {
-            self.modifier(CZFDrawerSearchableModifier(text: text))
+    func czfPullRevealSearch(text: Binding<String>) -> some View {
+        if #available(iOS 18.0, *) {
+            self.modifier(CZFPullRevealSearchModifier(text: text))
         } else {
+            // iOS 15–17 回落：没有 onScrollGeometryChange，
+            // 走系统默认呈现（登记项；现行机型都在 18+，
+            // 自研显隐是主路）。回落用无 placement 的老签
+            // 名，与第九十版起出货过的 czfIntegratedSearchable
+            // 同一形状。
             self.searchable(text: text)
         }
     }

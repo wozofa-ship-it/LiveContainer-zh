@@ -3373,6 +3373,11 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         // 入口收到顶栏“>”展开的工具组里；页面多出一行 App。
         .navigationBarProgressBar(show:$installprogressVisible, progress: $installProgressPercentage)
         .coordinateSpace(name: "scroll")
+        // 第一百三十一版：搜索下拉显形挂在滚动容器本体（自研
+        // 实现，见 ViewExtensions 的 CZFPullRevealSearchModifier）；
+        // body 层的系统 .searchable 抽屉接法已删（同版下方
+        // body 注释）。绑定仍是 searchContext.query。
+        .czfPullRevealSearch(text: $searchContext.query)
         .onAppear {
             czfBackgroundImage = CZFAppBackground.loadImage()
             // O-18：进页刷一次过滤缓存（输入=排序列表+搜索词）。
@@ -3575,10 +3580,11 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 只改底色，搜索绑定/过滤/结果与第一百版的明暗钉
             // 版、第九十版的 placement 都不动。
             // 第一百二十六版：本调用点（.czfGlassSearchField）
-            // 随探针整套撤除——搜索框改走导航栏抽屉、下拉才
-            // 显示（czfIntegratedSearchable），不再常驻顶栏，
-            // 玻璃底无对象。壁纸开关 czfBackgroundEnabled 本
-            // 体保留（下方壁纸背景仍用）。
+            // 随探针整套撤除——搜索框改下拉才显示，不再常驻
+            // 顶栏，玻璃底无对象（呈现第一百三十一版改自研
+            // 下拉显形，见 czfAppScrollContent 的挂点）。壁纸
+            // 开关 czfBackgroundEnabled 本体保留（下方壁纸背
+            // 景仍用）。
             // 全屏壁纸（第一百零六版挂页面根、第一百零七版改挂
             // 内容根）：106 版把 .background 挂在 NavigationView
             // 本体（右括号外）——真机上导航容器的不透明底把图
@@ -4255,11 +4261,14 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                 Task { await launchAppWithBundleId(bundleId: bundleId, container: nil) }
             }
         }
-        // 第九十版：搜索改为一体——走 czfIntegratedSearchable
-        //（iOS 17+ 搜索框进顶栏本体，不再吊一坨在顶栏下方）。
-        // 第一百二十六版：呈现改导航栏抽屉（隐藏、下拉才显
-        // 示），见 czfIntegratedSearchable 同版注释。
-        .czfIntegratedSearchable(text: $searchContext.query)
+        // 第九十版：搜索改为一体（搜索框进顶栏本体，不再吊
+        // 一坨在顶栏下方）。第一百二十六版：呈现改导航栏抽屉。
+        // 第一百三十一版：抽屉接法删除——.automatic 在真机停
+        // 顶时字段常驻（用户 2026-12-03 08:35 截图实证），改
+        // 自研下拉显形，挂点已移到 czfAppScrollContent 的滚动
+        // 容器本体（czfPullRevealSearch，绑定仍是
+        // searchContext.query，过滤链不动）。本层不再挂任何
+        // .searchable。
         .sheet(isPresented: $czfGridSettingsShow) {
             CZFAppGridSettingsView(columns: $czfGridColumns, iconSize: $czfGridIconSize, gridMode: $czfGridMode)
         }

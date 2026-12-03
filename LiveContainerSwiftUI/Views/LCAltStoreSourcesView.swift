@@ -1740,6 +1740,14 @@ private struct LCSourcesRootView: View, Equatable {
                 // （:1201，20 轮）同款一行现成助手；主列表此前漏了。
                 // 回顶锚点（21/22 轮）不动。
                 .czfScrollDismissesKeyboard()
+                // 第一百三十一版：与 App 页同款自研下拉显形——
+                // 搜索胶囊挂滚动容器本体（czfPullRevealSearch，
+                // 见 ViewExtensions 的 CZFPullRevealSearchModifier）；
+                // 根部 body 上的系统 .searchable 已删（见 body
+                // 处注释）。绑定仍是 searchContext.query，过滤
+                // 链不动。文件夹分段本来就有自己的行内搜索框，
+                // 不受影响。
+                .czfPullRevealSearch(text: $searchContext.query)
                 // 切换行已收进设置（3.8.419，建议第 3 条）：原来钉在
                 // 顶部的“恢复原生 / 网格设置”行删掉，模式开关收到
                 // 网格设置 sheet 里（CZFAppGridSettingsView 的显示
@@ -2275,7 +2283,12 @@ private struct LCSourcesRootView: View, Equatable {
 
     var body: some View {
         czfSourcesBodyA
-        .searchable(text: $searchContext.query)
+        // 第一百三十一版：根部的系统 .searchable 删除——默认
+        // placement 在页顶常驻搜索框，与用户「平时隐藏、下拉
+        // 才显示」的口径不合（App 页抽屉同病，见 App 页同版
+        // 注释）。改自研下拉显形，挂在源列表的滚动容器本体
+        // （czfSourcesListContent 的 czfPullRevealSearch）；绑
+        // 定仍是 searchContext.query。
 
         .onAppear {
             viewModel.loadSourcesIfNeeded()
