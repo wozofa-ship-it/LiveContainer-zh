@@ -74,12 +74,43 @@ static NSString *CZFMTWindowState(UIWindow *w) {
         w.windowLevel, (int)w.isKeyWindow, w.layer.superlayer != nil];
 }
 
+// 第一百三十九版 [MT] 探针（窗口出生登记）：812 回收后
+// 仍有一环没测到——Mori 的主窗口从未在任何窗口记录里出
+// 现过：显形/装根 VC 的钩子没响过它，+1s/+3.5s 的 dump
+// 走 UIApplication.windows 枚举也没列出它。静态代码钉不
+// 死它到底是「存在、但没被该枚举收录/没挂上场景」还是
+// 「根本没在本进程建出来」。本版把探针钉到窗口出生点本
+// 身：两个 UIWindow 初始化入口（initWithFrame:/
+// initWithWindowScene:）各记一行并把窗口登记进弱引用登
+// 记簿，setWindowScene:（一切场景赋值的必经口）记一行；
+// dump 除原 UIApplication.windows 段外再加「登记簿全量」
+// 与「托管场景自有 windows」两段独立枚举，绕开单一枚举
+// 的口径盲区。判读：guestWinCreate 里有没有 Mori 的主窗
+// 口（cls 非系统窗、root 为其首屏 VC）、它出生时 conns
+// 是 0 还是 1、guestWinScene 里它有没有被赋过 scene——
+// 三问一次答清，下一版照此定修法。仍只写日志、零行为改
+// 动：三个新钩子都只在原实现之后记一行；登记簿是弱引
+// 用，不延长任何窗口寿命。
+static NSPointerArray *czfMTWindowRegistry = nil;
+static void CZFMTRegisterWindow(UIWindow *w) {
+    if (!w) return;
+    if (!czfMTWindowRegistry) {
+        czfMTWindowRegistry = [NSPointerArray weakObjectsPointerArray];
+    }
+    for (id existing in czfMTWindowRegistry.allObjects) {
+        if (existing == w) return;
+    }
+    [czfMTWindowRegistry addPointer:(__bridge void *)w];
+}
+
 static void CZFMTDumpWindows(NSString *tag) {
     NSMutableString *sb = [NSMutableString stringWithFormat:@"tag=%@|screen=%@",
         tag, NSStringFromCGRect(UIScreen.mainScreen.bounds)];
+    UIWindowScene *firstScene = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if ([scene isKindOfClass:UIWindowScene.class]) {
-            [sb appendFormat:@"|scb=%@", NSStringFromCGRect(((UIWindowScene *)scene).coordinateSpace.bounds)];
+            firstScene = (UIWindowScene *)scene;
+            [sb appendFormat:@"|scb=%@", NSStringFromCGRect(firstScene.coordinateSpace.bounds)];
             break;
         }
     }
@@ -88,6 +119,24 @@ static void CZFMTDumpWindows(NSString *tag) {
     NSUInteger cap = MIN(windows.count, (NSUInteger)6);
     for (NSUInteger i = 0; i < cap; i++) {
         [sb appendFormat:@";%@", CZFMTWindowState(windows[i])];
+    }
+    // 第一百三十九版续：登记簿段——凡经两个初始化入口出
+    // 生的窗口都在这里，与 UIApplication.windows 段对照：
+    // 只在登记簿里、且 scene=0 的窗口＝出生后从未被收编。
+    NSArray *registered = czfMTWindowRegistry ? czfMTWindowRegistry.allObjects : @[];
+    [sb appendFormat:@"|reg=%lu", (unsigned long)registered.count];
+    NSUInteger regCap = MIN(registered.count, (NSUInteger)6);
+    for (NSUInteger i = 0; i < regCap; i++) {
+        [sb appendFormat:@";%@", CZFMTWindowState(registered[i])];
+    }
+    // 第一百三十九版续：托管场景自有 windows 段——窗口若
+    // 已挂进场景、却不在 UIApplication.windows 里，这里能
+    // 看见（那种情形病就不在收编、在呈现，方向全然不同）。
+    NSArray<UIWindow *> *sceneWindows = firstScene ? firstScene.windows : @[];
+    [sb appendFormat:@"|swin=%lu", (unsigned long)sceneWindows.count];
+    NSUInteger swinCap = MIN(sceneWindows.count, (NSUInteger)4);
+    for (NSUInteger i = 0; i < swinCap; i++) {
+        [sb appendFormat:@";%@", CZFMTWindowState(sceneWindows[i])];
     }
     CZFMTGuestTrace(@"guestWinDump", sb);
 }
@@ -782,6 +831,16 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
             // 第一百三十八版 [MT] 探针：根 VC 装窗时刻留痕（只记
             // 录、原实现之后，见 UIWindow(hook) 的 hook_setRootViewController:）。
             swizzle(UIWindow.class, @selector(setRootViewController:), @selector(hook_setRootViewController:));
+            // 第一百三十九版 [MT] 探针：窗口出生点（两个 init）
+            // 与场景赋值口（setWindowScene:）留痕＋出生登记（只
+            // 在原实现之后记一行，见 UIWindow(hook) 对应实现与
+            // CZFMTRegisterWindow 处注释）。initWithCoder: 是
+            // UIView 的继承实现、本仓 swizzle 是裸 exchange，
+            // 装它会误伤父类，故不装——故事板窗口的创建走
+            // initWithFrame:，仍在覆盖内。
+            swizzle(UIWindow.class, @selector(initWithFrame:), @selector(hook_initWithFrame:));
+            swizzle(UIWindow.class, @selector(initWithWindowScene:), @selector(hook_initWithWindowScene:));
+            swizzle(UIWindow.class, @selector(setWindowScene:), @selector(hook_setWindowScene:));
             // Fix apps that do not support UISceneDelegate getting 0 status bar frame
             swizzle(UIApplication.class, @selector(statusBarFrame), @selector(hook_statusBarFrame));
         }
@@ -906,6 +965,32 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // 第一百三十八版 [MT] 探针：根 VC 装上窗口的这一刻——
     // 内容有没有提交给窗口、提交时窗口是什么状态。
     CZFMTGuestTrace(@"guestWinRoot", CZFMTWindowState(self));
+}
+- (instancetype)hook_initWithFrame:(CGRect)frame {
+    UIWindow *w = [self hook_initWithFrame:frame];
+    // 第一百三十九版 [MT] 探针：窗口出生登记（登记簿与判
+    // 读见 CZFMTRegisterWindow 处注释）——出生时刻、出生
+    // 时场景连接落没落地（conns）、出生自带 scene 没，全
+    // 在这一行。只在原实现之后记，不改返回值。
+    CZFMTRegisterWindow(w);
+    CZFMTGuestTrace(@"guestWinCreate", [NSString stringWithFormat:@"via=frame|conns=%lu|%@", (unsigned long)UIApplication.sharedApplication.connectedScenes.count, CZFMTWindowState(w)]);
+    return w;
+}
+- (instancetype)hook_initWithWindowScene:(UIWindowScene *)windowScene {
+    UIWindow *w = [self hook_initWithWindowScene:windowScene];
+    // 第一百三十九版 [MT] 探针：同 hook_initWithFrame:，
+    // 这是带着 scene 出生的入口。
+    CZFMTRegisterWindow(w);
+    CZFMTGuestTrace(@"guestWinCreate", [NSString stringWithFormat:@"via=scene|conns=%lu|%@", (unsigned long)UIApplication.sharedApplication.connectedScenes.count, CZFMTWindowState(w)]);
+    return w;
+}
+- (void)hook_setWindowScene:(UIWindowScene *)windowScene {
+    [self hook_setWindowScene:windowScene];
+    // 第一百三十九版 [MT] 探针：一切场景赋值的必经口——
+    // 谁在何时给哪个窗口赋了 scene（或剥掉，arg=0）全记
+    // 一行；老窗口补丁自己的赋值（updateWindowScene）也
+    // 会过这里，与系统内部赋值同口径对照。
+    CZFMTGuestTrace(@"guestWinScene", [NSString stringWithFormat:@"arg=%d|%@", windowScene != nil, CZFMTWindowState(self)]);
 }
 - (void)hook_makeKeyWindow {
     [self updateWindowScene];
