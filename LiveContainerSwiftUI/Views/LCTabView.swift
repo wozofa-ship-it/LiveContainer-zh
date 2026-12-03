@@ -255,6 +255,7 @@ struct LCTabView: View {
             closeDuplicatedWindow()
             checkLastLaunchError()
             checkLaunchFailureRecord()
+            checkMTTrace()
             checkTeamId()
             checkAndSaveBundleId()
             checkGetTaskAllow()
@@ -385,6 +386,22 @@ struct LCTabView: View {
             czfLaunchFailureInfo = CZFLaunchFailureLog.noticeText(for: record)
             czfLaunchFailureShow = true
         }
+    }
+
+    /// 第一百三十七版：多任务场景挂接探针 [MT] 的冷启动回收，
+    /// 紧跟经典记录收集之后跑（同一个弹窗位）。经典失败弹窗已
+    /// 占位时不抢——探针文件不删、留给下次冷启再收，免得证据
+    /// 被别的弹窗挤掉。只读文件与展示，不碰任何启动逻辑。
+    func checkMTTrace() {
+        guard !czfLaunchFailureShow else {
+            return
+        }
+        guard let text = CZFLaunchFailureLog.peekMTTraceText() else {
+            return
+        }
+        CZFLaunchFailureLog.consumeMTTrace()
+        czfLaunchFailureInfo = text
+        czfLaunchFailureShow = true
     }
     
     func copyError() {

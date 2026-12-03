@@ -669,3 +669,55 @@ void CZFClassicTraceAddWithExtra(NSString *step, NSString *extra) {
 void CZFClassicTraceAdd(NSString *step) {
     CZFClassicTraceAddWithExtra(step, nil);
 }
+
+#pragma mark - 第一百三十七版：多任务场景挂接探针 [MT]
+
+// 与经典通道的分工：经典通道靠待确认标记门控、多任务路恒为
+// 空操作，够不到多任务场景挂接的时序。本通道专记多任务路：
+// 宿主递场景（setUpAppPresenter 建没建成、presenter/sceneID/
+// foreground/frame）、呈现视图挂载（contentView frame/子视图
+// 数）、定序断言分支、客进程入口里程碑、客侧场景连接钩子进
+// 出。判读目标是把 Mori 全白一次分清「没递到／递到没连／连
+// 上没画」三段（考古报告第四章探针表 P1/P2/P3/P4）。
+// 形态与经典通道同款：app-group 容器内普通文件、每步一行
+// "epochMs|step|extra"、open/write/close、不 fsync（理由同
+// v121 注）。step 在此统一加 "[MT]" 前缀，收集端据此与经典
+// 步进区分。门控不查经典标记，改双上限防刷屏：本进程最多
+// 写 400 条、文件超 512KB 停写（宿主冷启收集后删文件、计数
+// 自然重置）。路径取不到（appGroup 解析失败）静默跳过；本
+// 函数只写日志，绝不改任何调用方的逻辑、参数与返回值。
+static int czfMTTraceCount = 0;
+static NSString *czfMTTraceFilePath = nil;
+
+void CZFMTTraceAdd(NSString *step, NSString *extra) {
+    if (czfMTTraceCount >= 400) {
+        return;
+    }
+    if (!czfMTTraceFilePath) {
+        NSString *groupPath = [LCSharedUtils appGroupPath].path;
+        if (groupPath.length == 0) {
+            return;
+        }
+        // 文件名与 CZFLaunchFailureLog.swift 收集端的字面量
+        // 对齐，改名须两处一起改。
+        czfMTTraceFilePath = [groupPath stringByAppendingPathComponent:@"CZFMTTrace.log"];
+    }
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:czfMTTraceFilePath error:nil];
+    if ([attrs[NSFileSize] unsignedLongLongValue] > 512 * 1024) {
+        return;
+    }
+    czfMTTraceCount++;
+    long long nowMs = (long long)([NSDate date].timeIntervalSince1970 * 1000.0);
+    NSString *entry = [NSString stringWithFormat:@"%lld|[MT]%@|%@", nowMs, step, extra ?: @""];
+    const char *cpath = czfMTTraceFilePath.fileSystemRepresentation;
+    int fd = open(cpath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) {
+        return;
+    }
+    NSString *line = [entry stringByAppendingString:@"\n"];
+    const char *bytes = line.UTF8String;
+    if (bytes) {
+        write(fd, bytes, strlen(bytes));
+    }
+    close(fd);
+}

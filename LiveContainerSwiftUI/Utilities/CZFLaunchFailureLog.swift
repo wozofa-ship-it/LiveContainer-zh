@@ -200,6 +200,65 @@ enum CZFLaunchFailureLog {
         return []
     }
 
+    // MARK: 第一百三十七版：多任务场景挂接探针 [MT] 收集
+
+    /// 探针文件名：与 LCSharedUtils.m 里 CZFMTTraceAdd 的字面
+    /// 量对齐，改名须两处一起改。宿主、客进程、客侧钩子三侧
+    /// 共写这一个文件（行格式 "epochMs|[MT]step|extra"）。
+    private static let mtTraceFileName = "CZFMTTrace.log"
+    /// 弹窗只拼最后一段步进，防长会话把弹窗撑爆（总数仍报）。
+    private static let mtTraceMaxSteps = 80
+
+    private static func mtTraceFilePath() -> String? {
+        guard let groupPath = LCSharedUtils.appGroupPath()?.path else { return nil }
+        return (groupPath as NSString).appendingPathComponent(mtTraceFileName)
+    }
+
+    /// 读探针文件拼成弹窗文案（不删文件——由调用方确认真正
+    /// 展示后调 consumeMTTrace 删除；本次展示不了就留给下次
+    /// 冷启）。没有文件或解析不出步进返回 nil。
+    static func peekMTTraceText() -> String? {
+        guard let filePath = mtTraceFilePath(),
+              let content = try? String(contentsOfFile: filePath, encoding: .utf8) else { return nil }
+        let lines = content.components(separatedBy: "\n").filter { !$0.isEmpty }
+        var steps: [(ms: Int64, name: String, extra: String)] = []
+        for entry in lines {
+            let parts = entry.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+            if parts.count >= 2, let entryMs = Int64(parts[0]) {
+                let extra = parts.count > 2 ? String(parts[2]) : ""
+                steps.append((ms: entryMs, name: String(parts[1]), extra: extra))
+            }
+        }
+        guard !steps.isEmpty else { return nil }
+        let shown = Array(steps.suffix(mtTraceMaxSteps))
+        var segments: [String] = []
+        var prev = shown[0].ms
+        for (index, step) in shown.enumerated() {
+            var segment = step.name
+            if index > 0 {
+                segment += " +\(step.ms - prev)ms"
+            }
+            if !step.extra.isEmpty {
+                segment += "（\(step.extra)）"
+            }
+            segments.append(segment)
+            prev = step.ms
+        }
+        var text = "多任务探针记录（共 \(steps.count) 步"
+        if steps.count > shown.count {
+            text += "，只显示最后 \(shown.count) 步"
+        }
+        text += "）：" + segments.joined(separator: " → ")
+        return text
+    }
+
+    /// 展示完删探针文件（与经典通道用后即清同口径）。
+    static func consumeMTTrace() {
+        if let filePath = mtTraceFilePath() {
+            try? FileManager.default.removeItem(atPath: filePath)
+        }
+    }
+
     static func allRecords() -> [Record] { loadRecords() }
 
     static func clearAllRecords() {

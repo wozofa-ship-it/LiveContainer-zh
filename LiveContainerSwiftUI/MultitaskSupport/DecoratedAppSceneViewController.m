@@ -1,4 +1,5 @@
 #import "DecoratedAppSceneViewController.h"
+#import "LCSharedUtils.h"
 #import "ResizeHandleView.h"
 #import "CZFHitTestLog.h"
 #import "LiveContainerSwiftUI-Swift.h"
@@ -40,6 +41,9 @@
 // 3.8.587（BLACKLAUNCH-1）：启动加载遮罩——客场景渲染出第一帧之前窗口是黑底（systemBackground），看着像死了；遮罩盖住黑底、居中转圈，内容一到就撤。
 @property(nonatomic) UIView *czfLoadingOverlay;
 @property(nonatomic) BOOL czfHideLoadingOnNextSettingsUpdate;
+// 第一百三十七版 [MT] 探针：第一次设置更新只记一次（见
+// didUpdateFromSettings 里的 decorFirstSettings）。
+@property(nonatomic) BOOL czfMTFirstSettingsLogged;
 // 3.8.789：标题栏上方玻璃条（拉满到顶时盖住状态栏区的那一截），
 // 与标题栏同材质同染色；高度由 czfStripHeightConstraint 管，
 // 只在「最大化 + 顶部栏 + 栏可见」时为安全区顶距，其余恒 0/隐藏。
@@ -491,7 +495,22 @@
 - (void)czfAssertGuestViewAboveContentContainer {
     UIView *container = self.contentView.superview;
     UIView *guestView = _appSceneVC.view;
-    if (!container || !guestView || guestView.superview != self.view) return;
+    // 第一百三十七版 [MT] 探针：三条静默返回各记一条分支名
+    //（此前盲区：晚挂接时走哪条返回、外部无从知道）。判断条
+    // 件与原一行守卫逐条等价，定序行为一字不变、只多写日志。
+    if (!container) {
+        CZFMTTraceAdd(@"decorAssert", @"noContainer");
+        return;
+    }
+    if (!guestView) {
+        CZFMTTraceAdd(@"decorAssert", @"noGuest");
+        return;
+    }
+    if (guestView.superview != self.view) {
+        CZFMTTraceAdd(@"decorAssert", @"wrongSuperview");
+        return;
+    }
+    CZFMTTraceAdd(@"decorAssert", @"ok");
     [self.view insertSubview:guestView aboveSubview:container];
 }
 
@@ -983,6 +1002,9 @@
 }
 
 - (void)appSceneVCWillActivateScene:(AppSceneViewController *)vc {
+    // 第一百三十七版 [MT] 探针 P4：激活回调这一刻呈现视图的
+    // frame 与子视图数（与 hostContentAttached 对照时序）。
+    CZFMTTraceAdd(@"decorWillActivate", [NSString stringWithFormat:@"frame=%@|sub=%lu", NSStringFromCGRect(vc.contentView.frame), (unsigned long)vc.contentView.subviews.count]);
     // Set up initial settings such as frame, safe area, etc
     [self appSceneVC:vc didUpdateFromSettings:vc.presenter.scene.settings.mutableCopy transitionContext:nil lifecycleActionType:0];
 }
@@ -992,6 +1014,12 @@
     if (self.czfHideLoadingOnNextSettingsUpdate) {
         self.czfHideLoadingOnNextSettingsUpdate = NO;
         [self czfHideLoadingOverlay];
+    }
+    // 第一百三十七版 [MT] 探针：第一次设置更新带来的客场景
+    // frame（初始 frame 注入是否生效，只记第一次）。
+    if (!self.czfMTFirstSettingsLogged) {
+        self.czfMTFirstSettingsLogged = YES;
+        CZFMTTraceAdd(@"decorFirstSettings", [NSString stringWithFormat:@"frame=%@", NSStringFromCGRect(baseSettings.frame)]);
     }
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;

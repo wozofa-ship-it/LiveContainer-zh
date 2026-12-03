@@ -493,6 +493,11 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 任何时序、条件与返回值；进程若死在某步之后，下次宿主冷
     // 启动失败记录里就能看到步进与各步耗时。
     CZFClassicTraceAdd(@"enter");
+    // 第一百三十七版 [MT] 探针：多任务路（经典标记不在场）
+    // 的装载入口里程碑；经典路不重复记（自有通道在写）。
+    if (!CZFClassicTraceMarkerPresent()) {
+        CZFMTTraceAdd(@"guestInvoke", selectedApp);
+    }
     // 第一百零八版细打点：v105/v106 实测死点落在 enter→
     // afterBookmark 这一大段里，本版在段内再切四刀
     // （afterJITGate / afterAppInfo / afterBundle /
@@ -1174,6 +1179,12 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // 第一百二十七版步进：跳进客 main 前的最后一步——记录走
     // 到这里即证明装载全程走完，死点不在 invokeAppMain 内。
     CZFClassicTraceAdd(@"beforeJump");
+    // 第一百三十七版 [MT] 探针：多任务路同点里程碑——记到这
+    // 步即证明客装载全程走完、即将跳进客 main，场景连接发生
+    // 在其后的客 UIApplication 启动里（guestConnect* 接力）。
+    if (!CZFClassicTraceMarkerPresent()) {
+        CZFMTTraceAdd(@"guestBeforeJump", selectedApp);
+    }
 
     // Go!
     NSLog(@"[LCBootstrap] jumping to main %p", appMain);
@@ -1238,6 +1249,11 @@ int LiveContainerMain(int argc, char *argv[]) {
 
     NSString *selectedApp = [lcUserDefaults stringForKey:@"selected"];
     NSString *selectedContainer = [lcUserDefaults stringForKey:@"selectedContainer"];
+    // 第一百三十七版 [MT] 探针：客进程主入口里程碑。经典与多
+    // 任务两路都记（extra 的 classic 标明哪一路、ver 标明产
+    // 出版本），与经典打点的标记门控无关——[MT] 通道自带计
+    // 数/体积上限（见 LCSharedUtils.m v137 节）。只写日志。
+    CZFMTTraceAdd(@"guestMain", [NSString stringWithFormat:@"%@|classic=%d|ver=%@", selectedApp ?: @"?", czfPendingClassicLaunch != nil, lcMainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"?"]);
     // 第一百一十七版：LCWaitForDebugger 的读挪到这里——与
     // selected 等标准域读同点（经典客进程能走到 invokeAppMain
     // 就证明这一段的标准域读是通的），结果传进 invokeAppMain。

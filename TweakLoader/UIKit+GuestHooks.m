@@ -9,6 +9,46 @@ UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
 BOOL launchURLProcessed = NO;
 
+// 第一百三十七版 [MT] 探针（客侧写入器）：与 LCSharedUtils
+// 的 CZFMTTraceAdd 写同一个文件（app-group 容器内 CZFMT-
+// Trace.log）、同一格式（"epochMs|[MT]step|extra"），但本
+// 文件在 TweakLoader 里、不直连 LCSharedUtils 的符号（本
+// 文件既有代码均经 NSClassFromString 运行时取类），故自带
+// 一份最小写入：路径走 NSUserDefaults 的 lcAppGroupPath
+// （本文件 findDefaultContainerWithBundleId 同款）。进程内
+// 计数上限 400、文件超 512KB 停写，与宿主侧写入器同口径。
+// 只写日志、零行为改动。
+#import <fcntl.h>
+#import <unistd.h>
+static int czfMTGuestTraceCount = 0;
+static void CZFMTGuestTrace(NSString *step, NSString *extra) {
+    if (czfMTGuestTraceCount >= 400) {
+        return;
+    }
+    NSString *appGroupPath = [NSUserDefaults lcAppGroupPath];
+    if (appGroupPath.length == 0) {
+        return;
+    }
+    NSString *path = [appGroupPath stringByAppendingPathComponent:@"CZFMTTrace.log"];
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    if ([attrs[NSFileSize] unsignedLongLongValue] > 512 * 1024) {
+        return;
+    }
+    czfMTGuestTraceCount++;
+    long long nowMs = (long long)([NSDate date].timeIntervalSince1970 * 1000.0);
+    NSString *entry = [NSString stringWithFormat:@"%lld|[MT]%@|%@\n", nowMs, step, extra ?: @""];
+    const char *cpath = path.fileSystemRepresentation;
+    int fd = open(cpath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) {
+        return;
+    }
+    const char *bytes = entry.UTF8String;
+    if (bytes) {
+        write(fd, bytes, strlen(bytes));
+    }
+    close(fd);
+}
+
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
@@ -556,6 +596,10 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 }
 
 - (void)hook__connectUISceneFromFBSScene:(id)scene transitionContext:(UIApplicationSceneTransitionContext*)context {
+    // 第一百三十七版 [MT] 探针 P2：场景连接钩子入口——宿主
+    // 递的场景到客侧没（与宿主 hostSceneReady 对照：宿主有
+    // 这条没＝断在进程间；这条有而其后仍白＝断在客侧建窗）。
+    CZFMTGuestTrace(@"guestConnectBegin", [NSString stringWithFormat:@"scene=%d|payload=%lu|actions=%lu", scene != nil, (unsigned long)(context ? [context.payload count] : 0), (unsigned long)(context ? [context.actions count] : 0)]);
 #if !TARGET_OS_MACCATALYST
     NSString* decodedUrlStr = launchURLProcessed ? nil : NSUserDefaults.lcLaunchURL;
     launchURLProcessed = YES;
@@ -616,6 +660,9 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     
 #endif
     [self hook__connectUISceneFromFBSScene:scene transitionContext:context];
+    // 第一百三十七版 [MT] 探针 P2：原实现返回后连接落没落
+    // 地——看已连接场景数（0＝原实现没连上）。
+    CZFMTGuestTrace(@"guestConnectEnd", [NSString stringWithFormat:@"scenes=%lu", (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
 }
 
 -(BOOL)hook__handleDelegateCallbacksWithOptions:(id)arg1 isSuspended:(BOOL)arg2 restoreState:(BOOL)arg3 {
@@ -659,6 +706,10 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 }
 
 - (void)hook_setDelegate:(id<UIApplicationDelegate>)delegate {
+    // 第一百三十七版 [MT] 探针：分流判定留痕——delegate 实
+    // 现场景配置方法没（cfg=1 走场景路、cfg=0 走老 App 窗口
+    // 补丁路；Mori 属哪路、考古名次 4 的先决确认就看这一条）。
+    CZFMTGuestTrace(@"guestSetDelegate", [delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)] ? @"cfg=1" : @"cfg=0");
     if(![delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
         // Fix old apps black screen when UIApplicationSupportsMultipleScenes is YES
         // L57-3：swizzle 是裸 method_exchangeImplementations（utils.h:30），
@@ -806,5 +857,9 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
             break;
         }
     }
+    // 第一百三十七版 [MT] 探针 P3：老 App 窗口补 scene 的结
+    // 果——当时已连接场景几个、本窗挂上没（scenes=0 或
+    // attached=0 又永不纠正，即考古名次 4 的失效形态）。
+    CZFMTGuestTrace(@"guestUpdateWindowScene", [NSString stringWithFormat:@"scenes=%lu|attached=%d", (unsigned long)UIApplication.sharedApplication.connectedScenes.count, self.windowScene != nil]);
 }
 @end

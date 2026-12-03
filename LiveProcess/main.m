@@ -62,6 +62,10 @@ int LiveProcessMain(int argc, char *argv[]) {
     }
     
     NSLog(@"Retrieved app info: %@", appInfo);
+    // 第一百三十七版 [MT] 探针：客进程入口里程碑——宿主递的
+    // userInfo 已到手、即将进 LiveContainerMain（只写日志，
+    // 见 LCSharedUtils.m v137 节）。
+    CZFMTTraceAdd(@"guestEntry", [NSString stringWithFormat:@"%@|%@", appInfo[@"selected"], appInfo[@"selectedContainer"]]);
     // Set LiveContainer's home path
     setenv("LP_HOME_PATH", getenv("HOME"), 1);
     const char *overrideHomePath = [appInfo[@"lcHomePath"] fileSystemRepresentation];
