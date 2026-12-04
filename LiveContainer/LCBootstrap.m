@@ -1186,6 +1186,19 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         CZFMTTraceAdd(@"guestBeforeJump", selectedApp);
     }
 
+    // 第一百四十二版 [MT] 探针：跳进客 main 前抢先试装网页
+    // 探针——此刻 TweakLoader 已注入、客 bundle 已加载（客
+    // 自带 WebKit 的类已注册），比 setDelegate/连接落地都
+    // 早，堵「装晚了错过 webview 出生」。符号在 TweakLoader
+    //（CZFMTInstallWebProbes），运行时 dlsym 取、无链接
+    // 期耦合；取不到即跳过，行为零变化。
+    {
+        void (*czfInstallWebProbesFn)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "CZFMTInstallWebProbes");
+        if (czfInstallWebProbesFn) {
+            czfInstallWebProbesFn();
+        }
+    }
+
     // Go!
     NSLog(@"[LCBootstrap] jumping to main %p", appMain);
     int ret;

@@ -66,6 +66,18 @@ int LiveProcessMain(int argc, char *argv[]) {
     // userInfo 已到手、即将进 LiveContainerMain（只写日志，
     // 见 LCSharedUtils.m v137 节）。
     CZFMTTraceAdd(@"guestEntry", [NSString stringWithFormat:@"%@|%@", appInfo[@"selected"], appInfo[@"selectedContainer"]]);
+    // 第一百四十二版 [MT] 探针：客进程入口同点抢先试装网页
+    // 探针——此刻 TweakLoader 通常还没注入，dlsym 取不到
+    // 即跳过（零变化）；同一 LiveProcess 进程被复用承载后
+    // 续客时 TweakLoader 已在进程内，这一试能赶在客 main
+    // 之前。符号在 TweakLoader（CZFMTInstallWebProbes），
+    // 无链接期耦合。
+    {
+        void (*czfInstallWebProbesFn)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "CZFMTInstallWebProbes");
+        if (czfInstallWebProbesFn) {
+            czfInstallWebProbesFn();
+        }
+    }
     // Set LiveContainer's home path
     setenv("LP_HOME_PATH", getenv("HOME"), 1);
     const char *overrideHomePath = [appInfo[@"lcHomePath"] fileSystemRepresentation];

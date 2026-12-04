@@ -74,6 +74,36 @@ static NSString *CZFMTWindowState(UIWindow *w) {
         w.windowLevel, (int)w.isKeyWindow, w.layer.superlayer != nil];
 }
 
+// 第一百四十二版 [MT] 探针（刷屏去重）：guestUpdateWindow-
+// Scene 在真机里同窗同状态连发几十条（817 一场尾 80 步几乎
+// 全是文本窗的重复记录），把 guestWeb* 判读行挤出弹窗。本
+// 版给它加状态签名：win+frame+hid+scene+sb+key 六项全同
+// 则不记、任一变了才记。签名按窗指针分桶存；窗口出生时
+// 清掉同指针的旧签名（CZFMTRegisterWindow 里调），防指针
+// 复用误杀新窗的首条记录。去重只作用于这一条，其余探针
+// 记录一条不少。
+static NSMutableDictionary<NSNumber *, NSString *> *czfMTUpdateSceneSigs = nil;
+static BOOL CZFMTUpdateSceneSigChanged(UIWindow *w) {
+    if (!w) return YES;
+    if (!czfMTUpdateSceneSigs) {
+        czfMTUpdateSceneSigs = [NSMutableDictionary dictionary];
+    }
+    NSString *sb = w.windowScene ? NSStringFromCGRect(w.windowScene.coordinateSpace.bounds) : @"-";
+    NSString *sig = [NSString stringWithFormat:@"%p|%@|%d|%p|%@|%d",
+        (void *)w, NSStringFromCGRect(w.frame), (int)w.hidden, (void *)w.windowScene, sb, (int)w.isKeyWindow];
+    NSNumber *key = @((uintptr_t)w);
+    BOOL changed = ![czfMTUpdateSceneSigs[key] isEqualToString:sig];
+    if (changed) {
+        czfMTUpdateSceneSigs[key] = sig;
+    }
+    return changed;
+}
+static void CZFMTForgetUpdateSceneSig(UIWindow *w) {
+    if (w && czfMTUpdateSceneSigs) {
+        [czfMTUpdateSceneSigs removeObjectForKey:@((uintptr_t)w)];
+    }
+}
+
 // 第一百三十九版 [MT] 探针（窗口出生登记）：812 回收后
 // 仍有一环没测到——Mori 的主窗口从未在任何窗口记录里出
 // 现过：显形/装根 VC 的钩子没响过它，+1s/+3.5s 的 dump
@@ -94,6 +124,9 @@ static NSString *CZFMTWindowState(UIWindow *w) {
 static NSPointerArray *czfMTWindowRegistry = nil;
 static void CZFMTRegisterWindow(UIWindow *w) {
     if (!w) return;
+    // 第一百四十二版：出生即清同指针的旧去重签名（见
+    // CZFMTUpdateSceneSigChanged 处注释）。
+    CZFMTForgetUpdateSceneSig(w);
     if (!czfMTWindowRegistry) {
         czfMTWindowRegistry = [NSPointerArray weakObjectsPointerArray];
     }
@@ -231,6 +264,23 @@ static NSString *CZFMTWebViewState(UIView *wv) {
         NSStringFromCGRect(wv.frame), wv.layer.superlayer != nil];
 }
 
+// 第一百四十二版 [MT] 探针（几何上下文）：guestWebCreate
+// 与 guestWebDump 尾巴带上记录当刻的场景 bounds（scb）与
+// 主窗 frame（mwf）——webview 出生/落定那一刻客侧几何是
+// 真值还是 320×480 占位尺寸，不用再跨记录对时间轴。
+static NSString *CZFMTGeometryContext(void) {
+    NSString *scb = @"-";
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class]) {
+            scb = NSStringFromCGRect(((UIWindowScene *)scene).coordinateSpace.bounds);
+            break;
+        }
+    }
+    UIWindow *mainWin = UIApplication.sharedApplication.keyWindow ?: UIApplication.sharedApplication.windows.firstObject;
+    NSString *mwf = mainWin ? NSStringFromCGRect(mainWin.frame) : @"-";
+    return [NSString stringWithFormat:@"scb=%@|mwf=%@", scb, mwf];
+}
+
 // 视图树 walk：限深 4、总量预算内逐节点记 类名{frame}，
 // 顺路收集 WKWebView（判 (iv) 合成层要看它在不在树里、
 // bounds 是否非零；判 (i) 要看整棵树里根本没有它）。
@@ -295,8 +345,109 @@ static void CZFMTDumpWebViews(NSString *tag) {
             [states addObject:[NSString stringWithFormat:@"%@|inTree=0", CZFMTWebViewState((UIView *)obj)]];
         }
     }
-    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|n=%lu|%@",
-        tag, (unsigned long)found.count, [states componentsJoinedByString:@";"]]);
+    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|n=%lu|%@|geo[%@]",
+        tag, (unsigned long)found.count, [states componentsJoinedByString:@";"], CZFMTGeometryContext()]);
+}
+
+// 第一百四十二版 [MT] 探针（收尾复述）：真机判读的实际瓶
+// 颈不在探针缺项、在弹窗只显示最后 80 步——guestWeb* 判
+// 读行落在记录中段，用户翻页两次都只拿到头尾。本版在连
+// 接落地 +8s（+3.5s dump 之后的迟到时点，落点在
+// hook__connectUISceneFromFBSScene 的 dump 调度里）把判
+// 读所需的落定态压缩成两行复述到记录尾部：guestRecapWin
+// （场景最终 bounds＋每窗 cls/frame/scene/key/root）与
+// guestRecapWeb（每 webview 的 url/loading/prog/wpid/
+// frame），用户只截弹窗尾巴即可判读四岔与几何一问。客
+// 侧没有 hostCleanup 对应的收尾锚点可用——hostCleanup
+// 是宿主进程在客退出后写的，那一刻客进程通常已被杀、写
+// 不了日志——故以 +8s 迟到复述顶替该时点。
+static NSString *CZFMTCompactWindowState(UIWindow *w) {
+    if (!w) return @"win=nil";
+    return [NSString stringWithFormat:@"%@|f=%@|scene=%d|key=%d|root=%@",
+        NSStringFromClass(w.class), NSStringFromCGRect(w.frame), w.windowScene != nil, (int)w.isKeyWindow,
+        w.rootViewController ? NSStringFromClass(w.rootViewController.class) : @"nil"];
+}
+static NSString *CZFMTCompactWebViewState(UIView *wv) {
+    if (!wv) return @"wv=nil";
+    NSURL *url = nil;
+    BOOL loading = NO;
+    double progress = -1;
+    int wpid = -1;
+    @try { url = [wv valueForKey:@"URL"]; } @catch (id e) {}
+    @try { loading = [[wv valueForKey:@"loading"] boolValue]; } @catch (id e) {}
+    @try { progress = [[wv valueForKey:@"estimatedProgress"] doubleValue]; } @catch (id e) {}
+    @try { wpid = [[wv valueForKey:@"_webProcessIdentifier"] intValue]; } @catch (id e) {}
+    return [NSString stringWithFormat:@"url=%@|loading=%d|prog=%.2f|wpid=%d|f=%@",
+        CZFMTURLSummary(url), (int)loading, progress, wpid, NSStringFromCGRect(wv.frame)];
+}
+static void CZFMTDumpRecap(void) {
+    UIWindowScene *firstScene = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class]) {
+            firstScene = (UIWindowScene *)scene;
+            break;
+        }
+    }
+    NSString *scb = firstScene ? NSStringFromCGRect(firstScene.coordinateSpace.bounds) : @"-";
+    // 窗口摘要：登记簿∪系统枚举∪场景自有 windows 三路去重
+    //（与 CZFMTDumpWindows 同口径，防单一枚举盲区）。
+    NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
+    NSMutableSet *seenWins = [NSMutableSet set];
+    NSMutableArray *winSources = [NSMutableArray array];
+    if (czfMTWindowRegistry) [winSources addObjectsFromArray:czfMTWindowRegistry.allObjects];
+    [winSources addObjectsFromArray:UIApplication.sharedApplication.windows];
+    if (firstScene) [winSources addObjectsFromArray:firstScene.windows];
+    for (id w in winSources) {
+        if (![w isKindOfClass:UIWindow.class]) continue;
+        NSValue *ptr = [NSValue valueWithPointer:(__bridge void *)w];
+        if ([seenWins containsObject:ptr]) continue;
+        [seenWins addObject:ptr];
+        [wins addObject:w];
+    }
+    NSMutableArray<NSString *> *winStates = [NSMutableArray array];
+    NSUInteger winShown = 0;
+    for (UIWindow *w in wins) {
+        if (winShown++ >= 6) break;
+        [winStates addObject:CZFMTCompactWindowState(w)];
+    }
+    CZFMTGuestTrace(@"guestRecapWin", [NSString stringWithFormat:@"scb=%@|screen=%@|n=%lu|%@",
+        scb, NSStringFromCGRect(UIScreen.mainScreen.bounds), (unsigned long)wins.count,
+        [winStates componentsJoinedByString:@";"]]);
+    // 网页摘要：视图树实找∪登记簿（与 CZFMTDumpWebViews
+    // 同口径）——树里找是为了兜住探针装上之前出生、没进
+    // 登记簿的 webview，那正是四岔 (i) 的判读对象。
+    Class wvClass = NSClassFromString(@"WKWebView");
+    if (!wvClass) {
+        CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|wvClass=nil", scb]);
+        return;
+    }
+    NSMutableArray *found = [NSMutableArray array];
+    NSMutableArray<NSString *> *treeEntries = [NSMutableArray array];
+    int budget = 60;
+    for (UIWindow *window in wins) {
+        UIView *rootView = window.rootViewController ? window.rootViewController.view : (UIView *)window;
+        CZFMTTreeWalk(rootView, 0, treeEntries, &budget, found, wvClass);
+    }
+    NSMutableSet *foundPtrs = [NSMutableSet set];
+    for (UIView *wv in found) {
+        [foundPtrs addObject:[NSValue valueWithPointer:(__bridge void *)wv]];
+    }
+    NSMutableArray<NSString *> *webStates = [NSMutableArray array];
+    NSUInteger webShown = 0;
+    for (UIView *wv in found) {
+        if (webShown++ >= 4) break;
+        [webStates addObject:CZFMTCompactWebViewState(wv)];
+    }
+    if (czfMTWebViewRegistry) {
+        for (id obj in czfMTWebViewRegistry.allObjects) {
+            if (!obj || webShown >= 4) continue;
+            if ([foundPtrs containsObject:[NSValue valueWithPointer:(__bridge void *)obj]]) continue;
+            webShown++;
+            [webStates addObject:CZFMTCompactWebViewState((UIView *)obj)];
+        }
+    }
+    CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|n=%lu|%@",
+        scb, (unsigned long)found.count, [webStates componentsJoinedByString:@";"]]);
 }
 
 // 导航失败留痕：只对真实现了失败回调的 delegate 类装，
@@ -368,8 +519,14 @@ static void CZFMTHookNavDelegateClass(Class cls) {
 // 会引 _OBJC_CLASS_$_WKWebView 符号，而 TweakLoader 不
 // 链 WebKit（首轮构建实测链接期 undefined symbol），块
 // IMP 全程运行时取类、零链接期引用。类不存在（WebKit
-// 还没加载进客进程）就这次跳过、不置标志，等
-// setDelegate/场景连接时再试。
+// 还没加载进客进程）就这次跳过、不置标志，等下个时点再
+// 试。试装时点：v141 的 setDelegate＋场景连接落地；第一
+// 百四十二版再提前两处——TweakLoader 构造器（注入当刻）
+// 与客入口早期（LiveProcess/main.m 的 guestEntry 点、
+// LCBootstrap 的 guestBeforeJump 点经 dlsym 回调本函
+// 数，故本函数去 static 导出符号；那两处在 TweakLoader
+// 注入前/客 bundle 加载前调到也只是取不到类、空转而
+// 过），堵「装晚了错过 webview 出生」。
 static Method CZFMTLocalizedMethod(Class cls, SEL sel) {
     if (!cls || !sel) return NULL;
     if (![cls instancesRespondToSelector:sel]) return NULL;
@@ -381,7 +538,7 @@ static Method CZFMTLocalizedMethod(Class cls, SEL sel) {
     return class_getInstanceMethod(cls, sel);
 }
 static BOOL czfMTWebProbesInstalled = NO;
-static void CZFMTInstallWebProbes(void) {
+void CZFMTInstallWebProbes(void) {
     if (czfMTWebProbesInstalled) return;
     Class wvClass = NSClassFromString(@"WKWebView");
     if (!wvClass) return;
@@ -397,7 +554,28 @@ static void CZFMTInstallWebProbes(void) {
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, CGRect frame, id configuration) {
             id wv = ((id (*)(id, SEL, CGRect, id))orig)(_self, sel, frame, configuration);
             CZFMTRegisterWebView((UIView *)wv);
-            CZFMTGuestTrace(@"guestWebCreate", [NSString stringWithFormat:@"cfg[%@]|%@", CZFMTWebConfigSummary(configuration), CZFMTWebViewState((UIView *)wv)]);
+            CZFMTGuestTrace(@"guestWebCreate", [NSString stringWithFormat:@"cfg[%@]|%@|geo[%@]", CZFMTWebConfigSummary(configuration), CZFMTWebViewState((UIView *)wv), CZFMTGeometryContext()]);
+            return wv;
+        }));
+    }
+    // 第一百四十二版补盲：故事板出生的 webview 走
+    // initWithCoder: 解档、不经上面的 initWithFrame 入口。
+    // 只对 WKWebView 类定向装（CZFMTLocalizedMethod 先把
+    // 方法本地化到 WKWebView 自身再换块 IMP），不碰
+    // UIView 的通用实现——v139 已论证裸 exchange 装父类
+    // 继承实现会误伤 UIView，这里同理避开。记录口径与
+    // initWithFrame:configuration: 一致（登记＋全状态＋
+    // 几何上下文）。
+    m = CZFMTLocalizedMethod(wvClass, @selector(initWithCoder:));
+    if (m) {
+        orig = method_getImplementation(m);
+        sel = @selector(initWithCoder:);
+        method_setImplementation(m, imp_implementationWithBlock(^(id _self, id coder) {
+            id wv = ((id (*)(id, SEL, id))orig)(_self, sel, coder);
+            if (wv) {
+                CZFMTRegisterWebView((UIView *)wv);
+                CZFMTGuestTrace(@"guestWebCreate", [NSString stringWithFormat:@"via=coder|%@|geo[%@]", CZFMTWebViewState((UIView *)wv), CZFMTGeometryContext()]);
+            }
             return wv;
         }));
     }
@@ -537,6 +715,12 @@ static BOOL CZFMTAttemptAdoptOrphanWindows(void) {
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
+    // 第一百四十二版 [MT] 探针：注入当刻先试装一次网页探
+    // 针（试装时点清单见 CZFMTInstallWebProbes 处注释）；
+    // 此刻客 bundle 通常还没加载、WKWebView 类多半不在，
+    // 取不到类即空转，等 guestBeforeJump/setDelegate/连
+    // 接落地再试。
+    CZFMTInstallWebProbes();
     swizzle(UIApplication.class, @selector(_applicationOpenURLAction:payload:origin:), @selector(hook__applicationOpenURLAction:payload:origin:));
     swizzle(UIApplication.class, @selector(_connectUISceneFromFBSScene:transitionContext:), @selector(hook__connectUISceneFromFBSScene:transitionContext:));
     swizzle(UIApplication.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
@@ -1181,6 +1365,12 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
             CZFMTDumpWindows(@"+3.5s");
             CZFMTDumpWebViews(@"+3.5s");
         });
+        // 第一百四十二版 [MT] 探针：+8s 收尾复述（机制与
+        // 选点理由见 CZFMTDumpRecap 处注释）——把判读结
+        // 论压到记录尾部，只截弹窗尾巴即可读。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            CZFMTDumpRecap();
+        });
     }
 }
 
@@ -1433,7 +1623,12 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // attached=0 又永不纠正，即考古名次 4 的失效形态）。
     // 第一百三十八版续：尾巴带上本窗全状态（frame/scene
     // bounds/根 VC/层级），与 guestWinShow/guestWinRoot 对照。
-    CZFMTGuestTrace(@"guestUpdateWindowScene", [NSString stringWithFormat:@"scenes=%lu|attached=%d|%@", (unsigned long)UIApplication.sharedApplication.connectedScenes.count, self.windowScene != nil, CZFMTWindowState(self)]);
+    // 第一百四十二版续：状态签名去重——六项签名全同不记
+    //（见 CZFMTUpdateSceneSigChanged 处注释），防同窗同
+    // 状态连发把判读行挤出弹窗尾 80 步。
+    if (CZFMTUpdateSceneSigChanged(self)) {
+        CZFMTGuestTrace(@"guestUpdateWindowScene", [NSString stringWithFormat:@"scenes=%lu|attached=%d|%@", (unsigned long)UIApplication.sharedApplication.connectedScenes.count, self.windowScene != nil, CZFMTWindowState(self)]);
+    }
 }
 @end
 
