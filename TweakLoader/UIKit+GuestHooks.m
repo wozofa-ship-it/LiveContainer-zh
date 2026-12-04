@@ -141,6 +141,335 @@ static void CZFMTDumpWindows(NSString *tag) {
     CZFMTGuestTrace(@"guestWinDump", sb);
 }
 
+// 第一百四十一版 [MT] 探针（网页层定点）：814/815 真机
+// dump 已把窗口层洗清——Mori 主窗口 f={440,850}、hid=0、
+// scene=1、key=1、root=Capacitor.CAPBridgeViewController
+// 全部正常，病在 WKWebView 的网页内容没加载/没渲染。考
+// 古（报告 v141 附记）亦定：fork 对网页加载路径无直接嫌
+// 疑改动。本版把镜头对准网页层本身，四岔判读：(i) 没有
+// WKWebView（桥死在建 webview 前）；(ii) webview 在、加
+// 载从未发起；(iii) 加载发起且失败（错误域/码指方向）；
+// (iv) 加载完成但不渲染（合成层）。仍只写日志、零行为改
+// 动：创建/加载钩子只在原实现前后记一行；导航失败留痕
+// 走「方法先本地化再 setImplementation 换块 IMP」的低风
+// 险路（不做裸 exchange、不碰应用类的方法表结构），且只
+// 对真实现了失败回调的 delegate 类装。WKWebView 类全程
+// 运行时取（NSClassFromString），本文件不引 WebKit 头。
+#import <objc/runtime.h>
+static NSString *CZFMTURLSummary(NSURL *url) {
+    if (!url) return @"nil";
+    NSString *scheme = url.scheme ?: @"?";
+    if (url.isFileURL) {
+        NSString *p = url.path ?: @"";
+        if (p.length > 110) p = [[p substringToIndex:110] stringByAppendingString:@"~"];
+        return [NSString stringWithFormat:@"file://%@", p];
+    }
+    NSString *host = url.host ?: @"";
+    NSString *path = url.path ?: @"";
+    if (path.length > 80) path = [[path substringToIndex:80] stringByAppendingString:@"~"];
+    return [NSString stringWithFormat:@"%@://%@%@", scheme, host, path];
+}
+
+static NSPointerArray *czfMTWebViewRegistry = nil;
+static void CZFMTRegisterWebView(UIView *wv) {
+    if (!wv) return;
+    if (!czfMTWebViewRegistry) {
+        czfMTWebViewRegistry = [NSPointerArray weakObjectsPointerArray];
+    }
+    for (id existing in czfMTWebViewRegistry.allObjects) {
+        if (existing == wv) return;
+    }
+    [czfMTWebViewRegistry addPointer:(__bridge void *)wv];
+}
+
+// 配置摘要：注册了哪些自定义 URL 方案（Capacitor 的界
+// 面资源就靠它自带的方案处理器从 bundle 供文件）、有无
+// 进程池、数据存储是否持久。取值全走 KVC＋@try，取不到
+// 记 ?，不为探针引 WebKit 类型。
+static NSString *CZFMTWebConfigSummary(id config) {
+    if (!config) return @"cfg=nil";
+    NSString *schemes = @"?";
+    id handlers = nil;
+    @try { handlers = [config valueForKey:@"URLSchemeHandlers"]; } @catch (id e) { handlers = nil; }
+    if (![handlers isKindOfClass:NSDictionary.class]) {
+        @try { handlers = [config valueForKey:@"urlSchemeHandlers"]; } @catch (id e) { handlers = nil; }
+    }
+    if (![handlers isKindOfClass:NSDictionary.class]) {
+        @try { handlers = [config valueForKey:@"_urlSchemeHandlers"]; } @catch (id e) { handlers = nil; }
+    }
+    if ([handlers isKindOfClass:NSDictionary.class]) {
+        schemes = [[handlers allKeys] componentsJoinedByString:@","];
+        if (schemes.length == 0) schemes = @"(none)";
+    }
+    BOOL pool = NO;
+    @try { pool = [config valueForKey:@"processPool"] != nil; } @catch (id e) {}
+    BOOL persistent = YES;
+    @try {
+        id store = [config valueForKey:@"websiteDataStore"];
+        if (store && [store respondsToSelector:@selector(isPersistent)]) {
+            persistent = [[store valueForKey:@"isPersistent"] boolValue];
+        }
+    } @catch (id e) {}
+    return [NSString stringWithFormat:@"schemes=%@|pool=%d|persist=%d", schemes, (int)pool, (int)persistent];
+}
+
+static NSString *CZFMTWebViewState(UIView *wv) {
+    if (!wv) return @"wv=nil";
+    NSURL *url = nil;
+    BOOL loading = NO;
+    double progress = -1;
+    int wpid = -1;
+    id navDel = nil;
+    @try { url = [wv valueForKey:@"URL"]; } @catch (id e) {}
+    @try { loading = [[wv valueForKey:@"loading"] boolValue]; } @catch (id e) {}
+    @try { progress = [[wv valueForKey:@"estimatedProgress"] doubleValue]; } @catch (id e) {}
+    @try { wpid = [[wv valueForKey:@"_webProcessIdentifier"] intValue]; } @catch (id e) {}
+    @try { navDel = [wv valueForKey:@"navigationDelegate"]; } @catch (id e) {}
+    return [NSString stringWithFormat:@"wv=%p|url=%@|loading=%d|prog=%.2f|wpid=%d|navDel=%@|f=%@|sup=%d",
+        (void *)wv, CZFMTURLSummary(url), (int)loading, progress, wpid,
+        navDel ? NSStringFromClass([navDel class]) : @"nil",
+        NSStringFromCGRect(wv.frame), wv.layer.superlayer != nil];
+}
+
+// 视图树 walk：限深 4、总量预算内逐节点记 类名{frame}，
+// 顺路收集 WKWebView（判 (iv) 合成层要看它在不在树里、
+// bounds 是否非零；判 (i) 要看整棵树里根本没有它）。
+static void CZFMTTreeWalk(UIView *view, int depth, NSMutableArray<NSString *> *entries, int *budget, NSMutableArray *foundWebViews, Class wvClass) {
+    if (!view || *budget <= 0) return;
+    (*budget)--;
+    NSMutableString *prefix = [NSMutableString string];
+    for (int i = 0; i < depth; i++) [prefix appendString:@"."];
+    [entries addObject:[NSString stringWithFormat:@"%@%@%@", prefix, NSStringFromClass(view.class), NSStringFromCGRect(view.frame)]];
+    if (wvClass && [view isKindOfClass:wvClass]) {
+        [foundWebViews addObject:view];
+    }
+    if (depth >= 4) return;
+    for (UIView *sub in view.subviews) {
+        CZFMTTreeWalk(sub, depth + 1, entries, budget, foundWebViews, wvClass);
+    }
+}
+
+static void CZFMTDumpWebViews(NSString *tag) {
+    Class wvClass = NSClassFromString(@"WKWebView");
+    if (!wvClass) {
+        CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|wvClass=nil", tag]);
+        return;
+    }
+    NSMutableArray *found = [NSMutableArray array];
+    NSMutableSet *seenRoots = [NSMutableSet set];
+    NSMutableArray<NSString *> *treeEntries = [NSMutableArray array];
+    int budget = 60;
+    NSMutableArray *roots = [NSMutableArray array];
+    [roots addObjectsFromArray:UIApplication.sharedApplication.windows];
+    if (czfMTWindowRegistry) {
+        for (id w in czfMTWindowRegistry.allObjects) {
+            if (w) [roots addObject:w];
+        }
+    }
+    for (UIWindow *window in roots) {
+        if (![window isKindOfClass:UIWindow.class]) continue;
+        if ([seenRoots containsObject:[NSValue valueWithPointer:(__bridge void *)window]]) continue;
+        [seenRoots addObject:[NSValue valueWithPointer:(__bridge void *)window]];
+        UIView *rootView = window.rootViewController ? window.rootViewController.view : (UIView *)window;
+        CZFMTTreeWalk(rootView, 0, treeEntries, &budget, found, wvClass);
+    }
+    CZFMTGuestTrace(@"guestWebTree", [NSString stringWithFormat:@"tag=%@|roots=%lu|%@", tag,
+        (unsigned long)seenRoots.count, [treeEntries componentsJoinedByString:@"|"]]);
+    // 登记簿里有、树里没找到的 webview 单独带 orphan=1：
+    // 建出来了却没进任何窗口的视图树，本身就是判读点。
+    NSMutableArray<NSString *> *states = [NSMutableArray array];
+    NSMutableSet *foundPtrs = [NSMutableSet set];
+    for (UIView *wv in found) {
+        [foundPtrs addObject:[NSValue valueWithPointer:(__bridge void *)wv]];
+    }
+    NSUInteger shown = 0;
+    for (UIView *wv in found) {
+        if (shown++ >= 4) break;
+        [states addObject:[NSString stringWithFormat:@"%@|inTree=1", CZFMTWebViewState(wv)]];
+    }
+    if (czfMTWebViewRegistry) {
+        for (id obj in czfMTWebViewRegistry.allObjects) {
+            if (!obj || shown >= 4) continue;
+            if ([foundPtrs containsObject:[NSValue valueWithPointer:(__bridge void *)obj]]) continue;
+            shown++;
+            [states addObject:[NSString stringWithFormat:@"%@|inTree=0", CZFMTWebViewState((UIView *)obj)]];
+        }
+    }
+    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|n=%lu|%@",
+        tag, (unsigned long)found.count, [states componentsJoinedByString:@";"]]);
+}
+
+// 导航失败留痕：只对真实现了失败回调的 delegate 类装，
+// 且先把方法本地化到该类自身（继承来的先 addMethod 落
+// 地）再 setImplementation 换成「记一行→调原 IMP」的块
+// IMP——不动方法表结构、不裸 exchange，装不上就跳过。
+// 全程 @try，失败不影响应用本身的回调。
+static NSMutableSet *czfMTNavHookedClasses = nil;
+static BOOL CZFMTMethodIsDirect(Class cls, SEL sel) {
+    unsigned int count = 0;
+    Method *list = class_copyMethodList(cls, &count);
+    BOOL direct = NO;
+    for (unsigned int i = 0; i < count; i++) {
+        if (method_getName(list[i]) == sel) { direct = YES; break; }
+    }
+    if (list) free(list);
+    return direct;
+}
+static void CZFMTHookNavDelegateClass(Class cls) {
+    if (!cls) return;
+    if (!czfMTNavHookedClasses) czfMTNavHookedClasses = [NSMutableSet set];
+    NSString *name = NSStringFromClass(cls);
+    if ([czfMTNavHookedClasses containsObject:name]) return;
+    [czfMTNavHookedClasses addObject:name];
+    @try {
+        SEL provSel = @selector(webView:didFailProvisionalNavigation:withError:);
+        SEL failSel = @selector(webView:didFailNavigation:withError:);
+        SEL termSel = @selector(webViewWebContentProcessDidTerminate:);
+        SEL sels[3] = {provSel, failSel, termSel};
+        NSString *kinds[3] = {@"provisional", @"navigation", @"terminate"};
+        for (int i = 0; i < 3; i++) {
+            SEL sel = sels[i];
+            if (![cls instancesRespondToSelector:sel]) continue;
+            if (!CZFMTMethodIsDirect(cls, sel)) {
+                Method inherited = class_getInstanceMethod(cls, sel);
+                if (!inherited) continue;
+                if (!class_addMethod(cls, sel, method_getImplementation(inherited), method_getTypeEncoding(inherited))) continue;
+            }
+            Method m = class_getInstanceMethod(cls, sel);
+            if (!m) continue;
+            IMP orig = method_getImplementation(m);
+            if (!orig) continue;
+            NSString *kind = kinds[i];
+            IMP newIMP = NULL;
+            if (sel == termSel) {
+                newIMP = imp_implementationWithBlock(^(id _self, id wv) {
+                    CZFMTGuestTrace(@"guestWebFail", [NSString stringWithFormat:@"kind=terminate|wv=%p", (void *)wv]);
+                    ((void (*)(id, SEL, id))orig)(_self, sel, wv);
+                });
+            } else {
+                newIMP = imp_implementationWithBlock(^(id _self, id wv, id nav, NSError *error) {
+                    NSURL *wvURL = nil;
+                    @try { wvURL = [wv valueForKey:@"URL"]; } @catch (id e) {}
+                    CZFMTGuestTrace(@"guestWebFail", [NSString stringWithFormat:@"kind=%@|domain=%@|code=%ld|url=%@",
+                        kind, error.domain ?: @"?", (long)error.code, CZFMTURLSummary(wvURL)]);
+                    ((void (*)(id, SEL, id, id, id))orig)(_self, sel, wv, nav, error);
+                });
+            }
+            if (newIMP) {
+                method_setImplementation(m, newIMP);
+            }
+        }
+    } @catch (id e) {}
+}
+
+// 网页探针安装：WKWebView 创建＋六个加载入口＋导航
+// delegate 设置口。装法与导航失败钩同款（方法先本地化、
+// 再 setImplementation 换块 IMP），不用类别——类别实现
+// 会引 _OBJC_CLASS_$_WKWebView 符号，而 TweakLoader 不
+// 链 WebKit（首轮构建实测链接期 undefined symbol），块
+// IMP 全程运行时取类、零链接期引用。类不存在（WebKit
+// 还没加载进客进程）就这次跳过、不置标志，等
+// setDelegate/场景连接时再试。
+static Method CZFMTLocalizedMethod(Class cls, SEL sel) {
+    if (!cls || !sel) return NULL;
+    if (![cls instancesRespondToSelector:sel]) return NULL;
+    if (!CZFMTMethodIsDirect(cls, sel)) {
+        Method inherited = class_getInstanceMethod(cls, sel);
+        if (!inherited) return NULL;
+        if (!class_addMethod(cls, sel, method_getImplementation(inherited), method_getTypeEncoding(inherited))) return NULL;
+    }
+    return class_getInstanceMethod(cls, sel);
+}
+static BOOL czfMTWebProbesInstalled = NO;
+static void CZFMTInstallWebProbes(void) {
+    if (czfMTWebProbesInstalled) return;
+    Class wvClass = NSClassFromString(@"WKWebView");
+    if (!wvClass) return;
+    Method m = nil;
+    IMP orig = NULL;
+    SEL sel = NULL;
+    // 创建：出生登记＋配置摘要（方案清单/进程池/持久），
+    // 是判 (i) 的正面证据——webview 真建出来了。
+    m = CZFMTLocalizedMethod(wvClass, @selector(initWithFrame:configuration:));
+    if (m) {
+        orig = method_getImplementation(m);
+        sel = @selector(initWithFrame:configuration:);
+        method_setImplementation(m, imp_implementationWithBlock(^(id _self, CGRect frame, id configuration) {
+            id wv = ((id (*)(id, SEL, CGRect, id))orig)(_self, sel, frame, configuration);
+            CZFMTRegisterWebView((UIView *)wv);
+            CZFMTGuestTrace(@"guestWebCreate", [NSString stringWithFormat:@"cfg[%@]|%@", CZFMTWebConfigSummary(configuration), CZFMTWebViewState((UIView *)wv)]);
+            return wv;
+        }));
+    }
+    // 加载发起一律在原实现之前记：原实现里卡住/抛错，这
+    // 行也已落盘（判 (ii) 的反面证据）。
+    m = CZFMTLocalizedMethod(wvClass, @selector(loadRequest:));
+    if (m) {
+        orig = method_getImplementation(m);
+        sel = @selector(loadRequest:);
+        method_setImplementation(m, imp_implementationWithBlock(^(id _self, id request) {
+            NSURL *url = nil;
+            @try { url = [request valueForKey:@"URL"]; } @catch (id e) {}
+            CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=request|wv=%p|url=%@", (void *)_self, CZFMTURLSummary(url)]);
+            return ((id (*)(id, SEL, id))orig)(_self, sel, request);
+        }));
+    }
+    m = CZFMTLocalizedMethod(wvClass, @selector(loadFileURL:allowingReadAccessToURL:));
+    if (m) {
+        orig = method_getImplementation(m);
+        sel = @selector(loadFileURL:allowingReadAccessToURL:);
+        method_setImplementation(m, imp_implementationWithBlock(^(id _self, id fileURL, id readAccessURL) {
+            CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=file|wv=%p|url=%@", (void *)_self, CZFMTURLSummary((NSURL *)fileURL)]);
+            return ((id (*)(id, SEL, id, id))orig)(_self, sel, fileURL, readAccessURL);
+        }));
+    }
+    m = CZFMTLocalizedMethod(wvClass, @selector(loadFileRequest:allowingReadAccessToURL:));
+    if (m) {
+        orig = method_getImplementation(m);
+        sel = @selector(loadFileRequest:allowingReadAccessToURL:);
+        method_setImplementation(m, imp_implementationWithBlock(^(id _self, id request, id readAccessURL) {
+            NSURL *url = nil;
+            @try { url = [request valueForKey:@"URL"]; } @catch (id e) {}
+            CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=fileRequest|wv=%p|url=%@", (void *)_self, CZFMTURLSummary(url)]);
+            return ((id (*)(id, SEL, id, id))orig)(_self, sel, request, readAccessURL);
+        }));
+    }
+    m = CZFMTLocalizedMethod(wvClass, @selector(loadHTMLString:baseURL:));
+    if (m) {
+        orig = method_getImplementation(m);
+        sel = @selector(loadHTMLString:baseURL:);
+        method_setImplementation(m, imp_implementationWithBlock(^(id _self, id string, id baseURL) {
+            NSUInteger len = [string isKindOfClass:NSString.class] ? [(NSString *)string length] : 0;
+            CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=html|wv=%p|base=%@|htmlLen=%lu", (void *)_self, CZFMTURLSummary((NSURL *)baseURL), (unsigned long)len]);
+            return ((id (*)(id, SEL, id, id))orig)(_self, sel, string, baseURL);
+        }));
+    }
+    m = CZFMTLocalizedMethod(wvClass, @selector(loadData:MIMEType:characterEncodingName:baseURL:));
+    if (m) {
+        orig = method_getImplementation(m);
+        sel = @selector(loadData:MIMEType:characterEncodingName:baseURL:);
+        method_setImplementation(m, imp_implementationWithBlock(^(id _self, id data, id MIMEType, id characterEncodingName, id baseURL) {
+            CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=data|wv=%p|mime=%@|base=%@", (void *)_self, MIMEType ?: @"?", CZFMTURLSummary((NSURL *)baseURL)]);
+            return ((id (*)(id, SEL, id, id, id, id))orig)(_self, sel, data, MIMEType, characterEncodingName, baseURL);
+        }));
+    }
+    // 导航 delegate 设置口：原实现后给 delegate 类装失败
+    // 回调留痕（没实现失败回调的类自动跳过，判 (iii) 就
+    // 靠 dump 的 url/prog/wpid）。
+    m = CZFMTLocalizedMethod(wvClass, @selector(setNavigationDelegate:));
+    if (m) {
+        orig = method_getImplementation(m);
+        sel = @selector(setNavigationDelegate:);
+        method_setImplementation(m, imp_implementationWithBlock(^(id _self, id delegate) {
+            ((void (*)(id, SEL, id))orig)(_self, sel, delegate);
+            if (delegate) {
+                CZFMTHookNavDelegateClass([delegate class]);
+            }
+        }));
+    }
+    czfMTWebProbesInstalled = YES;
+}
+
 // 第一百四十版 Mori 全白修复（连接落地收编扫）：811/812
 // 两轮真机探针已定案——Mori（com.mori.downloader.app，老
 // 式无场景 App）的场景递交/连接/内容挂载全通，但主窗口
@@ -819,6 +1148,10 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // 第一百三十七版 [MT] 探针 P2：原实现返回后连接落没落
     // 地——看已连接场景数（0＝原实现没连上）。
     CZFMTGuestTrace(@"guestConnectEnd", [NSString stringWithFormat:@"scenes=%lu", (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
+    // 第一百四十一版 [MT] 探针：连接落地时再试装一次网
+    // 页探针（WebKit 若在 setDelegate 时还没加载，这里补
+    // 上；装过即空转，见 CZFMTInstallWebProbes）。
+    CZFMTInstallWebProbes();
     // 第一百四十版 Mori 修复：连接落地收编扫（机制与判据
     // 见 CZFMTAttemptAdoptOrphanWindows 处注释）。多任务专
     // 属，经典模式不走此路。落地时点无可用 scene 时返回
@@ -839,9 +1172,14 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
                 CZFMTAttemptAdoptOrphanWindows();
             }
             CZFMTDumpWindows(@"+1s");
+            // 第一百四十一版 [MT] 探针：同点补网页层 dump
+            // （根 VC 视图树＋WKWebView 加载态），与窗口
+            // dump 对照判四岔。
+            CZFMTDumpWebViews(@"+1s");
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             CZFMTDumpWindows(@"+3.5s");
+            CZFMTDumpWebViews(@"+3.5s");
         });
     }
 }
@@ -887,6 +1225,10 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 }
 
 - (void)hook_setDelegate:(id<UIApplicationDelegate>)delegate {
+    // 第一百四十一版 [MT] 探针：delegate 定下时装网页探
+    // 针——此刻应用自有框架（含 WebKit）已随主二进制加载
+    // 完毕，Capacitor 建 webview 在这之后，赶得上。
+    CZFMTInstallWebProbes();
     // 第一百三十七版 [MT] 探针：分流判定留痕——delegate 实
     // 现场景配置方法没（cfg=1 走场景路、cfg=0 走老 App 窗口
     // 补丁路；Mori 属哪路、考古名次 4 的先决确认就看这一条）。
@@ -1094,3 +1436,11 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     CZFMTGuestTrace(@"guestUpdateWindowScene", [NSString stringWithFormat:@"scenes=%lu|attached=%d|%@", (unsigned long)UIApplication.sharedApplication.connectedScenes.count, self.windowScene != nil, CZFMTWindowState(self)]);
 }
 @end
+
+// 第一百四十一版 [MT] 探针（网页层）钩子不在本文件尾
+// 部：WKWebView 的创建/加载/导航 delegate 钩子全部装在
+// CZFMTInstallWebProbes（文件前部）里，用「本地化＋块
+// IMP」运行时安装——类别实现会引 _OBJC_CLASS_$_WKWeb-
+// View 符号、TweakLoader 又不链 WebKit，链接期过不去
+// （首轮构建实测）。判读与落点清单见 CZFMTInstallWeb-
+// Probes 与 CZFMTDumpWebViews 处注释。
