@@ -438,8 +438,34 @@ extension Notification.Name {
     /// 覆盖层（面板/源面板）开着时插到最下面那个覆盖元素之下、免得盖住面板；
     /// 都没开时搬到最前。空区穿透靠 VirtualWindowsHostView 自身的 pointInside
     ///（子窗外返 NO）。没就绪 0.1 秒重试（上限 50 次约 5 秒），沿用旧逻辑。
+    ///
+    /// 第一百四十四版（Mori 全白定罪，改回根 VC 视图内挂载）：3.8.710 把
+    /// windowHostingView 改成 keyWindow 直接子视图后，视图层级与 VC 容纳
+    /// 链在此断裂——DecoratedAppSceneViewController 是 rootVC 的 child，
+    /// 它的 view 却挂在 windowHostingView 里、不再是 rootVC.view 的后代。
+    /// UIKit 的外观转发（begin/endAppearanceTransition 沿容纳链自动下传）
+    /// 只对“子 VC 的 view 在父 VC 视图层级内”的孩子生效，全仓又无任何
+    /// 手动外观驱动——于是 Decorated → AppSceneViewController →
+    /// _UISceneHostingController.sceneViewController 整条链永远等不到
+    /// viewDidAppear，hosting 控制器始终不进入激活同步：客侧 FBSScene 的
+    /// settings 值（frame/foreground）照常流（几何同步是布局驱动的），
+    /// 但激活是一个 transition 事件、不是 settings 值，所以客侧
+    /// UIScene.activationState 永久停在 unattached（act=0）、
+    /// applicationDidBecomeActive 永不来。原生 App 在 didFinishLaunching
+    /// 里把层树画完、不等激活，故窗口全对照常显示；Capacitor 的
+    /// CAPBridgeViewController 等激活才发起网页首载（真机实测 webview
+    /// 在、url=nil、WebContent 进程活着、一页未载），等不到就永久纯白。
+    /// 3.8.214 基准（能开 Mori）正是挂在根 VC 视图层级内。v143 在宿主侧
+    /// 对真实 scene 直写 foreground=YES 也没用，同一道理：写的是值、
+    /// 缺的是激活 transition。
+    /// 本版改回挂进 rootVC.view 本体（不是 subviews.first——避开 3.8.684
+    /// 桥视图那个坑：桥是根视图内部的子视图，宿主视图作为根视图的直接
+    /// 顶层子视图排在它与主列表之上，不会被埋）；坞面板/源面板是 window
+    /// 级子视图、天然在根视图之上，覆盖关系不变；空区穿透仍靠
+    /// VirtualWindowsHostView.pointInside。没就绪 0.1 秒重试（上限 50 次
+    /// 约 5 秒），沿用旧逻辑。
     private func attachWindowHostingViewWhenReady() {
-        guard let window = keyWindow else {
+        guard let hostView = keyWindow?.rootViewController?.view else {
             windowAttachRetries += 1
             guard windowAttachRetries <= 50 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
@@ -447,26 +473,12 @@ extension Notification.Name {
             }
             return
         }
-        if windowHostingView.superview !== window {
-            if let backdrop = czfPanelOverlayBackdrop, !backdrop.isHidden, backdrop.superview === window {
-                window.insertSubview(windowHostingView, belowSubview: backdrop)
-            } else if let panelView = czfPanelOverlayHost?.view, !panelView.isHidden, panelView.superview === window {
-                window.insertSubview(windowHostingView, belowSubview: panelView)
-            } else if let srcBackdrop = czfSourcesOverlayBackdrop, !srcBackdrop.isHidden, srcBackdrop.superview === window {
-                window.insertSubview(windowHostingView, belowSubview: srcBackdrop)
-            } else if let srcView = czfSourcesOverlayHost?.view, !srcView.isHidden, srcView.superview === window {
-                window.insertSubview(windowHostingView, belowSubview: srcView)
-            } else {
-                window.addSubview(windowHostingView)
-            }
+        if windowHostingView.superview !== hostView {
+            hostView.addSubview(windowHostingView)
         }
-        // 覆盖层没开着时搬到最前（主 UI 之上）；开着时不动顺序（覆盖层在上）。
-        let anyOverlayVisible = [czfPanelOverlayHost?.view, czfSourcesOverlayHost?.view]
-            .compactMap { $0 }
-            .contains { !$0.isHidden && $0.superview === window }
-        if !anyOverlayVisible {
-            window.bringSubviewToFront(windowHostingView)
-        }
+        // 根视图内提到最前（主 UI 之上）；覆盖层是 window 级、在根视图
+        // 之外且之上，不受此处顺序影响。
+        hostView.bringSubviewToFront(windowHostingView)
     }
 
     deinit {
