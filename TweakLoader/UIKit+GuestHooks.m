@@ -734,6 +734,11 @@ static BOOL czfMTDidActiveLogged = NO;
 static id czfMTDidActiveObserver = nil;
 static NSMutableSet *czfMTRootAppearHookedClasses = nil;
 static BOOL czfMTRootAppearLogged = NO;
+// 第一百四十六版 Mori 修复：legacy 客标记——hook_set-
+// Delegate: 处 delegate 不实现场景配置方法（cfg=0）时置
+// YES，供连接落地后的 UIApplication 激活补递门控（见
+// CZFMTDeliverLegacyActivationIfNeeded 处注释）。
+static BOOL czfMTLegacyGuestSeen = NO;
 
 static void CZFMTInstallRootAppearProbe(void) {
     UIWindow *mainWin = UIApplication.sharedApplication.keyWindow ?: UIApplication.sharedApplication.windows.firstObject;
@@ -848,6 +853,82 @@ static BOOL CZFMTAttemptAdoptOrphanWindows(void) {
         (unsigned long)candidates.count, (unsigned long)adopted, (unsigned long)registeredCount,
         NSStringFromCGRect(hostedScene.coordinateSpace.bounds)]);
     return YES;
+}
+
+// 第一百四十六版 Mori 全白修复（客侧补递 UIApplication
+// 激活）：第 0 步查实现行代码定案——LCBootstrap 与
+// TweakLoader 全仓没有任何给 legacy 客递送 App 级激活的
+// 代码：DidBecomeActive 只有观察者（145 探针与坞手势）、
+// 从无人调 delegate 的 applicationDidBecomeActive:、从
+// 无人发 UIApplicationDidBecomeActiveNotification；上游
+// 的 _handleDelegateCallbacksWithOptions: 钩子 swizzle 是
+// 注释掉的死代码、且只在经典路分支。机制背景：legacy
+// 客（cfg=0）在正常 iOS 由 UIApplicationMain 的经典生命
+// 周期把激活递到 delegate 与通知中心；LC 多任务里客先
+// 以 legacy 路跑完 UIApplicationMain、再由 _connectUI-
+// SceneFromFBSScene 事后接上托管场景，UIApplication 级
+// 激活递送从未在客进程里发生——applicationState 可长
+// 期停在 inactive、根 VC 的 appearance 也可能永不完成，
+// 而 Capacitor 的首载正是挂在这条链上（821 实测：
+// webview 在、WebContent 进程活着、url=nil 一页未载、
+// 客侧 scene act=0）。宿主侧写 scene 的 foreground 值
+// （143）与外观事件（144/145）都到不了这一层。本版在
+// 客钩子内补递：连接落地后 +1s（settings 已落定的既有
+// 时点）由调用点调度进来，先过三道门——仅多任务
+// LiveProcess（isLiveProcess，调用点与函数内双检）、仅
+// legacy 客（czfMTLegacyGuestSeen，setDelegate 处按
+// cfg=0 置位）、仅 applicationState 非 Active（已
+// Active 一律跳过，防给正常 App 重复递送）。补递三步：
+// ①主窗 appearance 促成——仅当根 VC 出场从未被 145 探
+// 针记到（czfMTRootAppearLogged=NO）、主窗已有 root 且
+// 还不是 key 窗时，走正规 makeKeyAndVisible（已有 root
+// 的 key 窗、系统辅助窗不碰）；②delegate 实现了
+// applicationDidBecomeActive: 才调；③发 UIApplication-
+// DidBecomeActiveNotification（145 的 guestDidActive
+// 一次性观察者会同时留痕对照）。全程记 guestActDeliver
+// （补前 appState 与实际补了哪几步）。一次性语义：每
+// 次场景连接只调度一次本函数，同连接不重复；场景重连
+// 时连接钩子会再调度、按当时 applicationState 重新评
+// 估。不伪造 activationState 读数（act 仍由系统场景决
+// 定、本函数不碰）；经典路不走此路（调用点在多任务专
+// 属的连接钩子内、且 isLiveProcess 门控）。
+static void CZFMTDeliverLegacyActivationIfNeeded(void) {
+    if (!NSUserDefaults.isLiveProcess) return;
+    if (!czfMTLegacyGuestSeen) {
+        CZFMTGuestTrace(@"guestActDeliver", @"skip=notLegacy");
+        return;
+    }
+    UIApplication *app = UIApplication.sharedApplication;
+    long stateBefore = (long)app.applicationState;
+    if (app.applicationState == UIApplicationStateActive) {
+        CZFMTGuestTrace(@"guestActDeliver", [NSString stringWithFormat:@"skip=alreadyActive|appState=%ld", stateBefore]);
+        return;
+    }
+    BOOL madeKey = NO;
+    if (!czfMTRootAppearLogged) {
+        UIWindow *mainWin = app.keyWindow ?: app.windows.firstObject;
+        if ((!mainWin || !mainWin.rootViewController) && czfMTWindowRegistry) {
+            for (id w in czfMTWindowRegistry.allObjects) {
+                if ([w isKindOfClass:UIWindow.class] && [(UIWindow *)w rootViewController]) {
+                    mainWin = (UIWindow *)w;
+                    break;
+                }
+            }
+        }
+        if (mainWin && mainWin.rootViewController && !mainWin.isKeyWindow) {
+            [mainWin makeKeyAndVisible];
+            madeKey = YES;
+        }
+    }
+    BOOL calledDelegate = NO;
+    id<UIApplicationDelegate> delegate = app.delegate;
+    if (delegate && [delegate respondsToSelector:@selector(applicationDidBecomeActive:)]) {
+        [delegate applicationDidBecomeActive:app];
+        calledDelegate = YES;
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:app];
+    CZFMTGuestTrace(@"guestActDeliver", [NSString stringWithFormat:@"appStateBefore=%ld|key=%d|del=%d|note=1|rootAppeared=%d",
+        stateBefore, madeKey, calledDelegate, czfMTRootAppearLogged]);
 }
 
 __attribute__((constructor))
@@ -1521,6 +1602,15 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
             CZFMTDumpRecap();
         });
     }
+    // 第一百四十六版 Mori 修复：连接落地 +1s 补递 legacy
+    // 激活（机制与三道门见 CZFMTDeliverLegacyActivation-
+    // IfNeeded 处注释）。独立于上面 dump 轮次上限调度——
+    // 每次场景连接都调度一次、函数内按 applicationState
+    // 与 legacy 标记自筛，同连接不重复、重连重新评估；
+    // 非多任务（经典路）在函数首行即返回。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        CZFMTDeliverLegacyActivationIfNeeded();
+    });
 }
 
 -(BOOL)hook__handleDelegateCallbacksWithOptions:(id)arg1 isSuspended:(BOOL)arg2 restoreState:(BOOL)arg3 {
@@ -1576,6 +1666,12 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // 现场景配置方法没（cfg=1 走场景路、cfg=0 走老 App 窗口
     // 补丁路；Mori 属哪路、考古名次 4 的先决确认就看这一条）。
     CZFMTGuestTrace(@"guestSetDelegate", [delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)] ? @"cfg=1" : @"cfg=0");
+    // 第一百四十六版 Mori 修复：legacy 客（cfg=0）标记落
+    // 位——连接落地后的 UIApplication 激活补递只对这类客
+    // 开（见 CZFMTDeliverLegacyActivationIfNeeded）。
+    if (![delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
+        czfMTLegacyGuestSeen = YES;
+    }
     if(![delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
         // Fix old apps black screen when UIApplicationSupportsMultipleScenes is YES
         // L57-3：swizzle 是裸 method_exchangeImplementations（utils.h:30），
