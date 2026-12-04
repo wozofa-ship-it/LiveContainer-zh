@@ -141,6 +141,70 @@ static void CZFMTDumpWindows(NSString *tag) {
     CZFMTGuestTrace(@"guestWinDump", sb);
 }
 
+// 第一百四十版 Mori 全白修复（连接落地收编扫）：811/812
+// 两轮真机探针已定案——Mori（com.mori.downloader.app，老
+// 式无场景 App）的场景递交/连接/内容挂载全通，但主窗口
+// 从未出现在 UIApplication.windows 枚举、从未踩过
+// makeKeyAndVisible 等显形入口；客侧现行补丁
+// （updateWindowScene）只在显形三入口给当时无 scene 的窗
+// 口补挂，连接落地后没有任何回头收编已存在窗口的动作，
+// 而 Mori 的入口代码在场景连接之前就跑完——它若在连接
+// 前建好主窗口并设了根 VC，这个窗口就终身无 scene、无
+// 人管、永不呈现。本版在场景连接落地之时（下文
+// hook__connectUISceneFromFBSScene 原实现返回后）执行一
+// 次收编扫：候选＝登记簿∪UIApplication.windows 里
+// windowScene==nil 且已设 rootViewController 的窗口（主
+// 窗口画像；已有 scene 的窗口、UITextEffectsWindow 等系
+// 统辅助窗天然不在内），给它赋当前 hosted scene（与
+// updateWindowScene 同口径：只认与窗口同屏的
+// UIWindowScene），并按该 scene 的 coordinateSpace
+// bounds 重申 frame。原本 hidden 的不强行显形：Mori 主
+// 窗口在探针里从未踩过任何显形入口、无「App 已尝试显
+// 形」的证据，赋 scene 后由 UIKit 的场景窗口机制自行纳
+// 入呈现；若装后仍白，guestWinAdopt 与 dump 会把收编后
+// 状态（hid 在内）记下来，下一版再照数据定。落地时点拿
+// 不到可用 scene（未见 UIWindowScene、或其 bounds 为
+// 空——宿主侧初帧 settings 曾是 {0,0}）时返回 NO，由调
+// 用点在既有 +1s dump 时点补跑一次（连接后 settings 落
+// 定的第一个现成时点）。多任务专属：经典模式客与宿主同
+// 进程、不走此路，isLiveProcess 门控在调用点。
+static BOOL CZFMTAttemptAdoptOrphanWindows(void) {
+    UIWindowScene *hostedScene = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class]) {
+            hostedScene = (UIWindowScene *)scene;
+            break;
+        }
+    }
+    NSUInteger registeredCount = czfMTWindowRegistry ? czfMTWindowRegistry.allObjects.count : 0;
+    if (!hostedScene || CGRectIsEmpty(hostedScene.coordinateSpace.bounds)) {
+        CZFMTGuestTrace(@"guestWinAdoptSkip", [NSString stringWithFormat:@"reason=%@|reg=%lu",
+            hostedScene ? @"zeroBounds" : @"noScene", (unsigned long)registeredCount]);
+        return NO;
+    }
+    NSMutableSet *candidates = [NSMutableSet set];
+    if (czfMTWindowRegistry) {
+        [candidates addObjectsFromArray:czfMTWindowRegistry.allObjects];
+    }
+    [candidates addObjectsFromArray:UIApplication.sharedApplication.windows];
+    NSUInteger adopted = 0;
+    for (UIWindow *window in candidates) {
+        if (window.windowScene != nil) continue;
+        if (window.rootViewController == nil) continue;
+        if (window.screen != hostedScene.screen) continue;
+        CGRect frameBefore = window.frame;
+        window.windowScene = hostedScene;
+        window.frame = hostedScene.coordinateSpace.bounds;
+        adopted++;
+        CZFMTGuestTrace(@"guestWinAdopt", [NSString stringWithFormat:@"wasScene=0|fBefore=%@|%@",
+            NSStringFromCGRect(frameBefore), CZFMTWindowState(window)]);
+    }
+    CZFMTGuestTrace(@"guestWinAdoptSummary", [NSString stringWithFormat:@"cand=%lu|adopted=%lu|reg=%lu|sb=%@",
+        (unsigned long)candidates.count, (unsigned long)adopted, (unsigned long)registeredCount,
+        NSStringFromCGRect(hostedScene.coordinateSpace.bounds)]);
+    return YES;
+}
+
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
@@ -755,6 +819,14 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // 第一百三十七版 [MT] 探针 P2：原实现返回后连接落没落
     // 地——看已连接场景数（0＝原实现没连上）。
     CZFMTGuestTrace(@"guestConnectEnd", [NSString stringWithFormat:@"scenes=%lu", (unsigned long)UIApplication.sharedApplication.connectedScenes.count]);
+    // 第一百四十版 Mori 修复：连接落地收编扫（机制与判据
+    // 见 CZFMTAttemptAdoptOrphanWindows 处注释）。多任务专
+    // 属，经典模式不走此路。落地时点无可用 scene 时返回
+    // NO，在下面 +1s 时点（settings 落定后）补跑一次。
+    BOOL czfAdoptSettled = YES;
+    if (NSUserDefaults.isLiveProcess) {
+        czfAdoptSettled = CZFMTAttemptAdoptOrphanWindows();
+    }
     // 第一百三十八版 [MT] 探针：连接落地后 +1s/+3.5s 各
     // dump 一次全量窗口状态——等宿主 settings 传播完，看老
     // App 主窗口的落定 frame/scene/根 VC。每进程最多两轮，
@@ -763,6 +835,9 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     if (czfMTDumpRounds < 2) {
         czfMTDumpRounds++;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (NSUserDefaults.isLiveProcess && !czfAdoptSettled) {
+                CZFMTAttemptAdoptOrphanWindows();
+            }
             CZFMTDumpWindows(@"+1s");
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
