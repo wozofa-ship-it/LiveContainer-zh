@@ -234,6 +234,11 @@
         
         // Now it's time to get the initial settings from decorated VC
         [self.delegate appSceneVCWillActivateScene:self];
+        // 第一百四十三版 Mori 全白首选修法：WillActivate 之后对
+        // 真实 scene 直写一次前台断言（见 czfAssertRealSceneForeground
+        // 处注释）——创建时写的那次 foreground 若被 hosting 控制
+        // 器的内部同步丢掉，这里补上。
+        [self czfAssertRealSceneForeground];
         [self addChildViewController:self.hostingController.sceneViewController];
         
         // For new API, let FBSSceneObserver send host scene events instead of NSExtensionContext
@@ -312,6 +317,13 @@
         czfMTDiffCount++;
         CZFMTTraceAdd(@"hostSettingsDiff", [NSString stringWithFormat:@"action=%u|fg=%d|running=%d", actionType, (int)baseSettings.foreground, (int)self.isAppRunning]);
     }
+    // 第一百四十三版 Mori 全白首选修法：转发给 delegate 之前
+    // 先对真实 scene 直写前台断言——delegate（Decorated）在
+    // didUpdateFromSettings 里写进 settings 的 foreground 在
+    // hosting 路下只落到临时副本、到不了真实 scene（见
+    // czfAssertRealSceneForeground 处注释），断言只镜像它已经
+    // 声称的状态。
+    [self czfAssertRealSceneForeground];
     [self.delegate appSceneVC:self didUpdateFromSettings:baseSettings transitionContext:newContext lifecycleActionType:actionType];
 }
 
@@ -443,6 +455,59 @@
         [center removeObserver:self.extension name:UIApplicationDidEnterBackgroundNotification object:UIApp];
         [center removeObserver:self.extension name:UIApplicationWillResignActiveNotification object:UIApp];
     }
+}
+
+// 第一百四十三版 Mori 全白首选修法（考古报告基准差分附记名
+// 次 1）：hosting 路下真实 scene 的 foreground 只在创建时经
+// configureParameters 写过一次；之后 Decorated 每次 diff 转发
+// 里写的 foreground 经本类 updateSettingsWithBlock 只落到
+// settings 临时副本、到不了真实 scene（见下面 czfSetScene-
+// Foreground 的注释，fork 在那里已写明）。创建之后真实 scene
+// 的前台状态只剩 hosting 控制器按其视图可见性的内部同步一
+// 条活路——它若没把 scene 带到前台，全仓没有任何代码再纠
+// 正。客侧 UIScene.activationState 由 FBSScene 的 settings
+// （foreground＋deactivationReasons）派生，WebKit 正按它决
+// 定 WebContent 挂起与首帧绘制；原生 App 的层树不依赖它照
+// 常合成——完整对上「窗口全对、唯独网页白、原生不受影响」。
+// 本方法在界面已经声称前台的两个时点（WillActivate 之后、
+// _performActionsForUIScene 转发给 delegate 之前）对真实
+// scene 直写断言 foreground=YES＋deactivationReasons=0
+// （走 czfSetSceneForeground 同款 presenter.scene 通道，
+// 即 setBackgroundNotificationEnabled 在 hosting 路用的那
+// 条）：scene 本已在前台且无停用原因时只读不写、无副作用。
+// 门控与 Decorated 的 czfApplyMinimizedForeground 同款判
+// 据——已最小化（czfMinimized，在 delegate 身上、按
+// MultitaskDockView 既有的 KVC 读法取）且最小化省电开
+// （czfMinPowerSavingEnabled）时不抢前台；PiP 靠
+// shouldIgnoreSceneUpdates 守卫（与 czfSetSceneForeground
+// 同款）。legacy 路的 updateSettingsWithBlock 本就直写真
+// 实 scene、无此缺口，不走本方法；经典路不经本类。
+- (void)czfAssertRealSceneForeground {
+    if (!self.usesHostingControllerAPI) return;
+    if (self.shouldIgnoreSceneUpdates) return;
+    if (!self.presenter || !self.presenter.scene) return;
+    id delegate = self.delegate;
+    BOOL minimized = NO;
+    if ([delegate respondsToSelector:@selector(czfMinimized)]) {
+        minimized = [[delegate valueForKey:@"czfMinimized"] boolValue];
+    }
+    BOOL powerSaving = YES;
+    if ([delegate respondsToSelector:@selector(czfMinPowerSavingEnabled)]) {
+        powerSaving = [[delegate valueForKey:@"czfMinPowerSavingEnabled"] boolValue];
+    } else {
+        NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
+        powerSaving = [d objectForKey:@"CZFMinPowerSavingEnabled"] == nil || [d boolForKey:@"CZFMinPowerSavingEnabled"];
+    }
+    if (minimized && powerSaving) return;
+    FBScene *scene = self.presenter.scene;
+    UIApplicationSceneSettings *current = scene.settings;
+    NSUInteger reasons = NSUIntegerMax;
+    @try { reasons = [[current valueForKey:@"deactivationReasons"] unsignedIntegerValue]; } @catch (id e) {}
+    if ([current isForeground] && reasons == 0) return;
+    [scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        settings.foreground = YES;
+        settings.deactivationReasons = 0;
+    }];
 }
 
 // 最小化省电（CZF）：直接改真实 scene 的 foreground。

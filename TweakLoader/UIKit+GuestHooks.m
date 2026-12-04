@@ -64,12 +64,22 @@ static void CZFMTGuestTrace(NSString *step, NSString *extra) {
 static NSString *CZFMTWindowState(UIWindow *w) {
     if (!w) return @"win=nil";
     NSString *sceneBounds = @"-";
+    // 第一百四十三版 [MT] 探针补字段：客侧 UIScene 的
+    // activationState 本身（act）——八轮探针只记过宿主
+    // settings 的 fg，从未记过这个由 FBSScene settings 派
+    // 生、WebKit 拿它决定 WebContent 挂起与首帧的值（考
+    // 古报告基准差分附记名次 1）。0=未挂接、1=前台活跃、
+    // 2=前台未活跃、3=后台；无 scene 记 -1。本版修法若仍
+    // 白，看 act 即可判名次 1 生死：各时点皆 1 则撤销、转
+    // 容器状态实验；任一时点非 1 则修法对症面再扩大。
+    long act = -1;
     if (w.windowScene) {
         sceneBounds = NSStringFromCGRect(w.windowScene.coordinateSpace.bounds);
+        act = (long)w.windowScene.activationState;
     }
-    return [NSString stringWithFormat:@"win=%p|cls=%@|f=%@|hid=%d|scene=%d|sb=%@|root=%@|lvl=%g|key=%d|sup=%d",
+    return [NSString stringWithFormat:@"win=%p|cls=%@|f=%@|hid=%d|scene=%d|act=%ld|sb=%@|root=%@|lvl=%g|key=%d|sup=%d",
         (void *)w, NSStringFromClass(w.class), NSStringFromCGRect(w.frame), (int)w.hidden,
-        w.windowScene != nil, sceneBounds,
+        w.windowScene != nil, act, sceneBounds,
         w.rootViewController ? NSStringFromClass(w.rootViewController.class) : @"nil",
         w.windowLevel, (int)w.isKeyWindow, w.layer.superlayer != nil];
 }
@@ -363,8 +373,12 @@ static void CZFMTDumpWebViews(NSString *tag) {
 // 不了日志——故以 +8s 迟到复述顶替该时点。
 static NSString *CZFMTCompactWindowState(UIWindow *w) {
     if (!w) return @"win=nil";
-    return [NSString stringWithFormat:@"%@|f=%@|scene=%d|key=%d|root=%@",
-        NSStringFromClass(w.class), NSStringFromCGRect(w.frame), w.windowScene != nil, (int)w.isKeyWindow,
+    // 第一百四十三版：同 CZFMTWindowState，补 act（客侧
+    // UIScene.activationState；无 scene 记 -1）——+8s 复述
+    // 是用户实际能截到的判读行，名次 1 的生死看它。
+    long act = w.windowScene ? (long)w.windowScene.activationState : -1;
+    return [NSString stringWithFormat:@"%@|f=%@|scene=%d|act=%ld|key=%d|root=%@",
+        NSStringFromClass(w.class), NSStringFromCGRect(w.frame), w.windowScene != nil, act, (int)w.isKeyWindow,
         w.rootViewController ? NSStringFromClass(w.rootViewController.class) : @"nil"];
 }
 static NSString *CZFMTCompactWebViewState(UIView *wv) {
