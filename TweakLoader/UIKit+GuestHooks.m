@@ -49,6 +49,32 @@ static void CZFMTGuestTrace(NSString *step, NSString *extra) {
     close(fd);
 }
 
+// 第一百四十五版 [MT] 探针（客侧生命周期）：822/823 真机
+// 全屏 Mori 仍白、本场尾巴（act 与 guestWebDump）未回收，
+// 分支 A（act 仍 0、激活没到）与分支 B（act 已 1 但 url
+// 仍 nil、Capacitor 加载触发还缺一环）都还活着。本版在客
+// 侧补三个正交观测，把「App 级激活到底进没进客」与「根
+// VC 的出场到底送没送达」钉死：guestDidActive（DidBecome-
+// Active 通知首次到达，带相对毫秒）、guestRootAppear（主
+// 窗根 VC 的 viewDidAppear 首次送达）、各 dump 时点的
+// appState（UIApplication.applicationState：0=活跃、1=未
+// 活跃、2=后台），外加 guestRecapWeb 的 loads/fails 累计
+// 计数（与 v141 的 guestWebLoad/guestWebFail 逐条记录互为
+// 印证：loads=0 即加载从未被调用、loads≥1 且 fails≥1 即
+// 调用了且失败）。安装函数定义在 CZFMTInstallWebProbes
+// 之后，此处先前置声明＋备好相对毫秒与 applicationState
+// 两个小工具（dump 在文件前段就要用）。
+static void CZFMTInstallLifecycleProbes(void);
+static void CZFMTInstallRootAppearProbe(void);
+static CFAbsoluteTime czfMTGuestStartTime = 0;
+static long CZFMTRelativeMs(void) {
+    if (czfMTGuestStartTime == 0) return -1;
+    return (long)((CFAbsoluteTimeGetCurrent() - czfMTGuestStartTime) * 1000.0);
+}
+static long CZFMTApplicationState(void) {
+    return (long)UIApplication.sharedApplication.applicationState;
+}
+
 // 第一百三十八版 [MT] 探针（客侧窗口定点）：811 真机判读
 // 已定「场景递到、连上、内容挂上、引导跑完，病在连上没画
 // 出」，但 Mori 的主窗口本身什么状态一直没测过。本版把镜
@@ -147,8 +173,12 @@ static void CZFMTRegisterWindow(UIWindow *w) {
 }
 
 static void CZFMTDumpWindows(NSString *tag) {
-    NSMutableString *sb = [NSMutableString stringWithFormat:@"tag=%@|screen=%@",
-        tag, NSStringFromCGRect(UIScreen.mainScreen.bounds)];
+    // 第一百四十五版：dump 时点顺手重试一次根 VC 出场探针
+    // 安装（连接落地时根 VC 可能还没装窗，这里补上；装过
+    // 即空转，见 CZFMTInstallRootAppearProbe）。
+    CZFMTInstallRootAppearProbe();
+    NSMutableString *sb = [NSMutableString stringWithFormat:@"tag=%@|appState=%ld|screen=%@",
+        tag, CZFMTApplicationState(), NSStringFromCGRect(UIScreen.mainScreen.bounds)];
     UIWindowScene *firstScene = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if ([scene isKindOfClass:UIWindowScene.class]) {
@@ -224,6 +254,16 @@ static void CZFMTRegisterWebView(UIView *wv) {
     }
     [czfMTWebViewRegistry addPointer:(__bridge void *)wv];
 }
+
+// 第一百四十五版 [MT] 探针：加载/失败累计计数——五个加
+// 载入口的钩子与导航失败留痕各在记 guestWebLoad/
+// guestWebFail 的同点 +1，+8s 复述（CZFMTDumpRecap）的
+// guestRecapWeb 带上累计值：loads=0 即整个会话里加载从
+// 未被调用（分支 B 里 Capacitor 的触发根本没响）、loads
+// ≥1 且 fails≥1 即调用了且失败（转查错误码方向），与逐
+// 条记录互为印证、防逐条记录被 400 行上限截断后误判。
+static NSUInteger czfMTWebLoadCount = 0;
+static NSUInteger czfMTWebFailCount = 0;
 
 // 配置摘要：注册了哪些自定义 URL 方案（Capacitor 的界
 // 面资源就靠它自带的方案处理器从 bundle 供文件）、有无
@@ -312,7 +352,7 @@ static void CZFMTTreeWalk(UIView *view, int depth, NSMutableArray<NSString *> *e
 static void CZFMTDumpWebViews(NSString *tag) {
     Class wvClass = NSClassFromString(@"WKWebView");
     if (!wvClass) {
-        CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|wvClass=nil", tag]);
+        CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|wvClass=nil", tag, CZFMTApplicationState()]);
         return;
     }
     NSMutableArray *found = [NSMutableArray array];
@@ -355,8 +395,8 @@ static void CZFMTDumpWebViews(NSString *tag) {
             [states addObject:[NSString stringWithFormat:@"%@|inTree=0", CZFMTWebViewState((UIView *)obj)]];
         }
     }
-    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|n=%lu|%@|geo[%@]",
-        tag, (unsigned long)found.count, [states componentsJoinedByString:@";"], CZFMTGeometryContext()]);
+    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|n=%lu|%@|geo[%@]",
+        tag, CZFMTApplicationState(), (unsigned long)found.count, [states componentsJoinedByString:@";"], CZFMTGeometryContext()]);
 }
 
 // 第一百四十二版 [MT] 探针（收尾复述）：真机判读的实际瓶
@@ -395,6 +435,9 @@ static NSString *CZFMTCompactWebViewState(UIView *wv) {
         CZFMTURLSummary(url), (int)loading, progress, wpid, NSStringFromCGRect(wv.frame)];
 }
 static void CZFMTDumpRecap(void) {
+    // 第一百四十五版：复述时点同样重试根 VC 出场探针安装
+    //（理由同 CZFMTDumpWindows 处注释）。
+    CZFMTInstallRootAppearProbe();
     UIWindowScene *firstScene = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if ([scene isKindOfClass:UIWindowScene.class]) {
@@ -424,15 +467,16 @@ static void CZFMTDumpRecap(void) {
         if (winShown++ >= 6) break;
         [winStates addObject:CZFMTCompactWindowState(w)];
     }
-    CZFMTGuestTrace(@"guestRecapWin", [NSString stringWithFormat:@"scb=%@|screen=%@|n=%lu|%@",
-        scb, NSStringFromCGRect(UIScreen.mainScreen.bounds), (unsigned long)wins.count,
+    CZFMTGuestTrace(@"guestRecapWin", [NSString stringWithFormat:@"scb=%@|appState=%ld|screen=%@|n=%lu|%@",
+        scb, CZFMTApplicationState(), NSStringFromCGRect(UIScreen.mainScreen.bounds), (unsigned long)wins.count,
         [winStates componentsJoinedByString:@";"]]);
     // 网页摘要：视图树实找∪登记簿（与 CZFMTDumpWebViews
     // 同口径）——树里找是为了兜住探针装上之前出生、没进
     // 登记簿的 webview，那正是四岔 (i) 的判读对象。
     Class wvClass = NSClassFromString(@"WKWebView");
     if (!wvClass) {
-        CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|wvClass=nil", scb]);
+        CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|wvClass=nil",
+            scb, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount]);
         return;
     }
     NSMutableArray *found = [NSMutableArray array];
@@ -460,8 +504,9 @@ static void CZFMTDumpRecap(void) {
             [webStates addObject:CZFMTCompactWebViewState((UIView *)obj)];
         }
     }
-    CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|n=%lu|%@",
-        scb, (unsigned long)found.count, [webStates componentsJoinedByString:@";"]]);
+    CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@",
+        scb, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount,
+        (unsigned long)found.count, [webStates componentsJoinedByString:@";"]]);
 }
 
 // 导航失败留痕：只对真实现了失败回调的 delegate 类装，
@@ -508,11 +553,13 @@ static void CZFMTHookNavDelegateClass(Class cls) {
             IMP newIMP = NULL;
             if (sel == termSel) {
                 newIMP = imp_implementationWithBlock(^(id _self, id wv) {
+                    czfMTWebFailCount++;
                     CZFMTGuestTrace(@"guestWebFail", [NSString stringWithFormat:@"kind=terminate|wv=%p", (void *)wv]);
                     ((void (*)(id, SEL, id))orig)(_self, sel, wv);
                 });
             } else {
                 newIMP = imp_implementationWithBlock(^(id _self, id wv, id nav, NSError *error) {
+                    czfMTWebFailCount++;
                     NSURL *wvURL = nil;
                     @try { wvURL = [wv valueForKey:@"URL"]; } @catch (id e) {}
                     CZFMTGuestTrace(@"guestWebFail", [NSString stringWithFormat:@"kind=%@|domain=%@|code=%ld|url=%@",
@@ -600,6 +647,7 @@ void CZFMTInstallWebProbes(void) {
         orig = method_getImplementation(m);
         sel = @selector(loadRequest:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id request) {
+            czfMTWebLoadCount++;
             NSURL *url = nil;
             @try { url = [request valueForKey:@"URL"]; } @catch (id e) {}
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=request|wv=%p|url=%@", (void *)_self, CZFMTURLSummary(url)]);
@@ -611,6 +659,7 @@ void CZFMTInstallWebProbes(void) {
         orig = method_getImplementation(m);
         sel = @selector(loadFileURL:allowingReadAccessToURL:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id fileURL, id readAccessURL) {
+            czfMTWebLoadCount++;
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=file|wv=%p|url=%@", (void *)_self, CZFMTURLSummary((NSURL *)fileURL)]);
             return ((id (*)(id, SEL, id, id))orig)(_self, sel, fileURL, readAccessURL);
         }));
@@ -620,6 +669,7 @@ void CZFMTInstallWebProbes(void) {
         orig = method_getImplementation(m);
         sel = @selector(loadFileRequest:allowingReadAccessToURL:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id request, id readAccessURL) {
+            czfMTWebLoadCount++;
             NSURL *url = nil;
             @try { url = [request valueForKey:@"URL"]; } @catch (id e) {}
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=fileRequest|wv=%p|url=%@", (void *)_self, CZFMTURLSummary(url)]);
@@ -631,6 +681,7 @@ void CZFMTInstallWebProbes(void) {
         orig = method_getImplementation(m);
         sel = @selector(loadHTMLString:baseURL:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id string, id baseURL) {
+            czfMTWebLoadCount++;
             NSUInteger len = [string isKindOfClass:NSString.class] ? [(NSString *)string length] : 0;
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=html|wv=%p|base=%@|htmlLen=%lu", (void *)_self, CZFMTURLSummary((NSURL *)baseURL), (unsigned long)len]);
             return ((id (*)(id, SEL, id, id))orig)(_self, sel, string, baseURL);
@@ -641,6 +692,7 @@ void CZFMTInstallWebProbes(void) {
         orig = method_getImplementation(m);
         sel = @selector(loadData:MIMEType:characterEncodingName:baseURL:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id data, id MIMEType, id characterEncodingName, id baseURL) {
+            czfMTWebLoadCount++;
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=data|wv=%p|mime=%@|base=%@", (void *)_self, MIMEType ?: @"?", CZFMTURLSummary((NSURL *)baseURL)]);
             return ((id (*)(id, SEL, id, id, id, id))orig)(_self, sel, data, MIMEType, characterEncodingName, baseURL);
         }));
@@ -660,6 +712,78 @@ void CZFMTInstallWebProbes(void) {
         }));
     }
     czfMTWebProbesInstalled = YES;
+}
+
+// 第一百四十五版 [MT] 探针（客侧生命周期，安装实现）：判
+// 分支 B 的两个关键观测——App 级激活（UIApplicationDid-
+// BecomeActiveNotification）与根 VC 出场（viewDidAppear）
+// 到底有没有送进客进程。老式 App（Mori，cfg=0）的激活在
+// 系统侧本应由 UIApplication 在场景激活后派发；托管场景
+// 的 activationState 若没真走到前台（分支 A），这两个观
+// 测都不会响；若 act 已 1 而这两条仍哑（分支 B），缺的就
+// 是 App 级生命周期递送本身、与场景无关。只写日志、零行
+// 为改动：观察者只记首次到达即自拆；出场钩与导航失败钩
+// 同款（方法先本地化到目标类自身、再 setImplementation
+// 换块 IMP，只记首次、记完照调原 IMP），且只对主窗根 VC
+// 的类定向装——不装 UIViewController 全局钩、不碰别家类
+// 的方法表。相对毫秒以生命周期探针首次安装（客入口构造
+// 器）为零点，与记录行自带的绝对毫秒并存（收集端按首行
+// 换算相对值，relMs 是同口径的进程内直读、便于对表）。
+static BOOL czfMTLifecycleProbesInstalled = NO;
+static BOOL czfMTDidActiveLogged = NO;
+static id czfMTDidActiveObserver = nil;
+static NSMutableSet *czfMTRootAppearHookedClasses = nil;
+static BOOL czfMTRootAppearLogged = NO;
+
+static void CZFMTInstallRootAppearProbe(void) {
+    UIWindow *mainWin = UIApplication.sharedApplication.keyWindow ?: UIApplication.sharedApplication.windows.firstObject;
+    UIViewController *root = mainWin.rootViewController;
+    if (!root && czfMTWindowRegistry) {
+        for (id w in czfMTWindowRegistry.allObjects) {
+            if ([w isKindOfClass:UIWindow.class] && [(UIWindow *)w rootViewController]) {
+                root = [(UIWindow *)w rootViewController];
+                break;
+            }
+        }
+    }
+    if (!root) return;
+    Class cls = [root class];
+    if (!czfMTRootAppearHookedClasses) czfMTRootAppearHookedClasses = [NSMutableSet set];
+    NSString *name = NSStringFromClass(cls);
+    if ([czfMTRootAppearHookedClasses containsObject:name]) return;
+    [czfMTRootAppearHookedClasses addObject:name];
+    SEL sel = @selector(viewDidAppear:);
+    Method m = CZFMTLocalizedMethod(cls, sel);
+    if (!m) return;
+    IMP orig = method_getImplementation(m);
+    if (!orig) return;
+    method_setImplementation(m, imp_implementationWithBlock(^(id _self, BOOL animated) {
+        if (!czfMTRootAppearLogged) {
+            czfMTRootAppearLogged = YES;
+            CZFMTGuestTrace(@"guestRootAppear", [NSString stringWithFormat:@"cls=%@|relMs=%ld|appState=%ld",
+                NSStringFromClass([_self class]), CZFMTRelativeMs(), CZFMTApplicationState()]);
+        }
+        ((void (*)(id, SEL, BOOL))orig)(_self, sel, animated);
+    }));
+}
+
+static void CZFMTInstallLifecycleProbes(void) {
+    if (czfMTLifecycleProbesInstalled) return;
+    czfMTLifecycleProbesInstalled = YES;
+    if (czfMTGuestStartTime == 0) {
+        czfMTGuestStartTime = CFAbsoluteTimeGetCurrent();
+    }
+    czfMTDidActiveObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification * _Nonnull note) {
+        if (czfMTDidActiveLogged) return;
+        czfMTDidActiveLogged = YES;
+        CZFMTGuestTrace(@"guestDidActive", [NSString stringWithFormat:@"relMs=%ld|appState=%ld",
+            CZFMTRelativeMs(), CZFMTApplicationState()]);
+        if (czfMTDidActiveObserver) {
+            [NSNotificationCenter.defaultCenter removeObserver:czfMTDidActiveObserver];
+            czfMTDidActiveObserver = nil;
+        }
+    }];
+    CZFMTInstallRootAppearProbe();
 }
 
 // 第一百四十版 Mori 全白修复（连接落地收编扫）：811/812
@@ -735,6 +859,12 @@ static void UIKitGuestHooksInit() {
     // 取不到类即空转，等 guestBeforeJump/setDelegate/连
     // 接落地再试。
     CZFMTInstallWebProbes();
+    // 第一百四十五版 [MT] 探针：客入口（注入当刻）注册生
+    // 命周期观察——DidBecomeActive 一次性观察者在这里挂
+    // 上，相对毫秒的零点也在这里落（见 CZFMTInstall-
+    // LifecycleProbes 处注释）；根 VC 出场钩此刻多半没窗
+    // 可挂，靠 setDelegate/连接落地/dump 时点逐级补装。
+    CZFMTInstallLifecycleProbes();
     swizzle(UIApplication.class, @selector(_applicationOpenURLAction:payload:origin:), @selector(hook__applicationOpenURLAction:payload:origin:));
     swizzle(UIApplication.class, @selector(_connectUISceneFromFBSScene:transitionContext:), @selector(hook__connectUISceneFromFBSScene:transitionContext:));
     swizzle(UIApplication.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
@@ -1350,6 +1480,11 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // 页探针（WebKit 若在 setDelegate 时还没加载，这里补
     // 上；装过即空转，见 CZFMTInstallWebProbes）。
     CZFMTInstallWebProbes();
+    // 第一百四十五版 [MT] 探针：连接落地时补装生命周期探
+    // 针——主要是根 VC 出场钩（此刻主窗与根 VC 已在，
+    // CAPBridgeViewController 的 viewDidAppear 若随后送
+    // 达会被记下；装过即空转）。
+    CZFMTInstallLifecycleProbes();
     // 第一百四十版 Mori 修复：连接落地收编扫（机制与判据
     // 见 CZFMTAttemptAdoptOrphanWindows 处注释）。多任务专
     // 属，经典模式不走此路。落地时点无可用 scene 时返回
@@ -1433,6 +1568,10 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // 针——此刻应用自有框架（含 WebKit）已随主二进制加载
     // 完毕，Capacitor 建 webview 在这之后，赶得上。
     CZFMTInstallWebProbes();
+    // 第一百四十五版 [MT] 探针：delegate 定下时补装生命
+    // 周期探针（构造器若早于 UIApplication 就绪，这里再
+    // 试一次；装过即空转）。
+    CZFMTInstallLifecycleProbes();
     // 第一百三十七版 [MT] 探针：分流判定留痕——delegate 实
     // 现场景配置方法没（cfg=1 走场景路、cfg=0 走老 App 窗口
     // 补丁路；Mori 属哪路、考古名次 4 的先决确认就看这一条）。

@@ -9,6 +9,11 @@
 #import "VirtualWindowsHostView.h"
 #import "../../LiveContainer/Localization.h"
 #import "utils.h"
+#import <objc/runtime.h>
+
+// 第一百四十五版：手动外观驱动的 per-VC 已驱动状态键（关
+// 联对象，见 czfDriveAppearance:reason: 处注释）。
+static const char kCZFAppearanceDrivenKey;
 
 @interface DecoratedAppSceneViewController()
 @property(nonatomic) NSArray* activatedVerticalConstraints;
@@ -34,6 +39,12 @@
 // 最小化省电（CZF）：YES = 本窗口已最小化，场景应为后台；
 // 恢复时清掉。只做标记，真正的 foreground 写在下面三个方法里。
 @property(nonatomic) BOOL czfMinimized;
+// 第一百四十五版：手动外观驱动的链完整标志——Decorated→
+// AppSceneVC→sceneViewController 三环都已驱动到出现后置
+// YES，didUpdateFromSettings 的补齐驱动凭它停手（见
+// czfDriveAppearance:reason: 处注释）；任一环被驱动消失
+// 后清回 NO。
+@property(nonatomic) BOOL czfAppearanceChainComplete;
 // 3.8.586（GEST-4）：还原小窗尺寸净化（定义在 updateOriginalFrame 上方；返回 CGSize，须先声明，否则调用点按 id 推断编不过）。
 - (CGSize)czfSanitizedSmallSizeWithMaxFrame:(CGRect)maxFrame;
 // 3.8.794（第一百二十版）：客场景视图与内容容器的层级显式定序（定义在 setupDecoratedView 下方）。
@@ -639,6 +650,116 @@
     self.czfWindowAnimSeq++;
     self.czfMinimized = NO;
     [self czfApplyMinimizedForeground];
+    // 第一百四十五版：窗口被叫回台前，外观链一并亲手送达
+    // 出现（见 czfDriveAppearance:reason: 处注释）。
+    [self czfDriveAppearance:YES reason:@"restore"];
+}
+
+// 第一百四十五版 Mori 全白：宿主侧手动外观驱动（v144 报告
+// 的备选正式启用，与 v144 的根 VC 视图内挂载并存）。v144
+// 把 windowHostingView 挂回 rootVC.view 本体后，823 真机
+// 全屏 Mori 仍白、本场尾巴未回收——分支 A（外观转发链仍
+// 有断点、客侧 act 仍 0）与分支 B（act 已 1、缺 App 级激
+// 活一环）都还活着；本版不再等数据：在多任务窗口显示/回
+// 前台的既有点位，对 Decorated→AppSceneViewController→
+// hosting 控制器 sceneViewController 整条链手动配平驱动
+// begin/endAppearanceTransition，把「出场」从指望容纳链自
+// 发转发、改成我们亲手送达。sceneViewController 的出场正
+// 是 _UISceneHostingController 进入激活同步的开关——它若
+// 收到 viewDidAppear，激活 transition 就有源头；若它收到
+// 了仍不激活，分支 A 即被证伪、客侧新探针（act/appState/
+// guestDidActive/guestRootAppear）会把分支 B 的缺口点名。
+//
+// 配平纪律（硬要求）：每个 VC 的已驱动状态用关联对象自
+// 记（kCZFAppearanceDrivenKey）；begin 按父→子序、end 按
+// 子→父序，在同一次调用内成对完成，绝不留半截转换；目
+// 标状态与已记状态相同的 VC 跳过，整链都在目标状态时只
+// 记一行 hostAppearDriveSkip（重复 begin/无 begin 的 end
+// 一律不发）。animated:NO——同步落定，不与窗口自身的显
+// 隐动画抢时序。
+//
+// 门控：驱动出现须同时满足——未最小化（czfMinimized 为
+// NO）、不在 PiP（appSceneVC.shouldIgnoreSceneUpdates 为
+// NO）、宿主 App 自身处于 Active（宿主退后台时外观语义
+// 跟随系统、不自作主张；回前台后窗口经既有带回路再驱动）。
+// 驱动消失不设这些门：它只是把此前 begin 过的转换配平收
+// 尾，最小化/关窗时照常执行。PiP 最小化（minimizeWindow-
+// PiP）不驱动消失：内容仍在画中画里呈现、场景须保持活
+// 跃（与 shouldIgnoreSceneUpdates 同语义），PiP 停后内容
+// 回窗、链状态仍是已出现，不需补驱动。legacy 路（uses-
+// HostingControllerAPI=NO）没有 sceneViewController、本
+// 就不经 hosting 激活同步，整法跳过记一行；经典路与原生
+// 窗口模式不经 Decorated，不受影响。
+- (BOOL)czfAppearanceDrivenStateOf:(UIViewController *)vc {
+    NSNumber *state = objc_getAssociatedObject(vc, &kCZFAppearanceDrivenKey);
+    return state ? [state boolValue] : NO;
+}
+
+- (void)czfDriveAppearance:(BOOL)appearing reason:(NSString *)reason {
+    if (!self.appSceneVC || !self.appSceneVC.usesHostingControllerAPI) {
+        CZFMTTraceAdd(@"hostAppearDriveSkip", [NSString stringWithFormat:@"reason=%@|want=%d|why=legacy", reason, (int)appearing]);
+        return;
+    }
+    if (appearing) {
+        if (self.czfMinimized) {
+            CZFMTTraceAdd(@"hostAppearDriveSkip", [NSString stringWithFormat:@"reason=%@|want=1|why=minimized", reason]);
+            return;
+        }
+        if (self.appSceneVC.shouldIgnoreSceneUpdates) {
+            CZFMTTraceAdd(@"hostAppearDriveSkip", [NSString stringWithFormat:@"reason=%@|want=1|why=pip", reason]);
+            return;
+        }
+        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+            CZFMTTraceAdd(@"hostAppearDriveSkip", [NSString stringWithFormat:@"reason=%@|want=1|why=hostNotActive", reason]);
+            return;
+        }
+    }
+    NSMutableArray<UIViewController *> *chain = [NSMutableArray array];
+    [chain addObject:self];
+    [chain addObject:self.appSceneVC];
+    UIViewController *sceneVC = nil;
+    if (@available(iOS 17.0, *)) {
+        sceneVC = self.appSceneVC.hostingController.sceneViewController;
+    }
+    if (sceneVC) {
+        [chain addObject:sceneVC];
+    }
+    NSMutableArray<UIViewController *> *todo = [NSMutableArray array];
+    for (UIViewController *vc in chain) {
+        if ([self czfAppearanceDrivenStateOf:vc] != appearing) {
+            [todo addObject:vc];
+        }
+    }
+    if (todo.count == 0) {
+        CZFMTTraceAdd(@"hostAppearDriveSkip", [NSString stringWithFormat:@"reason=%@|want=%d|why=already", reason, (int)appearing]);
+        if (appearing && sceneVC) {
+            self.czfAppearanceChainComplete = YES;
+        }
+        return;
+    }
+    for (UIViewController *vc in todo) {
+        [vc beginAppearanceTransition:appearing animated:NO];
+    }
+    for (UIViewController *vc in [todo reverseObjectEnumerator]) {
+        [vc endAppearanceTransition];
+    }
+    for (UIViewController *vc in todo) {
+        objc_setAssociatedObject(vc, &kCZFAppearanceDrivenKey, @(appearing), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CZFMTTraceAdd(@"hostAppearDrive", [NSString stringWithFormat:@"reason=%@|appearing=%d|drove=%lu|chain=%lu",
+        reason, (int)appearing, (unsigned long)todo.count, (unsigned long)chain.count]);
+    if (!appearing) {
+        self.czfAppearanceChainComplete = NO;
+    } else if (sceneVC) {
+        BOOL complete = YES;
+        for (UIViewController *vc in chain) {
+            if (![self czfAppearanceDrivenStateOf:vc]) {
+                complete = NO;
+                break;
+            }
+        }
+        self.czfAppearanceChainComplete = complete;
+    }
 }
 
 // 3.8.708 诊断：记 maximize/minimize/close 的调用方（只观察，不改行为）。
@@ -669,6 +790,9 @@
     self.czfMinimized = NO;
     // 关窗前记下窗口状态，下次打开还原（用户要的核心点）
     [self czfDismissKeyboard];
+    // 第一百四十五版：拆窗前把外观链反向配平驱动消失，与
+    // 出现侧成对收尾（见 czfDriveAppearance:reason: 处注释）。
+    [self czfDriveAppearance:NO reason:@"close"];
     [self czfSaveWindowState];
     _isAppTerminationRequested = true;
     if([_appSceneVC isAppRunning]) {
@@ -717,6 +841,10 @@
         // PiP 不走这里（minimizeWindowPiP 另有路），画中画不受影响。
         self.czfMinimized = YES;
         [self czfApplyMinimizedForeground];
+        // 第一百四十五版：窗口藏妥，外观链反向配平驱动消失
+        //（与出现侧成对，见 czfDriveAppearance:reason: 处
+        // 注释；驱动消失不设最小化/PiP 门，它只收尾）。
+        [self czfDriveAppearance:NO reason:@"minimize"];
         // 最小化自动关定时器只在有最小化窗口时跑：这里是
         // 所有最小化的必经之路，完成后把定时器踢起来；
         // start 本身幂等，Swift 侧再调也不会叠加。
@@ -1007,6 +1135,13 @@
     CZFMTTraceAdd(@"decorWillActivate", [NSString stringWithFormat:@"frame=%@|sub=%lu", NSStringFromCGRect(vc.contentView.frame), (unsigned long)vc.contentView.subviews.count]);
     // Set up initial settings such as frame, safe area, etc
     [self appSceneVC:vc didUpdateFromSettings:vc.presenter.scene.settings.mutableCopy transitionContext:nil lifecycleActionType:0];
+    // 第一百四十五版：场景激活点亲手驱动外观链出现——此刻
+    // sceneViewController 尚未被 AppSceneVC 收为子 VC
+    //（setUpAppPresenter 的 addChildViewController 在本回
+    // 调之后），这一遍先驱动 Decorated 与 AppSceneVC 两
+    // 环，第三环靠 didUpdateFromSettings 的补齐驱动补上
+    //（per-VC 状态自记，不会重复驱动已驱动的环）。
+    [self czfDriveAppearance:YES reason:@"willActivate"];
 }
 
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
@@ -1046,6 +1181,16 @@
             settings.frame = CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);
         }
     }];
+    // 第一百四十五版：外观链补齐驱动——sceneViewController
+    // 在 WillActivate 之后才入链（见 appSceneVCWillActivate-
+    // Scene 处注释），设置更新是其后第一个反复到达的既有
+    // 点位：链没补齐前每次都试（per-VC 状态自记、只驱动缺
+    // 的环），补齐即置 czfAppearanceChainComplete 停手，
+    // 不刷屏；最小化中的窗口不试（驱动出现门控同 czfDrive-
+    // Appearance，恢复路自会再驱动）。
+    if (!self.czfAppearanceChainComplete && !self.czfMinimized) {
+        [self czfDriveAppearance:YES reason:@"settings"];
+    }
 }
 
 - (void)adjustNavigationBarButtonSpacingWithNegativeSpacing:(CGFloat)spacing rightMargin:(CGFloat)margin {
