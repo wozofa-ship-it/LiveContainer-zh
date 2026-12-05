@@ -61,6 +61,13 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
                 if let schemes = scanned.urlSchemes {
                     UserDefaults.lcShared().set(Array(schemes), forKey: "LCGuestURLSchemes")
                 }
+                // v165：扫描赋值后立即全量同步一次小组件快照。此前
+                // sync 只挂在 App 页出现/列表变化/固定切换/切容器上，
+                // 装完新版只逛源页就回桌面时，小组件读到的还是升级
+                // 前旧口径快照（860 真机只剩 5 个旧置顶残留即此因：
+                // 快照侧没在启动期刷过全量）。口径与网格/坞调用点
+                // 一致（三数组），sync 内部过滤/去重不变。
+                CZFWidgetSnapshot.sync(apps: model.apps + model.hiddenApps + model.arm32EmuApps)
             }
         }
     }

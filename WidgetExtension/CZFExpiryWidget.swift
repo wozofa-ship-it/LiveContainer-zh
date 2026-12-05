@@ -130,6 +130,10 @@ struct CZFExpiryWidget: Widget {
     let kind: String = "CZFExpiryWidget"
 
     var body: some WidgetConfiguration {
+        // v165：与置顶件同款——containerBackgroundRemovable(true)
+        // 在部署目标 15.0 下加不上（分支类型不一致/需 iOS 17+），
+        // 且默认即可移除、显式 true 是空操作，维持单链，详见
+        // CZFPinnedAppsWidget 配置处试错记录。
         StaticConfiguration(kind: kind, provider: CZFExpiryWidgetProvider()) { entry in
             CZFExpiryWidgetView(entry: entry)
         }
