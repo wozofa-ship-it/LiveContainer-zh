@@ -354,6 +354,71 @@ static NSString *CZFMTLoadProbeSuffix(void) {
         CZFMTLastLoadURLField(), CZFMTBundleTail(), CZFMTSelfReadSummary()];
 }
 
+// 第一百五十版 [MT] 实验（客内一次性重载＋处理器注册
+// 记录）：官方原包 v4.8.0 用户亲装实测仍白——包排除；
+// 失败形态恒为 provisional 阶段 NSCocoaErrorDomain
+// 256、客进程读自身包通道在对照 App 上正常、安装器/
+// 文件钩子/包路径四轮审计与 3.8.214 全等。剩余两说：
+// (甲) 首载过早竞态——客进程启动极快，首个 loadRequest
+// 发出时 Capacitor 桥/方案处理器尚未就绪，读失败一次
+// 即终局（失败后无人再发起第二次加载，loads 恒为 1）；
+// (乙) 处理器读路本身在客环境里坏死，与时序无关。本版
+// 用一次受控重载分岔两说：
+// ①首载请求常驻——loadRequest: 钩子在记 guestWebLoad
+// 的同点把首个 NSURLRequest 原样存进 czfMTWebFirst-
+// Request（只存首个、其后不覆盖，本实验自己的重载再进
+// 钩子也不会改写它）；
+// ②一次性重载——provisional 失败钩子在记 fail 的同点给
+// 该 webview 排一次 +1.5s 检查：届时它仍 url==nil 且不
+// 在 loading，才用存下的原始请求重发一次 loadRequest
+// （经本文件已装的钩子入口走，loads/fails/lastErr 照旧
+// 入账）；每 webview 至多一次（指针集去重），触发前先
+// 记 guestWebRetry。判读：重载成功（loads 增、did-
+// Commit、页面出）→ 甲说成立，下版转正式修复（就绪等
+// 待/延迟首载）；重载仍 256 → 乙说，转处理器读路深挖。
+// 红线：只对已失败且空置的 webview 触发一次，不碰任何
+// 成功加载的页面、不改客 App 本体。
+// ③schemes= 只读字段——guestWebDump/guestRecapWeb 的
+// 每 webview 状态段尾加 schemes=：KVC 读其 configu-
+// ration 的 _urlSchemeHandlers 键名列表（@try 包裹、
+// 读不到记 ?，绝不因探针崩溃），判读 capacitor 方案处
+// 理器是否在该 webview 的配置里留名。
+static NSURLRequest *czfMTWebFirstRequest = nil;
+static NSMutableSet *czfMTWebRetriedPtrs = nil;
+static void CZFMTScheduleWebRetry(id wv) {
+    if (!wv || !czfMTWebFirstRequest) return;
+    if (!czfMTWebRetriedPtrs) czfMTWebRetriedPtrs = [NSMutableSet set];
+    NSValue *ptr = [NSValue valueWithPointer:(__bridge void *)wv];
+    if ([czfMTWebRetriedPtrs containsObject:ptr]) return;
+    __weak id weakWv = wv;
+    NSURLRequest *request = czfMTWebFirstRequest;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id strongWv = weakWv;
+        if (!strongWv) return;
+        if ([czfMTWebRetriedPtrs containsObject:ptr]) return;
+        NSURL *url = nil;
+        BOOL loading = NO;
+        @try { url = [strongWv valueForKey:@"URL"]; } @catch (id e) {}
+        @try { loading = [[strongWv valueForKey:@"loading"] boolValue]; } @catch (id e) {}
+        if (url != nil || loading) return;
+        [czfMTWebRetriedPtrs addObject:ptr];
+        CZFMTGuestTrace(@"guestWebRetry", [NSString stringWithFormat:@"wv=%p|fired=1|prevFails=%lu",
+            (void *)strongWv, (unsigned long)czfMTWebFailCount]);
+        @try { [strongWv loadRequest:request]; } @catch (id e) {}
+    });
+}
+static NSString *CZFMTWebViewSchemes(UIView *wv) {
+    if (!wv) return @"?";
+    id config = nil;
+    @try { config = [wv valueForKey:@"configuration"]; } @catch (id e) {}
+    if (!config) return @"?";
+    id handlers = nil;
+    @try { handlers = [config valueForKey:@"_urlSchemeHandlers"]; } @catch (id e) { handlers = nil; }
+    if (![handlers isKindOfClass:NSDictionary.class]) return @"?";
+    NSString *names = [[handlers allKeys] componentsJoinedByString:@","];
+    return names.length ? names : @"(none)";
+}
+
 // 配置摘要：注册了哪些自定义 URL 方案（Capacitor 的界
 // 面资源就靠它自带的方案处理器从 bundle 供文件）、有无
 // 进程池、数据存储是否持久。取值全走 KVC＋@try，取不到
@@ -397,10 +462,10 @@ static NSString *CZFMTWebViewState(UIView *wv) {
     @try { progress = [[wv valueForKey:@"estimatedProgress"] doubleValue]; } @catch (id e) {}
     @try { wpid = [[wv valueForKey:@"_webProcessIdentifier"] intValue]; } @catch (id e) {}
     @try { navDel = [wv valueForKey:@"navigationDelegate"]; } @catch (id e) {}
-    return [NSString stringWithFormat:@"wv=%p|url=%@|loading=%d|prog=%.2f|wpid=%d|navDel=%@|f=%@|sup=%d",
+    return [NSString stringWithFormat:@"wv=%p|url=%@|loading=%d|prog=%.2f|wpid=%d|navDel=%@|f=%@|sup=%d|schemes=%@",
         (void *)wv, CZFMTURLSummary(url), (int)loading, progress, wpid,
         navDel ? NSStringFromClass([navDel class]) : @"nil",
-        NSStringFromCGRect(wv.frame), wv.layer.superlayer != nil];
+        NSStringFromCGRect(wv.frame), wv.layer.superlayer != nil, CZFMTWebViewSchemes(wv)];
 }
 
 // 第一百四十二版 [MT] 探针（几何上下文）：guestWebCreate
@@ -540,8 +605,8 @@ static NSString *CZFMTCompactWebViewState(UIView *wv) {
     @try { loading = [[wv valueForKey:@"loading"] boolValue]; } @catch (id e) {}
     @try { progress = [[wv valueForKey:@"estimatedProgress"] doubleValue]; } @catch (id e) {}
     @try { wpid = [[wv valueForKey:@"_webProcessIdentifier"] intValue]; } @catch (id e) {}
-    return [NSString stringWithFormat:@"url=%@|loading=%d|prog=%.2f|wpid=%d|f=%@",
-        CZFMTURLSummary(url), (int)loading, progress, wpid, NSStringFromCGRect(wv.frame)];
+    return [NSString stringWithFormat:@"url=%@|loading=%d|prog=%.2f|wpid=%d|f=%@|schemes=%@",
+        CZFMTURLSummary(url), (int)loading, progress, wpid, NSStringFromCGRect(wv.frame), CZFMTWebViewSchemes(wv)];
 }
 static void CZFMTDumpRecap(void) {
     // 第一百四十五版：复述时点同样重试根 VC 出场探针安装
@@ -694,6 +759,13 @@ static void CZFMTHookNavDelegateClass(Class cls) {
                     czfMTWebLastErr = CZFMTLastErrSummary(error, failURL);
                     CZFMTGuestTrace(@"guestWebFail", [NSString stringWithFormat:@"kind=%@|domain=%@|code=%ld|url=%@",
                         kind, error.domain ?: @"?", (long)error.code, CZFMTURLSummary(wvURL)]);
+                    // 第一百五十版：仅 provisional 失败给该
+                    // webview 排一次 +1.5s 重载实验（每
+                    // webview 至多一次、空置才真发，判读见
+                    // CZFMTScheduleWebRetry 处注释）。
+                    if ([kind isEqualToString:@"provisional"]) {
+                        CZFMTScheduleWebRetry(wv);
+                    }
                     ((void (*)(id, SEL, id, id, id))orig)(_self, sel, wv, nav, error);
                 });
             }
@@ -778,6 +850,12 @@ void CZFMTInstallWebProbes(void) {
         sel = @selector(loadRequest:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id request) {
             czfMTWebLoadCount++;
+            // 第一百五十版：首载请求常驻（只存首个）——
+            // provisional 失败后的 +1.5s 一次性重载实验
+            // （CZFMTScheduleWebRetry）拿它原样重发。
+            if (!czfMTWebFirstRequest && [request isKindOfClass:NSURLRequest.class]) {
+                czfMTWebFirstRequest = (NSURLRequest *)request;
+            }
             NSURL *url = nil;
             @try { url = [request valueForKey:@"URL"]; } @catch (id e) {}
             czfMTWebLastLoadURL = CZFMTFullURLString(url);

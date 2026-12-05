@@ -14,9 +14,14 @@
 //  - 核心轮转旧日志：sing-box.log.1 / error.log.1 的尾部
 //  - 多任务/启动诊断：Documents/CZF-HitTest.log 的尾部
 //    （含 [CZF-Launch] guest 启动诊断行）
+//  - 多任务探针记录：app-group 容器内 CZFMTTrace.log 的尾
+//    部（第一百五十版追加；宿主/客进程/客侧钩子三侧共写的
+//    [MT] 步进全文，与 CZFLaunchFailureLog 弹窗读的是同一
+//    个文件——导出带上它，一次导出即得探针全文文本，不
+//    必再靠弹窗截图逐段回收）
 //  - 最近启动失败记录：第十六版 CZFLaunchFailureLog 的持久
 //    记录（经典模式没起来过的 App，最多 5 条，逐行同款脱敏）
-//  后两类逐行过 CZFVPNManager.sanitizeCoreLogLine 同款脱敏
+//  这几类逐行过 CZFVPNManager.sanitizeCoreLogLine 同款脱敏
 //  （链接 userinfo、query、password/token/uuid 等凭证、
 //  Authorization、IPv4 均抹除）；域名与源地址不在该规则的
 //  脱敏范围内，靠入口处的一句话明示提醒用户只发给信任的人。
@@ -74,6 +79,14 @@ enum LCLogExporter {
         let hitTestURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CZF-HitTest.log")
         if let lines = tailLines(hitTestURL, maxBytes: 256 * 1024, maxLines: 400) {
+            out.append(contentsOf: lines.map { CZFVPNManager.sanitizeCoreLogLine($0) })
+        } else {
+            out.append("（无日志文件）")
+        }
+        out.append("")
+        out.append("====== 多任务探针记录（CZFMTTrace.log，尾部）======")
+        if let groupURL = LCSharedUtils.appGroupPath(),
+           let lines = tailLines(groupURL.appendingPathComponent("CZFMTTrace.log"), maxBytes: 256 * 1024, maxLines: 400) {
             out.append(contentsOf: lines.map { CZFVPNManager.sanitizeCoreLogLine($0) })
         } else {
             out.append("（无日志文件）")
