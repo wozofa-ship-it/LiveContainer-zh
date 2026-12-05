@@ -349,10 +349,30 @@ static void CZFMTTreeWalk(UIView *view, int depth, NSMutableArray<NSString *> *e
     }
 }
 
+// 第一百四十七版 [MT] 探针前移：loads/fails 此前只挂在
+// +8s 复述（guestRecapWeb）上，用户通常约 4 秒就关 App、
+// 从未采到——本版起 guestWebDump 本行（+1s/+3.5s 两拍都
+// 经此函数）也带 loads=/fails=（计数本体与五入口/失败钩
+// 子不动，+8s 复述保留原样）；guestWebDump 另增 title=
+//（webview 当前标题，竖线/换行已消毒、超 40 字截断）：
+// url=nil 且 title 空＝从未发起加载，title 有值＝页面已
+// 载入过、问题在别处——「空页」与「未载」由此分开。
+static NSString *CZFMTWebViewTitle(UIView *wv) {
+    NSString *title = nil;
+    @try { title = [wv valueForKey:@"title"]; } @catch (id e) {}
+    if (!title) return @"nil";
+    if (![title isKindOfClass:NSString.class]) return @"?";
+    if (title.length == 0) return @"(empty)";
+    NSString *t = [[title stringByReplacingOccurrencesOfString:@"|" withString:@"/"]
+        stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    if (t.length > 40) t = [[t substringToIndex:40] stringByAppendingString:@"…"];
+    return t;
+}
+
 static void CZFMTDumpWebViews(NSString *tag) {
     Class wvClass = NSClassFromString(@"WKWebView");
     if (!wvClass) {
-        CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|wvClass=nil", tag, CZFMTApplicationState()]);
+        CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|wvClass=nil", tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount]);
         return;
     }
     NSMutableArray *found = [NSMutableArray array];
@@ -385,18 +405,18 @@ static void CZFMTDumpWebViews(NSString *tag) {
     NSUInteger shown = 0;
     for (UIView *wv in found) {
         if (shown++ >= 4) break;
-        [states addObject:[NSString stringWithFormat:@"%@|inTree=1", CZFMTWebViewState(wv)]];
+        [states addObject:[NSString stringWithFormat:@"%@|inTree=1|title=%@", CZFMTWebViewState(wv), CZFMTWebViewTitle(wv)]];
     }
     if (czfMTWebViewRegistry) {
         for (id obj in czfMTWebViewRegistry.allObjects) {
             if (!obj || shown >= 4) continue;
             if ([foundPtrs containsObject:[NSValue valueWithPointer:(__bridge void *)obj]]) continue;
             shown++;
-            [states addObject:[NSString stringWithFormat:@"%@|inTree=0", CZFMTWebViewState((UIView *)obj)]];
+            [states addObject:[NSString stringWithFormat:@"%@|inTree=0|title=%@", CZFMTWebViewState((UIView *)obj), CZFMTWebViewTitle((UIView *)obj)]];
         }
     }
-    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|n=%lu|%@|geo[%@]",
-        tag, CZFMTApplicationState(), (unsigned long)found.count, [states componentsJoinedByString:@";"], CZFMTGeometryContext()]);
+    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@|geo[%@]",
+        tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, (unsigned long)found.count, [states componentsJoinedByString:@";"], CZFMTGeometryContext()]);
 }
 
 // 第一百四十二版 [MT] 探针（收尾复述）：真机判读的实际瓶
@@ -1671,6 +1691,37 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     // 开（见 CZFMTDeliverLegacyActivationIfNeeded）。
     if (![delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
         czfMTLegacyGuestSeen = YES;
+    }
+    // 第一百四十七版 [MT] 探针覆盖经典路：+1s/+3.5s 的窗
+    // 口/网页 dump 与 +8s 复述此前只在场景连接落地
+    //（hook__connectUISceneFromFBSScene）调度——经典模式
+    // 没有场景连接，这套时点永不触发，经典下只剩事件级
+    // 记录（create/load/fail/DidActive，构造器与本钩子已
+    // 两路通装）、没有带 loads/url 的落定态 dump。用户
+    // 2026-12-05 确认经典开 Mori 同样全白——故障在经典/
+    // 多任务共用的客运行时路径，经典侧必须有同口径数
+    // 据。delegate 定下就是经典路的启动锚点，在此按同节
+    // 拍补调：仅经典路（!isLiveProcess），多任务仍走连接
+    // 钩子原调度、一行不变；每进程最多两轮，与连接钩子
+    // 同口径防重设 delegate 刷屏。记录仍写同一 CZFMT-
+    // Trace.log，下次冷启由 LCTabView.checkMTTrace 同一
+    // 弹窗回收（经典失败弹窗占位时留待再下次冷启）。
+    if (!NSUserDefaults.isLiveProcess) {
+        static int czfMTClassicDumpRounds = 0;
+        if (czfMTClassicDumpRounds < 2) {
+            czfMTClassicDumpRounds++;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                CZFMTDumpWindows(@"+1s");
+                CZFMTDumpWebViews(@"+1s");
+            });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                CZFMTDumpWindows(@"+3.5s");
+                CZFMTDumpWebViews(@"+3.5s");
+            });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                CZFMTDumpRecap();
+            });
+        }
     }
     if(![delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
         // Fix old apps black screen when UIApplicationSupportsMultipleScenes is YES
