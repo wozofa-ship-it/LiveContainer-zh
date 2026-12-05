@@ -419,6 +419,64 @@ static NSString *CZFMTWebViewSchemes(UIView *wv) {
     return names.length ? names : @"(none)";
 }
 
+// 第一百五十一版 [MT] 修复（空路径方案请求补名）：
+// 3.8.835 真机定案——lastErr=NSCocoaErrorDomain|256|
+// 未能打开文件"public"；loadURL=capacitor://localhost
+// （空路径）；selfRead 证 public/index.html 在客进程
+// 里 exists=1、readOK=1、bytes=275700（读通道无碍）；
+// v150 的 +1.5s 重载同一 URL 仍 256（竞态说排除）。
+// 机制钉死：Capacitor 处理器拿到空路径请求，把
+// webDir 相对路径 "" 拼成 webDir 目录本身当文件读
+// ——目录不是文件、读即 256，index.html 从头到尾
+// 没被问过。本版在 loadRequest: 钩子转发原实现之前
+// 加一层兼容垫片：请求 URL 的 scheme 非空、不在通
+// 用方案排除集（http/https/file/about/data/blob/
+// javascript/tel/sms/mailto）内、且 path 长度为 0
+// （纯方案根请求）时，用 NSURLComponents 把 path
+// 补成 /index.html（host/query/fragment 原样保留），
+// 以改写后的请求调原实现，触发时记 guestWebShim
+// （from=原 URL 全串|to=新 URL 全串）。理由：空路
+// 径的自定义方案根请求本无可供载之物，补的正是
+// Capacitor 的默认起始文件名；两种已知处理器形态
+// 下都落到真实文件——守卫型（path 为 "/" 或空即回
+// index.html）见 /index.html 直接命中，盲拼型以
+// webDir 拼 /index.html 亦命中同一文件。红线：带
+// 任何路径的请求一律原样返回同一对象；判定与改写
+// 全程 @try 包裹、任何异常回原请求，绝不因垫片拦
+// 下加载。v150 一次性重载保留：垫片生效后首载即
+// 成、重载自然不触发；万一仍触发，它存的首载请求
+// 已是补名后的版本（本钩子记账在垫片之后），重发
+// 同效。
+static NSURLRequest *CZFMTShimmedRequest(NSURLRequest *request) {
+    @try {
+        if (![request isKindOfClass:NSURLRequest.class]) return request;
+        NSURL *url = request.URL;
+        if (!url) return request;
+        NSString *scheme = url.scheme.lowercaseString;
+        if (scheme.length == 0) return request;
+        static NSSet<NSString *> *czfMTShimExcludedSchemes = nil;
+        if (!czfMTShimExcludedSchemes) {
+            czfMTShimExcludedSchemes = [NSSet setWithObjects:
+                @"http", @"https", @"file", @"about", @"data", @"blob",
+                @"javascript", @"tel", @"sms", @"mailto", nil];
+        }
+        if ([czfMTShimExcludedSchemes containsObject:scheme]) return request;
+        if (url.path.length != 0) return request;
+        NSURLComponents *components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+        if (!components) return request;
+        components.path = @"/index.html";
+        NSURL *newURL = components.URL;
+        if (!newURL) return request;
+        NSMutableURLRequest *rewritten = [request mutableCopy];
+        rewritten.URL = newURL;
+        CZFMTGuestTrace(@"guestWebShim", [NSString stringWithFormat:@"from=%@|to=%@",
+            CZFMTFullURLString(url), CZFMTFullURLString(newURL)]);
+        return rewritten;
+    } @catch (id e) {
+        return request;
+    }
+}
+
 // 配置摘要：注册了哪些自定义 URL 方案（Capacitor 的界
 // 面资源就靠它自带的方案处理器从 bundle 供文件）、有无
 // 进程池、数据存储是否持久。取值全走 KVC＋@try，取不到
@@ -849,6 +907,15 @@ void CZFMTInstallWebProbes(void) {
         orig = method_getImplementation(m);
         sel = @selector(loadRequest:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id request) {
+            // 第一百五十一版：空路径方案请求补名垫片——
+            // 转发与一切记账之前先过 CZFMTShimmedRequest：
+            // 命中（自定义方案＋空路径）才换成补名后的请
+            // 求，其余原样返回同一对象（详见该函数处注
+            // 释）。其后的首载常驻/loadURL/逐条记录记的
+            // 都是实际发出的有效请求。
+            if ([request isKindOfClass:NSURLRequest.class]) {
+                request = CZFMTShimmedRequest((NSURLRequest *)request);
+            }
             czfMTWebLoadCount++;
             // 第一百五十版：首载请求常驻（只存首个）——
             // provisional 失败后的 +1.5s 一次性重载实验

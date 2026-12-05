@@ -209,9 +209,26 @@ enum CZFLaunchFailureLog {
     /// 弹窗只拼最后一段步进，防长会话把弹窗撑爆（总数仍报）。
     private static let mtTraceMaxSteps = 80
 
-    private static func mtTraceFilePath() -> String? {
+    /// 探针文件路径：全仓定位这个文件的唯一口径（弹窗读、
+    /// 删与第一百五十一版起的日志导出共用这一处，杜绝各拼
+    /// 各的路径日后漂移）。internal 而非 private 即为此。
+    static func mtTraceFilePath() -> String? {
         guard let groupPath = LCSharedUtils.appGroupPath()?.path else { return nil }
         return (groupPath as NSString).appendingPathComponent(mtTraceFileName)
+    }
+
+    /// 导出兜底快照文件名（第一百五十一版加）：consume 时
+    /// 删原件前把内容原样复制到同目录的这个文件。背景：
+    /// 弹窗在冷启收集时展示即删，而导出动作恒在弹窗之后
+    /// 发生——3.8.835 真机按此顺序导出时原件已不存在、
+    /// 导出段只剩「无日志文件」。快照让同一份记录活到导
+    /// 出手里，弹窗口径（展示即删）一字不变。
+    private static let mtTraceSnapshotFileName = "CZFMTTrace.last.log"
+
+    /// 快照文件路径：与原件同一口径（同目录、同拼法）。
+    static func mtTraceSnapshotFilePath() -> String? {
+        guard let groupPath = LCSharedUtils.appGroupPath()?.path else { return nil }
+        return (groupPath as NSString).appendingPathComponent(mtTraceSnapshotFileName)
     }
 
     /// 读探针文件拼成弹窗文案（不删文件——由调用方确认真正
@@ -253,8 +270,15 @@ enum CZFLaunchFailureLog {
     }
 
     /// 展示完删探针文件（与经典通道用后即清同口径）。
+    /// 第一百五十一版：删原件前先把它复制为同目录快照
+    /// （CZFMTTrace.last.log，覆盖旧快照），供日志导出在
+    /// 原件已消费时兜底回收同一份记录（见快照名处注释）。
     static func consumeMTTrace() {
         if let filePath = mtTraceFilePath() {
+            if let snapshotPath = mtTraceSnapshotFilePath() {
+                try? FileManager.default.removeItem(atPath: snapshotPath)
+                try? FileManager.default.copyItem(atPath: filePath, toPath: snapshotPath)
+            }
             try? FileManager.default.removeItem(atPath: filePath)
         }
     }
