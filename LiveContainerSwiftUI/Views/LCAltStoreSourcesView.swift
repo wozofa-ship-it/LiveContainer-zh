@@ -142,6 +142,14 @@ private struct AltStoreSourceAppVersionResponse: Decodable {
     }
 }
 
+// D-01（顶栏对称，观感审批件）：源页顶栏两组胶囊的统一常量。
+// 两组（leading/trailing）共用这一个 spacing——改节奏只改这一
+// 处，两组永远同口径。值取基线右组 HStack 的默认 spacing 8：
+// 右组渲染一字不变，左组向右组看齐（冻结清单 D-01 修法方向）。
+enum CZFTopBarPill {
+    static let spacing: CGFloat = 8
+}
+
 @MainActor
 final class AltStoreSourcesViewModel: ObservableObject {
     struct SourceItem: Identifiable, Hashable {
@@ -2031,38 +2039,51 @@ private struct LCSourcesRootView: View, Equatable {
             // 手注释）；两页一致，iOS 15 走默认半透明。
             .czfWallpaperToolbarBackground()
             .toolbar {
+                // D-01（顶栏对称，观感审批件——本副本待用户看图点
+                // 头后才合入）：左右两组改同一构造。基线左组是三个
+                // 独立 ToolbarItem 靠 iOS 26 系统分组拼成一颗胶囊
+                // （图标中心距 ≈54.6pt，量测见冻结清单附录），右组
+                // 是一个 ToolbarItem 内嵌 HStack（中心距 ≈45.5pt），
+                // 两套机制两套节奏、并置不呼应（用户 14:43 亲指
+                // 「源这两个按键都连在一起了」）。统一后：两组各一
+                // 个 ToolbarItem、内嵌 HStack、spacing 同一常量
+                // CZFTopBarPill.spacing（取基线右组默认值 8，右组
+                // 渲染一字不变），图标钮同一种 Label 写法——两组
+                // 节奏由同一套常量决定，结构上对称。
+                // 条件钮两态口径：「全部更新（N）」是左组组内一员，
+                // 出现时按同一 spacing 插在刷新与批量之间、组宽随
+                // 文字宽增长；不出现时其余两钮的间距不变。右组批
+                // 量模式的「安装」文字钮同理（原本就在 HStack 内，
+                // 口径不变）。刷新中的 ProgressView 占刷新钮原位
+                // （与基线同位替换）。
                 ToolbarItem(placement: .topBarLeading) {
-                    if viewModel.isRefreshingAll {
-                        ProgressView()
-                    } else {
-                        Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
-                            Task { await czfRefreshAllManuallyAndSummarize() }
+                    HStack(spacing: CZFTopBarPill.spacing) {
+                        if viewModel.isRefreshingAll {
+                            ProgressView()
+                        } else {
+                            Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
+                                Task { await czfRefreshAllManuallyAndSummarize() }
+                            }
                         }
-                    }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    // 有已装 App 能更新时才出现：点开先列清单
-                    // （见 showUpdatableList 注释），不在这直接装
-                    if !cachedUpdatableApps.isEmpty {
-                        Button("全部更新（\(cachedUpdatableApps.count)）") {
-                            showUpdatableList = true
+                        // 有已装 App 能更新时才出现：点开先列清单
+                        // （见 showUpdatableList 注释），不在这直接装
+                        if !cachedUpdatableApps.isEmpty {
+                            Button("全部更新（\(cachedUpdatableApps.count)）") {
+                                showUpdatableList = true
+                            }
                         }
-                    }
-                }
-                // 顶栏统一（3.8.419，建议第 2 条）：批量按钮从 trailing
-                // 收到 leading，跟刷新并排——两页都变成 leading  pill
-                //（两个图标）+ trailing 圆圈（一个图标），跟 App 页
-                // “+ ?” / “>” 同款式。网格设置入口也放 leading。
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(isBatchMode ? "lc.common.cancel".loc : "lc.sources.batchSelect".loc, systemImage: isBatchMode ? "xmark" : "checkmark.circle") {
-                        isBatchMode.toggle()
-                        if !isBatchMode {
-                            selectedIDs.removeAll()
+                        // 顶栏统一（3.8.419，建议第 2 条）：批量按钮
+                        // 从 trailing 收到 leading，跟刷新并排。
+                        Button(isBatchMode ? "lc.common.cancel".loc : "lc.sources.batchSelect".loc, systemImage: isBatchMode ? "xmark" : "checkmark.circle") {
+                            isBatchMode.toggle()
+                            if !isBatchMode {
+                                selectedIDs.removeAll()
+                            }
                         }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack {
+                    HStack(spacing: CZFTopBarPill.spacing) {
                         if isBatchMode {
                             Button("lc.common.install".loc) {
                                 batchInstallSelected()
