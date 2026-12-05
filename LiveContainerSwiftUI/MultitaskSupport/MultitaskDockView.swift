@@ -180,8 +180,20 @@ extension Notification.Name {
     @Published var czfAppPanelOpenCounter: Int = 0
     // 手势面板覆盖层（背景遮罩 + 面板宿主）：只建一次常驻窗口待命，
     // 开/关只切可见性和位置；开没开以面板视图的 isHidden 为准，不以引用为准
-    // 定时最小化打开的轮询定时器（30 秒一轮，只在宿主活着时跑）
-    private var czfSchedMinTimer: Timer?
+    // 定时最小化打开的轮询（30 秒一轮，只在宿主活着时跑）。
+    // 第一百五十六版（优化轮 H-04）：与自动关（60 秒）两只重复
+    // 表合并为一只物理定时器＋两路各自的下次到期时间——物理表
+    // 只排到最近的一个到期点，到点把到期路各跑一遍、按各自间
+    // 隔沿原锚点续期再重排。两路的 cadence（30/60)、tolerance
+    // 60、起步即查一遍、自停条件与合并前逐项一致，唤醒载体从
+    // 两只表变一只（见 czfRescheduleDockTimer 处注释）。nil =
+    // 该路已自停（与基线该路 invalidate 自己那只表同口径）。
+    private var czfDockTimer: Timer?
+    private var czfSchedMinDue: Date?
+    private var czfMinAutoCloseDue: Date?
+    // 到点处理中标记：处理里某路自停只清锚点，物理表由到点收
+    // 尾统一重排，不在处理中途反复建拆（见 czfRescheduleDockTimer）。
+    private var czfDockTimerFiring = false
     // 定时打开当天豁免名单：定时拉起的窗口当天不算自动关、
     // 也不触发上限弹框，否则定时打开一最小化就进自动关
     // 计时、满 3 个时还弹框等人点，定时执行就卡住。
@@ -202,7 +214,8 @@ extension Notification.Name {
     // 宿主被彻底关掉时不跑，下次打开时运行中列表是空的，无需补查。
     // 键为 appUUID（多开同 App 不同容器各算各的），值是首次看到
     // 它已最小化的时间；恢复可见、关窗、画中画、开关关时清掉。
-    private var czfMinAutoCloseTimer: Timer?
+    // （轮询载体第一百五十六版起并入 czfDockTimer 合并调度，
+    // 本路到期时间在 czfMinAutoCloseDue，见上方 H-04 注释。）
     private var czfMinimizedSince: [String: Date] = [:]
     // 3.8.641（H4）：后台一次性排期——进后台时两只重复表停掉，改按最近
     // 目标时间一次排期（见下面 czfSchedule...OneShot）；回前台重建重复表。
@@ -1358,6 +1371,65 @@ extension Notification.Name {
         }
     }
 
+    // MARK: - 坞定时器合并调度（第一百五十六版，优化轮 H-04）
+    // 基线是两只重复 Timer（定时打开 30 秒、自动关 60 秒，各带
+    // tolerance 60）。合并后只剩一只物理表：永远排到两路到期
+    // 时间里最近的一个；到点时把已到期的路各跑一遍检查、按各
+    // 自间隔沿原锚点续期（迟到错过的轮次与基线重复表同款——
+    // 并成一轮，不补跑），再按新的最近到期点重排。两路的起步
+    // 即查、kick 只重置自己那路锚点、自停只清自己那路，与基线
+    // 逐项对应；后台一次性排期（3.8.641 H4）不变，进后台时物
+    // 理表与两路锚点一并清掉、回前台由两个 start 函数重建。
+    private func czfRescheduleDockTimer() {
+        czfDockTimer?.invalidate()
+        czfDockTimer = nil
+        // 到点处理中：物理表已熄，本轮收尾会统一重排，中途的
+        // 自停/重排请求只更新锚点即可，不在这里另建表。
+        if czfDockTimerFiring { return }
+        guard let next = [czfSchedMinDue, czfMinAutoCloseDue].compactMap({ $0 }).min() else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: max(0, next.timeIntervalSinceNow), repeats: false) { [weak self] _ in
+            self?.czfDockTimerFired()
+        }
+        // 与合并前两表同款 tolerance 60：系统并批唤醒口径不变。
+        timer.tolerance = 60.0
+        czfDockTimer = timer
+    }
+
+    private func czfDockTimerFired() {
+        czfDockTimer = nil
+        czfDockTimerFiring = true
+        let now = Date()
+        // 先续期再跑检查：检查里的自停会把本路锚点置 nil 覆盖
+        // 续期（与基线“检查里 invalidate 自己”同效）；检查中途
+        // 的 kick 走 DispatchQueue.main.async 排队，不在本轮内
+        // 重入，跑完后由下面统一重排接住新锚点。
+        if let due = czfSchedMinDue, now >= due {
+            var next = due.addingTimeInterval(30)
+            while next <= now { next = next.addingTimeInterval(30) }
+            czfSchedMinDue = next
+            checkScheduledMinimizeOpen()
+        }
+        if let due = czfMinAutoCloseDue, now >= due {
+            var next = due.addingTimeInterval(60)
+            while next <= now { next = next.addingTimeInterval(60) }
+            czfMinAutoCloseDue = next
+            checkMinAutoClose()
+        }
+        czfDockTimerFiring = false
+        czfRescheduleDockTimer()
+    }
+
+    /// 某一路自停（基线里该路在检查/守卫中 invalidate 自己那只
+    /// 表）：清本路锚点并按剩余路重排物理表。
+    private func czfStopDockTimerRoute(schedMin: Bool) {
+        if schedMin {
+            czfSchedMinDue = nil
+        } else {
+            czfMinAutoCloseDue = nil
+        }
+        czfRescheduleDockTimer()
+    }
+
     // MARK: - 定时最小化打开（CZF）
     // 每个 App 在其设置页单独开关+定时间（UserDefaults 键 CZFSchedMin*，
     // 3.8.639 B2：改按实例稳定键 `relativeBundlePath` 存，换队重签不丢）。
@@ -1373,14 +1445,14 @@ extension Notification.Name {
                 self.czfScheduleSchedMinOneShot()
                 return
             }
-            self.czfSchedMinTimer?.invalidate()
-            self.czfSchedMinTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-                self?.checkScheduledMinimizeOpen()
-            }
-            // H-7：tolerance 60 秒让系统并批唤醒（照抄宿主看门狗
-            // CZFHostKeepAlive.watchdog 的 tolerance = 60.0 先例）；
-            // 检查按分钟粒度比对目标时间，晚一轮也只晚开约 1 分钟。
-            self.czfSchedMinTimer?.tolerance = 60.0
+            // 第一百五十六版（H-04 合并）：不再单独建表——本路锚
+            // 点重置为现在＋30 秒、并入合并调度，物理表的
+            // tolerance 60 在 czfRescheduleDockTimer 里统一给
+            // （H-7 口径不变：检查按分钟粒度比对，晚一轮也只晚
+            // 开约 1 分钟）。起步即查一遍与基线同款；另一路的锚
+            // 点不受影响（与基线 kick 只重建自己那只表同口径）。
+            self.czfSchedMinDue = Date().addingTimeInterval(30)
+            self.czfRescheduleDockTimer()
             self.checkScheduledMinimizeOpen()
         }
     }
@@ -1446,11 +1518,11 @@ extension Notification.Name {
             czfMinimizeOpenApp(app: app, bundleId: bundleId)
             break
         }
-        // 一个定时都没开：停掉定时器，不再每 30 秒空扫；
-        // 下次开定时时由设置页 kick 重起。
+        // 一个定时都没开：停掉本路轮询，不再每 30 秒空扫；
+        // 下次开定时时由设置页 kick 重起（第一百五十六版 H-04
+        // 合并后走合并调度的本路自停，另一路不受影响）。
         if !hasEnabled {
-            czfSchedMinTimer?.invalidate()
-            czfSchedMinTimer = nil
+            czfStopDockTimerRoute(schedMin: true)
         }
     }
 
@@ -1565,13 +1637,13 @@ extension Notification.Name {
                 self.czfScheduleMinAutoCloseOneShot()
                 return
             }
-            self.czfMinAutoCloseTimer?.invalidate()
-            self.czfMinAutoCloseTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-                self?.checkMinAutoClose()
-            }
-            // H-7：tolerance 60 秒让系统并批唤醒（宿主看门狗同款）；
-            // 关窗时长最短 10 分钟，一轮晚到 60 秒无影响。
-            self.czfMinAutoCloseTimer?.tolerance = 60.0
+            // 第一百五十六版（H-04 合并）：同定时打开路——本路锚
+            // 点重置为现在＋60 秒、并入合并调度（tolerance 60 在
+            // 调度器统一给，H-7 口径不变：关窗时长最短 10 分钟，
+            // 一轮晚到 60 秒无影响）。起步即查一遍与基线同款；
+            // 另一路锚点不受影响。
+            self.czfMinAutoCloseDue = Date().addingTimeInterval(60)
+            self.czfRescheduleDockTimer()
             self.checkMinAutoClose()
         }
     }
@@ -1592,10 +1664,12 @@ extension Notification.Name {
     // 时本来也看不见窗口开关）；到点动作本身不变。
     @objc private func czfDockTimersDidEnterBackground() {
         czfDockTimersBgSuspended = true
-        czfSchedMinTimer?.invalidate()
-        czfSchedMinTimer = nil
-        czfMinAutoCloseTimer?.invalidate()
-        czfMinAutoCloseTimer = nil
+        // 第一百五十六版（H-04 合并）：物理表与两路锚点一并清；
+        // 回前台由两个 start 函数按基线口径重建锚点并各查一遍。
+        czfDockTimer?.invalidate()
+        czfDockTimer = nil
+        czfSchedMinDue = nil
+        czfMinAutoCloseDue = nil
         czfScheduleSchedMinOneShot()
         czfScheduleMinAutoCloseOneShot()
     }
@@ -1707,8 +1781,8 @@ extension Notification.Name {
         let enabled = defaults.object(forKey: "CZFMinAutoCloseEnabled") == nil || defaults.bool(forKey: "CZFMinAutoCloseEnabled")
         guard enabled else {
             czfMinimizedSince.removeAll()
-            czfMinAutoCloseTimer?.invalidate()
-            czfMinAutoCloseTimer = nil
+            // 第一百五十六版（H-04 合并）：本路自停走合并调度。
+            czfStopDockTimerRoute(schedMin: false)
             return
         }
         // 自动关时长（CZF，可调）：设置页“最小化省电”里选
@@ -1720,8 +1794,8 @@ extension Notification.Name {
         let closeMinutes = defaults.object(forKey: "CZFMinAutoCloseMinutes") as? Int ?? 30
         if closeMinutes == 0 {
             czfMinimizedSince.removeAll()
-            czfMinAutoCloseTimer?.invalidate()
-            czfMinAutoCloseTimer = nil
+            // 第一百五十六版（H-04 合并）：本路自停走合并调度。
+            czfStopDockTimerRoute(schedMin: false)
             return
         }
         let closeDelay = TimeInterval([10, 30, 60].contains(closeMinutes) ? closeMinutes : 30) * 60
@@ -1776,11 +1850,11 @@ extension Notification.Name {
             czfMinimizedSince.removeValue(forKey: uuid)
             closeAppWindow(uuid: uuid)
         }
-        // 没有最小化窗口在计时了：停掉定时器，不再每 60 秒
-        // 空扫 apps；下次窗口最小化时由 kick 重新起。
+        // 没有最小化窗口在计时了：停掉本路轮询，不再每 60 秒
+        // 空扫 apps；下次窗口最小化时由 kick 重新起（第一百五
+        // 十六版 H-04 合并后走合并调度的本路自停）。
         if czfMinimizedSince.isEmpty {
-            czfMinAutoCloseTimer?.invalidate()
-            czfMinAutoCloseTimer = nil
+            czfStopDockTimerRoute(schedMin: false)
         }
     }
 

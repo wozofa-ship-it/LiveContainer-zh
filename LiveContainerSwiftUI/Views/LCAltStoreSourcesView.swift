@@ -181,6 +181,21 @@ final class AltStoreSourcesViewModel: ObservableObject {
     }
     
     @Published private(set) var sources: [SourceItem] = []
+    // 第一百五十六版（优化轮 S-02）：源页搜索过滤记忆化缓存。
+    // LCSourcesRootView.filteredApps(for:) 是 (item, 查询词) 的纯
+    // 函数，基线在一次 body 求值里被 czfVisibleListEntries、
+    // totalFilteredAppCount（三处引用）、网格路闭包、批量名单各
+    // 跑一遍全量过滤，每 App 六路字段逐次 lowercased() 重算。
+    // 结果按 (trim 后查询词, item 全值) 入本字典：item 是值类型
+    // 且 Hashable，源数据任一字段变了键就变、必然重算，不存在
+    // 脏读；命中时整遍过滤（含逐字段小写）直接跳过。非
+    // @Published——纯缓存，写入不触发任何 body 重算。上限 512
+    // 条，超了整表清空（清的只是缓存，重算与基线逐字一致）。
+    struct CZFFilterMemoKey: Hashable {
+        let query: String
+        let item: SourceItem
+    }
+    var czfFilterMemo: [CZFFilterMemoKey: [AltStoreSourceApp]] = [:]
     @Published var isRefreshingAll = false
     private let defaultsKey = "LCAltStoreSourceURLs"
     // 3.8.658（F2）：停用源集合——暂停检查更新的源 URL（absoluteString）。
@@ -2436,6 +2451,24 @@ private struct LCSourcesRootView: View, Equatable {
     
     private func filteredApps(for item: AltStoreSourcesViewModel.SourceItem) -> [AltStoreSourceApp] {
         let query = searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 第一百五十六版（优化轮 S-02）：先查记忆化（见 ViewModel
+        // 的 czfFilterMemo 注释）——命中直接回缓存，整遍过滤跳过；
+        // 未命中走 czfFilteredAppsUncached（与基线逐字相同的原实
+        // 现）算一遍再存。一次 body 求值内多处引用只算第一遍。
+        let czfMemoKey = AltStoreSourcesViewModel.CZFFilterMemoKey(query: query, item: item)
+        if let czfHit = viewModel.czfFilterMemo[czfMemoKey] {
+            return czfHit
+        }
+        let czfResult = czfFilteredAppsUncached(for: item, query: query)
+        if viewModel.czfFilterMemo.count >= 512 {
+            viewModel.czfFilterMemo.removeAll()
+        }
+        viewModel.czfFilterMemo[czfMemoKey] = czfResult
+        return czfResult
+    }
+
+    // 基线原实现，一字未改（仅查询词改由调用方传入，去掉重复 trim）。
+    private func czfFilteredAppsUncached(for item: AltStoreSourcesViewModel.SourceItem, query: String) -> [AltStoreSourceApp] {
         guard !query.isEmpty else {
             return item.source?.apps ?? []
         }

@@ -814,6 +814,15 @@ struct CZFAppGridCell: View {
                         // 很淡的一层黑影（opacity 0.15），只把图标从亮背景
                         // 上托出来一点；不是 418 撤掉的那种卡片底。
                         .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
+                        // 第一百五十六版（优化轮 S-01）：图标＋底影整体
+                        // 光栅化——.shadow 本身迫使图标子树每次重绘都走
+                        // 一次离屏模糊 pass，滚动时按可见格数线性放大；
+                        // drawingGroup 把「圆角图标＋同参数底影」烘成一
+                        // 张纹理，滚动只剩纹理合成。阴影参数、圆角、帧
+                        // 一字未动，纹理内容与原逐像素同源（同一渲染
+                        // 管线同参数），观感等价；角标 overlay 在本修
+                        // 饰之后、不入组，保持活视图。
+                        .drawingGroup()
                         // 第九十版：到期角标挂图标右下角，角标
                         // 跟着图标本体走（第一百三十四版起图标由
                         // 外层 ZStack 居中，overlay 相对图标帧的
@@ -835,6 +844,9 @@ struct CZFAppGridCell: View {
                     .frame(width: side, height: side)
                     .clipShape(RoundedRectangle(cornerRadius: LCTheme.appIconRadius(forSide: side), style: .continuous))
                     .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
+                    // 第一百五十六版（优化轮 S-01）：占位分支同款光栅
+                    // 化（理由见真图标分支注释），角标 overlay 在组外。
+                    .drawingGroup()
                     // 第九十版：占位图标同款挂到期角标（与真图标分支一致）。
                     .overlay(alignment: .bottomTrailing) {
                         if let daysLeft = expiryDays[app.appInfo.bundlePath()] {
@@ -876,6 +888,12 @@ struct CZFAppGridCell: View {
                     // czfUseDarkShadow 切黑/白的口径不变；无背景
                     // 图时晕影色与系统底同向、观感不变。
                     .shadow(color: czfUseDarkShadow ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
+                    // 第一百五十六版（优化轮 S-01）：名字＋晕影整体
+                    // 光栅化——晕影的离屏模糊 pass 随文字重绘反复付，
+                    // 滚动时与图标影叠加成每格 3 次 pass；烘成纹理
+                    // 后只剩合成。字形、影参（radius 4 / 0.95、影色
+                    // 随明暗）一字未动，纹理与原渲染同源，观感等价。
+                    .drawingGroup()
             }
             // 副行（F2 3.8.639 立）：原来版本号与签名到期拼在同一行
             //（`"版本 · 剩 5 天"`）。第九十版：到期改走图标角标
@@ -903,6 +921,9 @@ struct CZFAppGridCell: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .shadow(color: czfUseDarkShadow ? .black.opacity(0.95) : .white.opacity(0.95), radius: 4, x: 0, y: 0)
+                    // 第一百五十六版（优化轮 S-01）：版本行同款光栅
+                    // 化（理由见名字处注释），影参与字形不动。
+                    .drawingGroup()
             }
         }
         // 去阴影（3.8.418）：417 刚加的 AppBannerBG 卡片底撤掉——

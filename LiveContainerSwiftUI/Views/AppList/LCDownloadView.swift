@@ -646,10 +646,25 @@ public final class DownloadHelper : ObservableObject {
                     let tasks = await czfDownloadTasks(of: session)
                     guard let task = tasks.first(where: { $0.originalRequest?.url == url }) else { break }
                     await MainActor.run {
-                        downloadedSize = task.countOfBytesReceived
+                        // 第一百五十六版（优化轮 H-05）：只在值真的变
+                        // 了才写 @Published——基线每 0.5 秒无条件重写
+                        // 三值，字节没动（慢速/失速）时同值也触发一
+                        // 轮发布，订阅 helper 的 TwoYi 小卡与下载 HUD
+                        // 跟着白重画。改值变才发：发布的数值本身、
+                        // 0.5 秒轮询节奏、界面上数字的刷新时机与基
+                        // 线逐项一致，只去掉同值重发。主下载路（代理
+                        // 回调）的 1%/0.25 秒节流门不动。
+                        if downloadedSize != task.countOfBytesReceived {
+                            downloadedSize = task.countOfBytesReceived
+                        }
                         if task.countOfBytesExpectedToReceive > 0 {
-                            totalSize = task.countOfBytesExpectedToReceive
-                            downloadProgress = Float(task.countOfBytesReceived) / Float(task.countOfBytesExpectedToReceive)
+                            if totalSize != task.countOfBytesExpectedToReceive {
+                                totalSize = task.countOfBytesExpectedToReceive
+                            }
+                            let czfPolledProgress = Float(task.countOfBytesReceived) / Float(task.countOfBytesExpectedToReceive)
+                            if downloadProgress != czfPolledProgress {
+                                downloadProgress = czfPolledProgress
+                            }
                         }
                     }
                     try? await Task.sleep(nanoseconds: 500_000_000)

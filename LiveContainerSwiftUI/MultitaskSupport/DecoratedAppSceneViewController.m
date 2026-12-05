@@ -36,6 +36,14 @@ static const char kCZFAppearanceDrivenKey;
 // 重新露出来（见 maximizeWindow 守卫注释）；淡出只由
 // WillStart 调起，completion 与 unminimizeWindowPiP 负责清掉。
 @property(nonatomic) BOOL czfPiPMinimizeAnimating;
+// 第一百五十六版（优化轮 S-04）：缩放拖动的待落帧——手势事件
+// 只做与基线逐字相同的钳制算术、攒进 czfPendingResizeFrame，
+// 真正的 self.view.frame 落地由 CADisplayLink 按显示刷新率合
+// 并（一帧至多一次），Ended/Cancelled/Failed 时同步落完再走
+// 原收尾。见 resizeWindow: 处注释。
+@property(nonatomic) CGRect czfPendingResizeFrame;
+@property(nonatomic) BOOL czfResizeFramePending;
+@property(nonatomic) CADisplayLink *czfResizeDisplayLink;
 // 最小化省电（CZF）：YES = 本窗口已最小化，场景应为后台；
 // 恢复时清掉。只做标记，真正的 foreground 写在下面三个方法里。
 @property(nonatomic) BOOL czfMinimized;
@@ -190,6 +198,9 @@ static const char kCZFAppearanceDrivenKey;
 // 一定比观察者活得久）。
 - (void)dealloc {
     [NSUserDefaults.lcSharedDefaults removeObserver:self forKeyPath:@"LCMultitaskBottomWindowBar"];
+    // 第一百五十六版（S-04）：显示链强引本 VC，拖动收尾必拆；
+    // 这里兜底防泄漏（链在时 dealloc 本不会来，属双保险）。
+    [self.czfResizeDisplayLink invalidate];
 }
 
 // MARK: - 窗口状态还原（CZF）
@@ -1333,7 +1344,18 @@ static const char kCZFAppearanceDrivenKey;
 }
 
 - (void)resizeWindow:(UIPanGestureRecognizer*)sender {
-    if(_isMaximized) return;
+    if(_isMaximized) {
+        // 最大化时缩放手势不生效（与基线一致）；顺手清掉可能残留
+        // 的待落帧与显示链，不把上一拖的残量带进下一次手势。
+        [self czfStopResizeDisplayLink];
+        self.czfResizeFramePending = NO;
+        return;
+    }
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        // 每拖从当前真实帧起算，待落帧不跨手势残留。
+        [self czfStopResizeDisplayLink];
+        self.czfResizeFramePending = NO;
+    }
     if (sender.state == UIGestureRecognizerStateEnded) {
         [self czfSaveWindowState];
     }
@@ -1341,11 +1363,51 @@ static const char kCZFAppearanceDrivenKey;
     CGPoint point = [sender translationInView:self.view];
     [sender setTranslation:CGPointZero inView:self.view];
 
-    CGRect frame = self.view.frame;
+    // 第一百五十六版（优化轮 S-04）：基线逐手势事件直接
+    // self.view.frame = frame，客视图层级随每个事件全量重布局，
+    // 缩放拖动发涩。改合并落地：事件只做与基线逐字相同的钳制
+    // 算术（从待落帧续算，钳制逐事件生效、结果与基线逐值一
+    // 致），攒进 czfPendingResizeFrame；真正的帧落地由
+    // CADisplayLink 按显示刷新率一帧至多一次——屏幕一帧本就只
+    // 渲染一次，刷新率之内落几次帧画面都一样，跟手性不变；
+    // Ended/Cancelled/Failed 时同步落完（顺序与基线一致：
+    // Ended 先存状态、再落最终帧、再 updateOriginalFrame）。
+    // moveWindow: 只改 center、便宜，不在本项，未动。
+    CGRect frame = self.czfResizeFramePending ? self.czfPendingResizeFrame : self.view.frame;
     frame.size.width = MAX(50, frame.size.width + point.x);
     frame.size.height = MAX(50, frame.size.height + point.y);
-    self.view.frame = frame;
+    self.czfPendingResizeFrame = frame;
+    self.czfResizeFramePending = YES;
+
+    if (sender.state == UIGestureRecognizerStateEnded ||
+        sender.state == UIGestureRecognizerStateCancelled ||
+        sender.state == UIGestureRecognizerStateFailed) {
+        [self czfFlushPendingResizeFrame];
+        [self czfStopResizeDisplayLink];
+    } else {
+        [self czfStartResizeDisplayLinkIfNeeded];
+    }
+}
+
+// S-04：显示链回调与收尾落帧共用——把待落帧一次性落到视图并
+// 按基线口径刷 originalFrame；无待落帧时空转返回。
+- (void)czfFlushPendingResizeFrame {
+    if (!self.czfResizeFramePending) return;
+    self.czfResizeFramePending = NO;
+    self.view.frame = self.czfPendingResizeFrame;
     [self updateOriginalFrame];
+}
+
+- (void)czfStartResizeDisplayLinkIfNeeded {
+    if (self.czfResizeDisplayLink) return;
+    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(czfFlushPendingResizeFrame)];
+    [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    self.czfResizeDisplayLink = link;
+}
+
+- (void)czfStopResizeDisplayLink {
+    [self.czfResizeDisplayLink invalidate];
+    self.czfResizeDisplayLink = nil;
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
