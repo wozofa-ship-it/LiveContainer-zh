@@ -288,6 +288,72 @@ static NSString *CZFMTLastErrField(void) {
     return czfMTWebLastErr ?: @"-";
 }
 
+// 第一百四十九版 [MT] 探针（客内自读）：3.8.831 真机钉
+// 死 guestWebFail kind=provisional、domain=
+// NSCocoaErrorDomain、code=256（Cocoa 文件读取失败），
+// 且 guestWebLoad via=request 确已发出——窗口/激活/出
+// 场/容器/挂载各线全结案，病灶只剩「Capacitor 方案处
+// 理器（或 WebKit 本体）读起始文件失败」一处，但读的是
+// 哪个 URL、从客进程里看包内文件到底在不在/读不读得
+// 出，旧探针都够不着。本版只加两组只读字段（零行为改
+// 动），挂 guestWebDump 与 guestRecapWeb 本行：
+// ①loadURL=：最近一次 guestWebLoad 的请求 URL 全串
+// （五个加载入口在记 guestWebLoad 的同点顺手存，绝对
+// 串消毒、超 120 字截断）——capacitor://localhost/…
+// 是应用进程内方案处理器供载，file://… 是 WebKit 直
+// 读，两条岔路由此分开；
+// ②selfRead=：dump 时刻由客进程自身对 bundle 内候选
+// 起始文件逐个 fileExistsAtPath＋dataWithContentsOf-
+// File 自测（public/index.html、www/index.html、
+// index.html 三个候选＋Info.plist 对照——包内必有文
+// 件、验读通道本身），逐项记 exists/readOK/bytes/
+// errDomain:code；另记 bundleTail=（bundlePath 最后
+// 两段路径，判读包实际落点形态）。自测只读、不写、
+// 不改任何返回值，每 dump 最多跑一轮。
+static NSString *czfMTWebLastLoadURL = nil;
+static NSString *CZFMTFullURLString(NSURL *url) {
+    if (!url) return @"nil";
+    NSString *s = url.absoluteString ?: @"?";
+    s = [[s stringByReplacingOccurrencesOfString:@"|" withString:@"/"]
+        stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    s = [s stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
+    if (s.length > 120) s = [[s substringToIndex:120] stringByAppendingString:@"…"];
+    return s;
+}
+static NSString *CZFMTLastLoadURLField(void) {
+    return czfMTWebLastLoadURL ?: @"-";
+}
+static NSString *CZFMTBundleTail(void) {
+    NSString *bp = NSBundle.mainBundle.bundlePath;
+    if (bp.length == 0) return @"-";
+    NSString *last = bp.lastPathComponent ?: @"";
+    NSString *parent = bp.stringByDeletingLastPathComponent.lastPathComponent ?: @"";
+    NSString *tail = parent.length ? [NSString stringWithFormat:@"%@/%@", parent, last] : last;
+    return [tail stringByReplacingOccurrencesOfString:@"|" withString:@"/"];
+}
+static NSString *CZFMTSelfReadOne(NSString *path) {
+    if (![NSFileManager.defaultManager fileExistsAtPath:path]) return @"exists=0";
+    NSError *error = nil;
+    NSData *data = [NSData dataWithContentsOfFile:path options:0 error:&error];
+    if (data) {
+        return [NSString stringWithFormat:@"exists=1|readOK=1|bytes=%lu", (unsigned long)data.length];
+    }
+    return [NSString stringWithFormat:@"exists=1|readOK=0|err=%@:%ld", error.domain ?: @"?", (long)error.code];
+}
+static NSString *CZFMTSelfReadSummary(void) {
+    NSString *bp = NSBundle.mainBundle.bundlePath ?: @"";
+    NSArray<NSString *> *rels = @[@"public/index.html", @"www/index.html", @"index.html", @"Info.plist"];
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *rel in rels) {
+        [parts addObject:[NSString stringWithFormat:@"%@[%@]", rel, CZFMTSelfReadOne([bp stringByAppendingPathComponent:rel])]];
+    }
+    return [parts componentsJoinedByString:@";"];
+}
+static NSString *CZFMTLoadProbeSuffix(void) {
+    return [NSString stringWithFormat:@"loadURL=%@|bundleTail=%@|selfRead=%@",
+        CZFMTLastLoadURLField(), CZFMTBundleTail(), CZFMTSelfReadSummary()];
+}
+
 // 配置摘要：注册了哪些自定义 URL 方案（Capacitor 的界
 // 面资源就靠它自带的方案处理器从 bundle 供文件）、有无
 // 进程池、数据存储是否持久。取值全走 KVC＋@try，取不到
@@ -395,7 +461,7 @@ static NSString *CZFMTWebViewTitle(UIView *wv) {
 static void CZFMTDumpWebViews(NSString *tag) {
     Class wvClass = NSClassFromString(@"WKWebView");
     if (!wvClass) {
-        CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|lastErr=%@|wvClass=nil", tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, CZFMTLastErrField()]);
+        CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|lastErr=%@|wvClass=nil|%@", tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, CZFMTLastErrField(), CZFMTLoadProbeSuffix()]);
         return;
     }
     NSMutableArray *found = [NSMutableArray array];
@@ -438,8 +504,8 @@ static void CZFMTDumpWebViews(NSString *tag) {
             [states addObject:[NSString stringWithFormat:@"%@|inTree=0|title=%@", CZFMTWebViewState((UIView *)obj), CZFMTWebViewTitle((UIView *)obj)]];
         }
     }
-    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@|geo[%@]|lastErr=%@",
-        tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, (unsigned long)found.count, [states componentsJoinedByString:@";"], CZFMTGeometryContext(), CZFMTLastErrField()]);
+    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@|geo[%@]|lastErr=%@|%@",
+        tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, (unsigned long)found.count, [states componentsJoinedByString:@";"], CZFMTGeometryContext(), CZFMTLastErrField(), CZFMTLoadProbeSuffix()]);
 }
 
 // 第一百四十二版 [MT] 探针（收尾复述）：真机判读的实际瓶
@@ -518,8 +584,8 @@ static void CZFMTDumpRecap(void) {
     // 登记簿的 webview，那正是四岔 (i) 的判读对象。
     Class wvClass = NSClassFromString(@"WKWebView");
     if (!wvClass) {
-        CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|lastErr=%@|wvClass=nil",
-            scb, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, CZFMTLastErrField()]);
+        CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|lastErr=%@|wvClass=nil|%@",
+            scb, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, CZFMTLastErrField(), CZFMTLoadProbeSuffix()]);
         return;
     }
     NSMutableArray *found = [NSMutableArray array];
@@ -547,9 +613,9 @@ static void CZFMTDumpRecap(void) {
             [webStates addObject:CZFMTCompactWebViewState((UIView *)obj)];
         }
     }
-    CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@|lastErr=%@",
+    CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@|lastErr=%@|%@",
         scb, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount,
-        (unsigned long)found.count, [webStates componentsJoinedByString:@";"], CZFMTLastErrField()]);
+        (unsigned long)found.count, [webStates componentsJoinedByString:@";"], CZFMTLastErrField(), CZFMTLoadProbeSuffix()]);
 }
 
 // 导航失败留痕：只对真实现了失败回调的 delegate 类装，
@@ -714,6 +780,7 @@ void CZFMTInstallWebProbes(void) {
             czfMTWebLoadCount++;
             NSURL *url = nil;
             @try { url = [request valueForKey:@"URL"]; } @catch (id e) {}
+            czfMTWebLastLoadURL = CZFMTFullURLString(url);
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=request|wv=%p|url=%@", (void *)_self, CZFMTURLSummary(url)]);
             return ((id (*)(id, SEL, id))orig)(_self, sel, request);
         }));
@@ -724,6 +791,7 @@ void CZFMTInstallWebProbes(void) {
         sel = @selector(loadFileURL:allowingReadAccessToURL:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id fileURL, id readAccessURL) {
             czfMTWebLoadCount++;
+            czfMTWebLastLoadURL = CZFMTFullURLString((NSURL *)fileURL);
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=file|wv=%p|url=%@", (void *)_self, CZFMTURLSummary((NSURL *)fileURL)]);
             return ((id (*)(id, SEL, id, id))orig)(_self, sel, fileURL, readAccessURL);
         }));
@@ -736,6 +804,7 @@ void CZFMTInstallWebProbes(void) {
             czfMTWebLoadCount++;
             NSURL *url = nil;
             @try { url = [request valueForKey:@"URL"]; } @catch (id e) {}
+            czfMTWebLastLoadURL = CZFMTFullURLString(url);
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=fileRequest|wv=%p|url=%@", (void *)_self, CZFMTURLSummary(url)]);
             return ((id (*)(id, SEL, id, id))orig)(_self, sel, request, readAccessURL);
         }));
@@ -746,6 +815,7 @@ void CZFMTInstallWebProbes(void) {
         sel = @selector(loadHTMLString:baseURL:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id string, id baseURL) {
             czfMTWebLoadCount++;
+            czfMTWebLastLoadURL = CZFMTFullURLString((NSURL *)baseURL);
             NSUInteger len = [string isKindOfClass:NSString.class] ? [(NSString *)string length] : 0;
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=html|wv=%p|base=%@|htmlLen=%lu", (void *)_self, CZFMTURLSummary((NSURL *)baseURL), (unsigned long)len]);
             return ((id (*)(id, SEL, id, id))orig)(_self, sel, string, baseURL);
@@ -757,6 +827,7 @@ void CZFMTInstallWebProbes(void) {
         sel = @selector(loadData:MIMEType:characterEncodingName:baseURL:);
         method_setImplementation(m, imp_implementationWithBlock(^(id _self, id data, id MIMEType, id characterEncodingName, id baseURL) {
             czfMTWebLoadCount++;
+            czfMTWebLastLoadURL = CZFMTFullURLString((NSURL *)baseURL);
             CZFMTGuestTrace(@"guestWebLoad", [NSString stringWithFormat:@"via=data|wv=%p|mime=%@|base=%@", (void *)_self, MIMEType ?: @"?", CZFMTURLSummary((NSURL *)baseURL)]);
             return ((id (*)(id, SEL, id, id, id, id))orig)(_self, sel, data, MIMEType, characterEncodingName, baseURL);
         }));
