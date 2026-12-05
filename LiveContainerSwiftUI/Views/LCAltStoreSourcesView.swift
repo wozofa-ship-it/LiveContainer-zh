@@ -1421,6 +1421,19 @@ private struct LCSourcesRootView: View, Equatable {
                 czfSourcesListContent
             }
         }
+        // 第一百五十五版：分段一切换即清源页查询词——搜索胶
+        // 囊挂在列表分支上、切到「文件夹」时随分支销毁，修饰
+        // 符自身的复位够不着；而 searchContext 是页面级对象、
+        // 不清的话切回「源」时非空查询会把胶囊重新顶出来、
+        // 过滤也还留着（用户 14:01 实报）。在此处（页面本体、
+        // 跨分支存活）清，与页面既有「清除搜索」同口径；
+        // shown 随分支销毁天然归零，不需另管。文件夹分支自
+        // 有的行内搜索（czfFolderSearchText）是另一套，不动。
+        .onChange(of: czfSourcesTab) { _ in
+            if !searchContext.query.isEmpty {
+                searchContext.query = ""
+            }
+        }
     }
 
     @ViewBuilder
@@ -1762,7 +1775,11 @@ private struct LCSourcesRootView: View, Equatable {
                 // 处注释）。绑定仍是 searchContext.query，过滤
                 // 链不动。文件夹分段本来就有自己的行内搜索框，
                 // 不受影响。
-                .czfPullRevealSearch(text: $searchContext.query)
+                // 第一百五十五版：传宿主 Tab 选中值作复位信号
+                // （切走再切回搜索回隐藏并清词）；分段切换的复
+                // 位在 czfSourcesContent 的 onChange 处（本修饰
+                // 符随列表分支销毁，够不着那一刻）。
+                .czfPullRevealSearch(text: $searchContext.query, resetKey: sharedModel.selectedTab)
                 // 切换行已收进设置（3.8.419，建议第 3 条）：原来钉在
                 // 顶部的“恢复原生 / 网格设置”行删掉，模式开关收到
                 // 网格设置 sheet 里（CZFAppGridSettingsView 的显示

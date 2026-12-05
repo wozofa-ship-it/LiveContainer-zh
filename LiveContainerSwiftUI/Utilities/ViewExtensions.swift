@@ -104,15 +104,13 @@ struct CZFPullSearchField: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 36)
-            // 本版（UI 合并版）：白块改玻璃——撤 0.78 实白，改与
-            // 多任务标题栏同一套配方（超薄材质 + 动态白染色
-            // 0.35/0.18，CZFGlassStyle），透出壁纸、与页面其他
-            // 玻璃条同色。染色层在前、材质在后（.background 链
-            // 先挂的在上层），与标题栏「模糊层上盖染色」同构。
-            .background(CZFGlassStyle.tintColor,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .background(.ultraThinMaterial,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            // 白块改玻璃（UI 合并版起）：背景走与分段轨道共用
+            // 的同一份定义 czfGlassTrackBackground（见
+            // CZFGlassStyle 处注释）——单一来源，两处构造一字
+            // 不差。第一百五十五版按用户「搜索框又白、要画圈
+            // 那种效果」把染色由白改蓝灰（对系统分段轨道实测
+            // 对齐，见 CZFGlassStyle 注释）。
+            .czfGlassTrackBackground()
             if editing || !text.isEmpty {
                 Button("取消") {
                     focused = false
@@ -139,9 +137,36 @@ struct CZFPullSearchField: View {
 // 出态总间距源页 28pt / App 页 24pt（改前为负值：源 −26 /
 // App −30，即压住的深度；harness153 帧探针实测）。
 // ③ 胶囊底色改玻璃（见 CZFPullSearchField 内注释）。
+// 第一百五十五版（用户 2026-12-05 14:01 真机 840 实报「切
+// 换隐藏搜索，不是搜索显示了切换还是显示」）：露出态跨切换
+// 存活——露隐的两个状态源都在切换后原样留着：修饰符的
+// @State shown（宿主 TabView 不销毁页内容、源页分段切换也不
+// 销毁本修饰符所在的列表分支之外的页面状态）＋各页
+// searchContext.query（页面级对象，分段/切页都不换）。呈现
+// 条件又是 shown || !text.isEmpty：哪怕 shown 能复位，非空查
+// 询照样把胶囊顶出来、过滤也留在页上。修法：一切切换动作
+// 都复位——宿主 Tab 选中值变化（resetKey，两页都传
+// sharedModel.selectedTab）与页面消失（onDisappear）触发
+// czfResetSearch（收 shown＋落 editing＋清查询词，清词与页
+// 面既有「清除搜索」同口径、debouncedQuery 随防抖跟清）；
+// 源页分段切换时本修饰符随列表分支销毁、onChange 够不着，
+// 由源页在 czfSourcesTab 变化处清词兜底（见
+// LCAltStoreSourcesView 的 czfSourcesContent）。显隐阈值
+// （+26/−52）与占位几何一字不动，只新增「切换→复位」这一
+// 条转移。
 @available(iOS 18.0, *)
 struct CZFPullRevealSearchModifier: ViewModifier {
     @Binding var text: String
+    // 切换复位信号：宿主 Tab 选中值；nil 时不挂此路（回落与
+    // 旧行为一致）。两页现都传 sharedModel.selectedTab。
+    var resetKey: LCTabIdentifier? = nil
+    // 胶囊顶 padding（第一百五十五版第四件）：默认 6（源页
+    // 口径——分段控件底 padding 8 + 本值 6 = 分段底→胶囊顶
+    // 14pt）；App 页上方是导航栏、无那 8pt，传 14 对齐同一
+    // 实测值（harness155：App 页改前 6.0 → 改后 14.0，源页
+    // 14.0）。底 padding 12 不动（露出态底距维持合并版
+    // 口径：源 28 / App 24）。
+    var topPadding: CGFloat = 6
     @State private var shown = false
     @State private var editing = false
 
@@ -154,7 +179,7 @@ struct CZFPullRevealSearchModifier: ViewModifier {
                         withAnimation(.easeInOut(duration: 0.22)) { shown = false }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 6)
+                    .padding(.top, topPadding)
                     .padding(.bottom, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -172,6 +197,26 @@ struct CZFPullRevealSearchModifier: ViewModifier {
                     withAnimation(.easeInOut(duration: 0.22)) { shown = true }
                 }
             }
+            // 切换复位（第一百五十五版，见结构体上方注释）：
+            // 宿主 Tab 选中值一变、或本页消失，即复位。
+            .onChange(of: resetKey) { _ in
+                czfResetSearch()
+            }
+            .onDisappear {
+                czfResetSearch()
+            }
+    }
+
+    // 切换复位本体：露出、编辑、查询三件一并清。只收 shown
+    // 不清词是假复位（呈现条件带 !text.isEmpty，见上方注
+    // 释）；清词后胶囊出布局流，焦点随字段消失自然释放，
+    // editing 顺手落回。动画与既有收起路径同款 0.22。
+    private func czfResetSearch() {
+        if !text.isEmpty { text = "" }
+        editing = false
+        if shown {
+            withAnimation(.easeInOut(duration: 0.22)) { shown = false }
+        }
     }
 
     private func handleOffset(_ topDelta: CGFloat) {
@@ -185,17 +230,28 @@ struct CZFPullRevealSearchModifier: ViewModifier {
     }
 }
 
-// 玻璃配方（本版立，与多任务标题栏 3.8.789 同口径）：超薄材
-// 质打底 + 动态白染色（浅 0.35 / 深 0.18）。搜索胶囊与源页
-// 分段轨道共用 tintColor；分段选中块用 thumbColor（半透白
-// 高亮，非实心白）。UIColor 动态提供者随外观自动切换，与标
-// 题栏 ObjC 侧的 colorWithDynamicProvider 同值。
+// 玻璃配方：超薄材质打底 + 动态染色。搜索胶囊与源页分段
+// 轨道共用同一份背景定义 czfGlassTrackBackground（单一来
+// 源，见下方扩展）；分段选中块用 thumbColor（半透白高亮，
+// 非实心白）。UIColor 动态提供者随外观自动切换。
+// 第一百五十五版（用户 2026-12-05 14:10 真机截图红圈亲指
+// 系统分段轨道「要画圈那种效果」）：UI 合并版的白染色
+// （浅 0.35 / 深 0.18）在壁纸上渲染近白（harness155 同壁纸
+// 实测：胶囊 rgb(213,226,239) 对系统 Picker 轨道
+// rgb(157,190,219)，Δ=(56,36,20)），废弃；染色改蓝灰并对
+// 系统轨道采样对齐——浅 (0.30, 0.56, 0.75) @ 0.30、深
+// (0.67, 0.80, 0.94) @ 0.60，仍盖在超薄材质上。harness155
+// 终测（同壁纸、同构造）：浅色胶囊 (157,190,219) 对系统轨
+// 道 (157,190,219) Δ=(0,0,0)、自绘轨道 (158,192,220)；深
+// 色胶囊 (150,178,207) 对系统轨道 (152,180,208) Δ=(2,2,
+// 1)、自绘轨道 (151,179,208)，两模式均达 Δ≤3。多任务标题
+// 栏（ObjC 侧）仍用原白染色，不在本件范围。
 enum CZFGlassStyle {
     static var tintColor: Color {
         Color(uiColor: UIColor { trait in
             trait.userInterfaceStyle == .dark
-                ? UIColor(white: 1.0, alpha: 0.18)
-                : UIColor(white: 1.0, alpha: 0.35)
+                ? UIColor(red: 0.67, green: 0.80, blue: 0.94, alpha: 0.60)
+                : UIColor(red: 0.30, green: 0.56, blue: 0.75, alpha: 0.30)
         })
     }
     static var thumbColor: Color {
@@ -204,6 +260,21 @@ enum CZFGlassStyle {
                 ? UIColor(white: 1.0, alpha: 0.35)
                 : UIColor(white: 1.0, alpha: 0.60)
         })
+    }
+}
+
+// 轨道与胶囊共用的同一份背景定义（单一来源）：超薄材质打
+// 底 + CZFGlassStyle 染色盖上（.background 链先挂的在上
+// 层），圆角 10。搜索胶囊（CZFPullSearchField）与分段轨道
+// （CZFGlassSegmentedControl）都只调这一处，改配方只改这
+// 里与 CZFGlassStyle.tintColor。
+extension View {
+    func czfGlassTrackBackground() -> some View {
+        self
+            .background(CZFGlassStyle.tintColor,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(.ultraThinMaterial,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -244,8 +315,9 @@ struct CZFGlassSegmentedControl: View {
         }
         .padding(2)
         .frame(height: 36)
-        .background(CZFGlassStyle.tintColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        // 轨道背景与搜索胶囊共用同一份定义（单一来源，第一
+        // 百五十五版收敛，见 CZFGlassStyle 处注释）。
+        .czfGlassTrackBackground()
         .accessibilityLabel("显示")
     }
 }
@@ -383,10 +455,14 @@ extension View {
     // 滚动容器本体。iOS 15–17 无 onScrollGeometryChange，
     // 在助手内回落抽屉呈现（登记项）。绑定、过滤与结果
     // 不变。
+    // 第一百五十五版：加 resetKey（宿主 Tab 选中值）——切换
+    // 即复位露出态并清词，见 CZFPullRevealSearchModifier 上
+    // 方注释。iOS 15–17 回落路是系统 .searchable，显隐归系
+    // 统管，不接此信号（登记项，与原回落口径一致）。
     @ViewBuilder
-    func czfPullRevealSearch(text: Binding<String>) -> some View {
+    func czfPullRevealSearch(text: Binding<String>, resetKey: LCTabIdentifier? = nil, topPadding: CGFloat = 6) -> some View {
         if #available(iOS 18.0, *) {
-            self.modifier(CZFPullRevealSearchModifier(text: text))
+            self.modifier(CZFPullRevealSearchModifier(text: text, resetKey: resetKey, topPadding: topPadding))
         } else {
             // iOS 15–17 回落：没有 onScrollGeometryChange，
             // 走系统默认呈现（登记项；现行机型都在 18+，

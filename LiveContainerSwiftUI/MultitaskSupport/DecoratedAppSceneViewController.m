@@ -416,16 +416,31 @@ static const char kCZFAppearanceDrivenKey;
     self.czfSharedBarBackground = czfBarBg;
     self.czfBgTopToStripConstraint = [czfBarBg.topAnchor constraintEqualToAnchor:czfStrip.topAnchor];
     self.czfBgTopToBarConstraint = [czfBarBg.topAnchor constraintEqualToAnchor:navigationBar.topAnchor];
+    [self.view addArrangedSubview:czfStrip];
+    if (!self.navigationBar.superview) {
+        [self.view addArrangedSubview:self.navigationBar];
+    }
+    // 第一百五十五版闪退修复（3.8.840 真机实报：多任务打开任
+    // 何 App 即崩，Unable to activate constraint with anchors
+    // <UIVisualEffectView.bottom> and <UINavigationBar.bottom>
+    // because they have no common ancestor）：UI 合并版原把共用
+    // 玻璃的约束激活写在条与栏进栈之前——激活那一刻栏还只是
+    // 个局部变量、条也没进层级，底锚（对栏）与顶锚（对条）两
+    // 条约束都没有共同祖先，激活即抛异常；harness153 是 Swift
+    // 复刻、构造次序与真源不同，没复现这条时序。修法只挪激活
+    // 点：约束照旧在此创建，激活移到条与栏都已 addArranged-
+    // Subview 进 self.view 之后——此刻三者共同祖先同为
+    // self.view，整组约束（左右对根视图、底对栏、顶对条）全
+    // 部成立。约束集合、初始激活集（顶对条开、顶对栏关）与
+    // 几何一字不变；updateVerticalConstraints 里的 .active 切
+    // 换发生在层级成立之后（removeArrangedSubview 不出层级），
+    // 两种模式同理安全，不动。
     [NSLayoutConstraint activateConstraints:@[
         [czfBarBg.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [czfBarBg.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [czfBarBg.bottomAnchor constraintEqualToAnchor:navigationBar.bottomAnchor],
         self.czfBgTopToStripConstraint,
     ]];
-    [self.view addArrangedSubview:czfStrip];
-    if (!self.navigationBar.superview) {
-        [self.view addArrangedSubview:self.navigationBar];
-    }
     
     CGRect contentFrame = CGRectMake(0, 0, self.view.frame.size.width, self.view.frame.size.height - navBarHeight);
     UIView *fixedPositionContentView = [[UIView alloc] initWithFrame:contentFrame];

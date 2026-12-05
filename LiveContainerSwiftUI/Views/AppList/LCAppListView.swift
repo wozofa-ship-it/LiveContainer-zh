@@ -3377,7 +3377,14 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         // 实现，见 ViewExtensions 的 CZFPullRevealSearchModifier）；
         // body 层的系统 .searchable 抽屉接法已删（同版下方
         // body 注释）。绑定仍是 searchContext.query。
-        .czfPullRevealSearch(text: $searchContext.query)
+        // 第一百五十五版：传宿主 Tab 选中值作复位信号——切走
+        // 再切回，搜索回隐藏态、查询清掉（见 ViewExtensions
+        // 的 CZFPullRevealSearchModifier 注释）。
+        // 第一百五十五版第四件：顶距传 14 与源页对齐（源页
+        // 是分段底 8 + 胶囊顶 6；本页上方是导航栏、无那
+        // 8pt，胶囊顶 padding 直接取 14，harness155 实测
+        // 导航栏底→胶囊顶改前 6.0 → 改后 14.0）。
+        .czfPullRevealSearch(text: $searchContext.query, resetKey: sharedModel.selectedTab, topPadding: 14)
         .onAppear {
             czfBackgroundImage = CZFAppBackground.loadImage()
             // O-18：进页刷一次过滤缓存（输入=排序列表+搜索词）。
