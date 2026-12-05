@@ -2118,51 +2118,54 @@ private struct LCSourcesRootView: View, Equatable {
         }
     }
 
-    // 第一百五十八版（用户 2026-12-05 16:01 亲选「拆成两个
-    // 独立圆钮」）：iOS 26+ 左组拆分——刷新与批量各自一颗
-    // 44pt 玻璃圆（.glassEffect(.regular.interactive(),
-    // in: .circle)，与现胶囊同为系统液态玻璃；两圆间距
-    // 14pt → 圆心距 58.0pt（harness158 模拟器实测：圆
-    // 44×44、圆心距 58.0、标题居中、右组不动）。承载 item
-    // 关掉共享底（.sharedBackgroundVisibility(.hidden)），
-    // 否则系统会把相邻 item 并回一颗胶囊（842 基线实证）；
-    // ToolbarSpacer 分组在复刻里实测无效，故不用。
-    // 刷新中 ProgressView 在刷新圆内同位替换（条件/动作与
-    // 基线逐字一致，两分支各自带同一玻璃圆）。
-    // 「全部更新（N）」独立一个 ToolbarItem、走系统胶囊
-    // （842 原形态）；条件写进 item 内容里，空 item 不占位
-    // （App 页折叠钮同款），出现/消失不挪两圆位置。注意：
-    // 复刻量测下该状态顶栏总宽吃紧（左组末端 ≈278pt），
-    // 真机（NavigationView/iOS 26.0）待验。
+    // 第一百五十九版（v158 真机失败修复）：v158 的自绘玻璃
+    // 圆（item 关共享底＋内容各自 .glassEffect(in: .circle)）
+    // 在模拟器 iOS 27.2 复刻里成立、真机 iOS 26.0 不成立——
+    // 用户 16:42 真机 848 实报：左组只剩一个裸 ✓ 字形浮在
+    // 壁纸上，两颗圆都没渲染、刷新槽位（首进自动刷新中）
+    // 也是空的。本版换底到已证构造：与 App 页「+」「>」圆钮
+    // 同制（LCAppListView appListToolbar）——原生 ToolbarItem
+    // ＋普通 Button/Label、不自绘任何玻璃，圆由 iOS 26 系统
+    // 玻璃分组渲染（App 页该构造在用户真机历版截图里稳定
+    // 出圆；同文件 leading 组内 ProgressView 与「+」并存、
+    // 842 基线转圈在胶囊内可见，均为转圈先例）。分拆靠
+    // ToolbarSpacer(.fixed, placement: .topBarLeading)：
+    // harness158 当年判「spacer 无效」用的是不带 placement
+    // 的写法（复刻里两钮仍并成一颗胶囊）；harness159 实测
+    // 带 placement 才真分拆——刷新/批量各成一颗独立玻璃圆
+    // （圆径系统渲染、与顶栏胶囊同高；圆心距复刻像素量测
+    // ≈56pt，由系统 fixed 间距决定，近 v158 规格 ≈58）。
+    // 刷新中 ProgressView 独占刷新 item、在自己的玻璃圆内
+    // 转（harness159 转圈态截图实证）。
+    // 「全部更新（N）」仍独立 ToolbarItem、条件逐字不变，
+    // 但不给它加 spacer：复刻实测三组并排时 440pt 顶栏溢出
+    // （右组被收进「•••」、标题消失）；不加 spacer 时它出现
+    // 时并入批量组同一颗胶囊［✓ 全部更新（N）］、右组保住，
+    // 不出现时空 item 不占位、批量单独成圆（两态复刻截图
+    // 实证）。三钮条件/动作/顺序逐字不变，右组一字未动。
     @available(iOS 26.0, *)
     @ToolbarContentBuilder
     private var czfSourcesToolbar26: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            HStack(spacing: 14) {
-                if viewModel.isRefreshingAll {
-                    ProgressView()
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                } else {
-                    Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
-                        Task { await czfRefreshAllManuallyAndSummarize() }
-                    }
-                    .frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
+            if viewModel.isRefreshingAll {
+                ProgressView()
+            } else {
+                Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
+                    Task { await czfRefreshAllManuallyAndSummarize() }
                 }
-                // 顶栏统一（3.8.419，建议第 2 条）：批量按钮
-                // 从 trailing 收到 leading，跟刷新并排。
-                Button(isBatchMode ? "lc.common.cancel".loc : "lc.sources.batchSelect".loc, systemImage: isBatchMode ? "xmark" : "checkmark.circle") {
-                    isBatchMode.toggle()
-                    if !isBatchMode {
-                        selectedIDs.removeAll()
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .glassEffect(.regular.interactive(), in: .circle)
             }
         }
-        .sharedBackgroundVisibility(.hidden)
+        ToolbarSpacer(.fixed, placement: .topBarLeading)
+        // 顶栏统一（3.8.419，建议第 2 条）：批量按钮
+        // 从 trailing 收到 leading，跟刷新并排。
+        ToolbarItem(placement: .topBarLeading) {
+            Button(isBatchMode ? "lc.common.cancel".loc : "lc.sources.batchSelect".loc, systemImage: isBatchMode ? "xmark" : "checkmark.circle") {
+                isBatchMode.toggle()
+                if !isBatchMode {
+                    selectedIDs.removeAll()
+                }
+            }
+        }
         ToolbarItem(placement: .topBarLeading) {
             // 有已装 App 能更新时才出现：点开先列清单
             // （见 showUpdatableList 注释），不在这直接装
