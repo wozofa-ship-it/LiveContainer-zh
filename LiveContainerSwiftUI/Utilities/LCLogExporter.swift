@@ -14,16 +14,6 @@
 //  - 核心轮转旧日志：sing-box.log.1 / error.log.1 的尾部
 //  - 多任务/启动诊断：Documents/CZF-HitTest.log 的尾部
 //    （含 [CZF-Launch] guest 启动诊断行）
-//  - 多任务探针记录：app-group 容器内 CZFMTTrace.log 的尾
-//    部（第一百五十版追加；宿主/客进程/客侧钩子三侧共写的
-//    [MT] 步进全文，与 CZFLaunchFailureLog 弹窗读的是同一
-//    个文件——导出带上它，一次导出即得探针全文文本，不
-//    必再靠弹窗截图逐段回收）
-//    （第一百五十一版修路：定位改走弹窗的同一口径
-//    CZFLaunchFailureLog.mtTraceFilePath()，全仓只此一处
-//    拼该文件路径；原件若已被弹窗展示即删（consume），
-//    回落其删前快照 CZFMTTrace.last.log——835 真机导出
-//    为空正是这个时序：导出恒在弹窗消费之后。）
 //  - 最近启动失败记录：第十六版 CZFLaunchFailureLog 的持久
 //    记录（经典模式没起来过的 App，最多 5 条，逐行同款脱敏）
 //  这几类逐行过 CZFVPNManager.sanitizeCoreLogLine 同款脱敏
@@ -84,25 +74,6 @@ enum LCLogExporter {
         let hitTestURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CZF-HitTest.log")
         if let lines = tailLines(hitTestURL, maxBytes: 256 * 1024, maxLines: 400) {
-            out.append(contentsOf: lines.map { CZFVPNManager.sanitizeCoreLogLine($0) })
-        } else {
-            out.append("（无日志文件）")
-        }
-        out.append("")
-        out.append("====== 多任务探针记录（CZFMTTrace.log，尾部）======")
-        // 第一百五十一版修路：定位改走弹窗（CZFLaunchFailureLog）
-        // 的同一个 mtTraceFilePath()——全仓只此一处拼这个文件
-        // 的路径，导出与弹窗自此同源同口径，不再各拼各的。
-        // 835 真机导出为空的根源不在路径（旧写法经 appGroupPath
-        // 拼出的也是同一个文件），而在时序：弹窗冷启展示即删
-        // 原件（consumeMTTrace），导出恒在其后。故原件不在时
-        // 回落消费前快照（CZFMTTrace.last.log，consume 时落
-        // 盘），两处都无才报无文件。
-        let mtTraceLines = CZFLaunchFailureLog.mtTraceFilePath()
-            .flatMap { tailLines(URL(fileURLWithPath: $0), maxBytes: 256 * 1024, maxLines: 400) }
-            ?? CZFLaunchFailureLog.mtTraceSnapshotFilePath()
-            .flatMap { tailLines(URL(fileURLWithPath: $0), maxBytes: 256 * 1024, maxLines: 400) }
-        if let lines = mtTraceLines {
             out.append(contentsOf: lines.map { CZFVPNManager.sanitizeCoreLogLine($0) })
         } else {
             out.append("（无日志文件）")

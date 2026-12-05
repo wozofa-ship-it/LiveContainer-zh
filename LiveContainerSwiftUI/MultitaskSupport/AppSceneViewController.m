@@ -139,16 +139,11 @@
             [MultitaskManager registerMultitaskContainerWithContainer:self.dataUUID];
             self.identifier = identifier;
             self.pid = [self.extension pidForRequestIdentifier:self.identifier];
-            // 第一百三十七版 [MT] 探针：扩展请求成功、客进程已
-            // 生（只写日志，见 LCSharedUtils.m v137 节）。
-            CZFMTTraceAdd(@"hostExtOK", [NSString stringWithFormat:@"%@|%@|pid=%d", self.bundleId, self.dataUUID, self.pid]);
             [delegate appSceneVC:self didInitializeWithError:nil];
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self setUpAppPresenter];
             });
         } else {
-            // 第一百三十七版 [MT] 探针：扩展请求没拿到 identifier。
-            CZFMTTraceAdd(@"hostExtFail", self.bundleId);
             NSError* error = [NSError errorWithDomain:@"LiveProcess" code:2 userInfo:@{NSLocalizedDescriptionKey: @"App 启动失败，子进程意外崩溃"}];
             [delegate appSceneVC:self didInitializeWithError:error];
         }
@@ -207,10 +202,8 @@
             [parameters updateSettingsWithBlock:updateSceneSettings];
             [parameters updateClientSettingsWithBlock:updateSceneClientSettings];
         }];
-        // 第一百三十七版 [MT] 探针 P1：新路递场景建成没、初始
         // foreground/frame 是什么（Mori 全白考古名次 2：场景建
         // 了但客侧永不认领时，窗口框与进程都在、画面永不出）。
-        CZFMTTraceAdd(@"hostSceneReady", [NSString stringWithFormat:@"presenter=%d|sceneID=%@|fg=%d|frame=%@", self.presenter != nil, self.sceneID, (int)[scene.settings isForeground], NSStringFromCGRect(scene.settings.frame)]);
         
         /// Fix keyboard focus by setting up event deferring extension. Previously we worked around it by changing identifier, but that broke other things
         _UISceneEventDeferringHostComponent *deferringComponent = self.hostingController._eventDeferringComponent;
@@ -263,16 +256,12 @@
             context.appearanceStyle = 2;
         }];
         [self.presenter activate];
-        // 第一百三十七版 [MT] 探针 P1（旧路同点）：场景已激活。
-        CZFMTTraceAdd(@"hostSceneLegacy", self.sceneID);
         
         self.contentView = [[UIView alloc] init];
         [self.contentView addSubview:self.presenter.presentationView];
     }
     [self.view addSubview:_contentView];
-    // 第一百三十七版 [MT] 探针 P4：呈现视图挂进层级链的这一
     // 刻——frame 与子视图数（挂的是空壳/零尺寸时画面永不出）。
-    CZFMTTraceAdd(@"hostContentAttached", [NSString stringWithFormat:@"frame=%@|sub=%lu", NSStringFromCGRect(_contentView.frame), (unsigned long)_contentView.subviews.count]);
     
     // If we have a staging URL scheme, pass it now
     NSString *launchUrl = [NSUserDefaults.standardUserDefaults stringForKey:@"launchAppUrlScheme"];
@@ -310,28 +299,6 @@
     UIMutableApplicationSceneSettings *baseSettings = [diff settingsByApplyingToMutableCopyOfSettings:settings];
     UIApplicationSceneTransitionContext *newContext = [context copy];
     newContext.actions = nil;
-    // 第一百三十七版 [MT] 探针：场景设置 diff 的到达节律与
-    // foreground 值（本方法可高频）。
-    // 第一百四十八版去重：真机一轮 81 步记录大半是本条三元组
-    // （action/fg/running）不变的重复，把 guestWebDump 挤出
-    // 80 步显示窗。比照第一百四十二版 guestUpdateWindowScene
-    // 的签名去重：三元组与上一条相同只计数、不落条，下一次
-    // 变化时先补一条 dup=N 汇总（带被重复的三元组）再记新值；
-    // 变化条目一条不漏——原「只记前 30 次」的上限随之取消，
-    // 限流改由去重本身承担。
-    static NSString *czfMTDiffLastSig = nil;
-    static int czfMTDiffDupCount = 0;
-    NSString *czfMTDiffSig = [NSString stringWithFormat:@"action=%u|fg=%d|running=%d", actionType, (int)baseSettings.foreground, (int)self.isAppRunning];
-    if ([czfMTDiffSig isEqualToString:czfMTDiffLastSig]) {
-        czfMTDiffDupCount++;
-    } else {
-        if (czfMTDiffDupCount > 0 && czfMTDiffLastSig) {
-            CZFMTTraceAdd(@"hostSettingsDiff", [NSString stringWithFormat:@"dup=%d|%@", czfMTDiffDupCount, czfMTDiffLastSig]);
-            czfMTDiffDupCount = 0;
-        }
-        czfMTDiffLastSig = czfMTDiffSig;
-        CZFMTTraceAdd(@"hostSettingsDiff", czfMTDiffSig);
-    }
     // 第一百四十三版 Mori 全白首选修法：转发给 delegate 之前
     // 先对真实 scene 直写前台断言——delegate（Decorated）在
     // didUpdateFromSettings 里写进 settings 的 foreground 在
@@ -426,9 +393,7 @@
         return;
     }
     _isAppTerminationCleanUpCalled = true;
-    // 第一百三十七版 [MT] 探针：客进程退出/清理点（与前面的
     // 挂接步进对照，能分清「死了」与「活着但没画」）。
-    CZFMTTraceAdd(@"hostCleanup", self.bundleId);
     dispatch_async(dispatch_get_main_queue(), ^{
         if(self.sceneID) {
             [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneID withTransitionContext:nil];
