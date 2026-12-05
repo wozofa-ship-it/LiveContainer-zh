@@ -265,6 +265,29 @@ static void CZFMTRegisterWebView(UIView *wv) {
 static NSUInteger czfMTWebLoadCount = 0;
 static NSUInteger czfMTWebFailCount = 0;
 
+// 第一百四十八版追加 [MT] 探针：最近一次导航失败的常驻
+// 摘要 lastErr——3.8.826 真机复述定案 loads=1/fails=1：
+// 首个导航被叫起且立即失败，错误细节只在逐条
+// guestWebFail 里、埋在记录中段，用户截图够不着。本版
+// 起失败钩子在记 fail 的同点把 domain/code/
+// localizedDescription（消毒截断）＋失败请求 URL 存进
+// czfMTWebLastErr，guestWebDump 与 guestRecapWeb 本行
+// 带 lastErr= 输出；didCommit（导航成功提交）后清零。
+// 只加记录、不改任何行为。
+static NSString *czfMTWebLastErr = nil;
+static NSString *CZFMTLastErrSummary(NSError *error, NSURL *url) {
+    NSString *desc = error.localizedDescription ?: @"?";
+    desc = [[desc stringByReplacingOccurrencesOfString:@"|" withString:@"/"]
+        stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    desc = [desc stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
+    if (desc.length > 80) desc = [[desc substringToIndex:80] stringByAppendingString:@"…"];
+    return [NSString stringWithFormat:@"%@|%ld|%@|%@",
+        error.domain ?: @"?", (long)error.code, desc, CZFMTURLSummary(url)];
+}
+static NSString *CZFMTLastErrField(void) {
+    return czfMTWebLastErr ?: @"-";
+}
+
 // 配置摘要：注册了哪些自定义 URL 方案（Capacitor 的界
 // 面资源就靠它自带的方案处理器从 bundle 供文件）、有无
 // 进程池、数据存储是否持久。取值全走 KVC＋@try，取不到
@@ -372,7 +395,7 @@ static NSString *CZFMTWebViewTitle(UIView *wv) {
 static void CZFMTDumpWebViews(NSString *tag) {
     Class wvClass = NSClassFromString(@"WKWebView");
     if (!wvClass) {
-        CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|wvClass=nil", tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount]);
+        CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|lastErr=%@|wvClass=nil", tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, CZFMTLastErrField()]);
         return;
     }
     NSMutableArray *found = [NSMutableArray array];
@@ -415,8 +438,8 @@ static void CZFMTDumpWebViews(NSString *tag) {
             [states addObject:[NSString stringWithFormat:@"%@|inTree=0|title=%@", CZFMTWebViewState((UIView *)obj), CZFMTWebViewTitle((UIView *)obj)]];
         }
     }
-    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@|geo[%@]",
-        tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, (unsigned long)found.count, [states componentsJoinedByString:@";"], CZFMTGeometryContext()]);
+    CZFMTGuestTrace(@"guestWebDump", [NSString stringWithFormat:@"tag=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@|geo[%@]|lastErr=%@",
+        tag, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, (unsigned long)found.count, [states componentsJoinedByString:@";"], CZFMTGeometryContext(), CZFMTLastErrField()]);
 }
 
 // 第一百四十二版 [MT] 探针（收尾复述）：真机判读的实际瓶
@@ -495,8 +518,8 @@ static void CZFMTDumpRecap(void) {
     // 登记簿的 webview，那正是四岔 (i) 的判读对象。
     Class wvClass = NSClassFromString(@"WKWebView");
     if (!wvClass) {
-        CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|wvClass=nil",
-            scb, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount]);
+        CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|lastErr=%@|wvClass=nil",
+            scb, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount, CZFMTLastErrField()]);
         return;
     }
     NSMutableArray *found = [NSMutableArray array];
@@ -524,16 +547,18 @@ static void CZFMTDumpRecap(void) {
             [webStates addObject:CZFMTCompactWebViewState((UIView *)obj)];
         }
     }
-    CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@",
+    CZFMTGuestTrace(@"guestRecapWeb", [NSString stringWithFormat:@"scb=%@|appState=%ld|loads=%lu|fails=%lu|n=%lu|%@|lastErr=%@",
         scb, CZFMTApplicationState(), (unsigned long)czfMTWebLoadCount, (unsigned long)czfMTWebFailCount,
-        (unsigned long)found.count, [webStates componentsJoinedByString:@";"]]);
+        (unsigned long)found.count, [webStates componentsJoinedByString:@";"], CZFMTLastErrField()]);
 }
 
 // 导航失败留痕：只对真实现了失败回调的 delegate 类装，
 // 且先把方法本地化到该类自身（继承来的先 addMethod 落
 // 地）再 setImplementation 换成「记一行→调原 IMP」的块
 // IMP——不动方法表结构、不裸 exchange，装不上就跳过。
-// 全程 @try，失败不影响应用本身的回调。
+// 全程 @try，失败不影响应用本身的回调。第一百四十八版
+// 追加：同函数顺带装 didCommit 钩（仅清 lastErr），与失
+// 败钩同批类、同装法。
 static NSMutableSet *czfMTNavHookedClasses = nil;
 static BOOL CZFMTMethodIsDirect(Class cls, SEL sel) {
     unsigned int count = 0;
@@ -555,9 +580,10 @@ static void CZFMTHookNavDelegateClass(Class cls) {
         SEL provSel = @selector(webView:didFailProvisionalNavigation:withError:);
         SEL failSel = @selector(webView:didFailNavigation:withError:);
         SEL termSel = @selector(webViewWebContentProcessDidTerminate:);
-        SEL sels[3] = {provSel, failSel, termSel};
-        NSString *kinds[3] = {@"provisional", @"navigation", @"terminate"};
-        for (int i = 0; i < 3; i++) {
+        SEL commitSel = @selector(webView:didCommitNavigation:);
+        SEL sels[4] = {provSel, failSel, termSel, commitSel};
+        NSString *kinds[4] = {@"provisional", @"navigation", @"terminate", @"commit"};
+        for (int i = 0; i < 4; i++) {
             SEL sel = sels[i];
             if (![cls instancesRespondToSelector:sel]) continue;
             if (!CZFMTMethodIsDirect(cls, sel)) {
@@ -574,14 +600,32 @@ static void CZFMTHookNavDelegateClass(Class cls) {
             if (sel == termSel) {
                 newIMP = imp_implementationWithBlock(^(id _self, id wv) {
                     czfMTWebFailCount++;
+                    NSURL *wvURL = nil;
+                    @try { wvURL = [wv valueForKey:@"URL"]; } @catch (id e) {}
+                    czfMTWebLastErr = [NSString stringWithFormat:@"terminate|0|webContentProcessDidTerminate|%@", CZFMTURLSummary(wvURL)];
                     CZFMTGuestTrace(@"guestWebFail", [NSString stringWithFormat:@"kind=terminate|wv=%p", (void *)wv]);
                     ((void (*)(id, SEL, id))orig)(_self, sel, wv);
+                });
+            } else if (sel == commitSel) {
+                // 第一百四十八版追加：导航成功提交——清
+                // lastErr（失败已被后续成功覆盖），不记行、
+                // 不计数，原回调原样透传。
+                newIMP = imp_implementationWithBlock(^(id _self, id wv, id nav) {
+                    czfMTWebLastErr = nil;
+                    ((void (*)(id, SEL, id, id))orig)(_self, sel, wv, nav);
                 });
             } else {
                 newIMP = imp_implementationWithBlock(^(id _self, id wv, id nav, NSError *error) {
                     czfMTWebFailCount++;
                     NSURL *wvURL = nil;
                     @try { wvURL = [wv valueForKey:@"URL"]; } @catch (id e) {}
+                    NSURL *failURL = wvURL;
+                    NSString *failStr = error.userInfo[NSURLErrorFailingURLStringErrorKey];
+                    if ([failStr isKindOfClass:NSString.class] && failStr.length) {
+                        NSURL *u = [NSURL URLWithString:failStr];
+                        if (u) failURL = u;
+                    }
+                    czfMTWebLastErr = CZFMTLastErrSummary(error, failURL);
                     CZFMTGuestTrace(@"guestWebFail", [NSString stringWithFormat:@"kind=%@|domain=%@|code=%ld|url=%@",
                         kind, error.domain ?: @"?", (long)error.code, CZFMTURLSummary(wvURL)]);
                     ((void (*)(id, SEL, id, id, id))orig)(_self, sel, wv, nav, error);

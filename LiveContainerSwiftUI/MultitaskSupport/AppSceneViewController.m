@@ -311,11 +311,26 @@
     UIApplicationSceneTransitionContext *newContext = [context copy];
     newContext.actions = nil;
     // 第一百三十七版 [MT] 探针：场景设置 diff 的到达节律与
-    // foreground 值（本方法可高频，进程内只记前 30 次）。
-    static int czfMTDiffCount = 0;
-    if (czfMTDiffCount < 30) {
-        czfMTDiffCount++;
-        CZFMTTraceAdd(@"hostSettingsDiff", [NSString stringWithFormat:@"action=%u|fg=%d|running=%d", actionType, (int)baseSettings.foreground, (int)self.isAppRunning]);
+    // foreground 值（本方法可高频）。
+    // 第一百四十八版去重：真机一轮 81 步记录大半是本条三元组
+    // （action/fg/running）不变的重复，把 guestWebDump 挤出
+    // 80 步显示窗。比照第一百四十二版 guestUpdateWindowScene
+    // 的签名去重：三元组与上一条相同只计数、不落条，下一次
+    // 变化时先补一条 dup=N 汇总（带被重复的三元组）再记新值；
+    // 变化条目一条不漏——原「只记前 30 次」的上限随之取消，
+    // 限流改由去重本身承担。
+    static NSString *czfMTDiffLastSig = nil;
+    static int czfMTDiffDupCount = 0;
+    NSString *czfMTDiffSig = [NSString stringWithFormat:@"action=%u|fg=%d|running=%d", actionType, (int)baseSettings.foreground, (int)self.isAppRunning];
+    if ([czfMTDiffSig isEqualToString:czfMTDiffLastSig]) {
+        czfMTDiffDupCount++;
+    } else {
+        if (czfMTDiffDupCount > 0 && czfMTDiffLastSig) {
+            CZFMTTraceAdd(@"hostSettingsDiff", [NSString stringWithFormat:@"dup=%d|%@", czfMTDiffDupCount, czfMTDiffLastSig]);
+            czfMTDiffDupCount = 0;
+        }
+        czfMTDiffLastSig = czfMTDiffSig;
+        CZFMTTraceAdd(@"hostSettingsDiff", czfMTDiffSig);
     }
     // 第一百四十三版 Mori 全白首选修法：转发给 delegate 之前
     // 先对真实 scene 直写前台断言——delegate（Decorated）在
