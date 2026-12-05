@@ -2013,7 +2013,13 @@ private struct LCSourcesRootView: View, Equatable {
         // 顶栏改实底（3.8.422，建议第 1 条）：与 App 页同款，
         // 导航栏背景改不透明，内容往上滑不从玻璃顶栏/搜索栏
         // 下面透出来，顶部干净。
-        .navigationTitle("lc.tabView.sources".loc)
+        // 第一百六十七版：顶栏居中标题「源」去掉（用户
+        // 2026-12-05 22:19 亲令，截图橙圈）——「全部更新（N）」
+        // 出现时左组胶囊变宽，居中标题被左右两组夹到只剩左
+        // 半截偏旁漏在接缝处。标题置空后残片消失；工具栏其余
+        // 元素位置/尺寸/行为不变。下面分段的「源」页签与底部
+        // 标签栏的「源」不在此处、不动。
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         // 全屏壁纸（第一百零六版挂页面根、第一百零七版改挂
         // 内容根）：106 版把 .background 挂在 NavigationView

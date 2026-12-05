@@ -57,9 +57,10 @@ static const char kCZFAppearanceDrivenKey;
 - (CGSize)czfSanitizedSmallSizeWithMaxFrame:(CGRect)maxFrame;
 // 3.8.794（第一百二十版）：客场景视图与内容容器的层级显式定序（定义在 setupDecoratedView 下方）。
 - (void)czfAssertGuestViewAboveContentContainer;
-// 3.8.587（BLACKLAUNCH-1）：启动加载遮罩——客场景渲染出第一帧之前窗口是黑底（systemBackground），看着像死了；遮罩盖住黑底、居中转圈，内容一到就撤。
-@property(nonatomic) UIView *czfLoadingOverlay;
-@property(nonatomic) BOOL czfHideLoadingOnNextSettingsUpdate;
+// 第一百六十七版：启动加载遮罩（原 3.8.587 BLACKLAUNCH-1）整套
+// 移除——用户 2026-12-05 亲令去掉「正在启动」显示、客 App 页面
+// 直接出来。遮罩本就 userInteractionEnabled=NO、不拦触摸、无
+// 任何功能职责，移除纯视觉；启动时序与场景逻辑一字未动。
 // 3.8.789：标题栏上方那一截（拉满到顶时盖住状态栏区），高度
 // 由 czfStripHeightConstraint 管，只在「最大化 + 顶部栏 + 栏
 // 可见」时为安全区顶距，其余恒 0/隐藏。
@@ -536,8 +537,6 @@ static const char kCZFAppearanceDrivenKey;
 
     [defaults addObserver:self forKeyPath:@"LCMultitaskBottomWindowBar" options:NSKeyValueObservingOptionNew context:NULL];
     [self updateOriginalFrame];
-    // 3.8.587（BLACKLAUNCH-1）：启动加载遮罩（见 interface 注释）。
-    [self czfShowLoadingOverlay];
 }
 
 // 3.8.794（第一百二十版）：白屏层级定序——客场景视图必须在内容
@@ -1068,15 +1067,6 @@ static const char kCZFAppearanceDrivenKey;
     if ([[PiPManager shared] isPiPWithDecoratedVC:self]) {
         [[PiPManager shared] stopPiP];
     }
-    // 3.8.900（L564-1）：客进程死在首帧设置更新之前时遮罩撤不掉——
-    // 死亡只走 appTerminationCleanUp → 这里，不再有设置更新来触发
-    // didUpdateFromSettings 里那次撤遮罩（_performActionsForUIScene
-    // 在 !isAppRunning 时先清理、diff 为 nil 直接 return），只剩
-    // 8 秒兜底；不透明遮罩盖在 index 0 的“已终止”文案上面，用户
-    // 看到的是一直在转圈、不是已死。死亡到这里就撤遮罩、清待撤
-    // 标志，文案立即可见；手动关窗那路视图本来就要拿掉，撤了也无害。
-    self.czfHideLoadingOnNextSettingsUpdate = NO;
-    [self czfHideLoadingOverlay];
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
     if(isManual || skipTerminationScreen) {
@@ -1130,8 +1120,6 @@ static const char kCZFAppearanceDrivenKey;
         void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
         self.pidAvailableHandler = nil;
         if(error) {
-            // 3.8.587（BLACKLAUNCH-1）：初始化失败，遮罩直接撤（下面弹报错框）。
-            [self czfHideLoadingOverlay];
             [vc appTerminationCleanUp];
             // 初始化失败也要把 PID/错误回给等待方（scene 路径同款）：
             // 原来只弹 alert 不回调，runApp 的 continuation 永不恢复，
@@ -1152,8 +1140,6 @@ static const char kCZFAppearanceDrivenKey;
             // 刷新 originalFrame，后续场景更新都以此为准
             [self czfApplySavedWindowStateIfNeeded];
             [self updateOriginalFrame];
-            // 3.8.587（BLACKLAUNCH-1）：场景建好了，下一次设置更新到就撤遮罩（内容跟着就到）。
-            self.czfHideLoadingOnNextSettingsUpdate = YES;
             if (handler) {
                 handler(@(self.pid), nil);
             }
@@ -1174,11 +1160,6 @@ static const char kCZFAppearanceDrivenKey;
 }
 
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
-    // 3.8.587（BLACKLAUNCH-1）：初始化成功后的第一次设置更新，内容跟着就到，撤遮罩。
-    if (self.czfHideLoadingOnNextSettingsUpdate) {
-        self.czfHideLoadingOnNextSettingsUpdate = NO;
-        [self czfHideLoadingOverlay];
-    }
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
         settings.interfaceOrientation = baseSettings.interfaceOrientation;
@@ -1589,54 +1570,6 @@ static const char kCZFAppearanceDrivenKey;
         s = CGSizeMake(isLandscape ? 480 : 320, (isLandscape ? 320 : 480) + 44);
     }
     return s;
-}
-
-// 3.8.587（BLACKLAUNCH-1）：启动加载遮罩——盖住客场景出第一帧之前的黑底，居中转圈 + “正在启动…”；不拦触摸（userInteractionEnabled=NO），点按置顶/拖动照常。
-- (void)czfShowLoadingOverlay {
-    if (self.czfLoadingOverlay) return;
-    UIView *overlay = [[UIView alloc] init];
-    overlay.backgroundColor = UIColor.systemBackgroundColor;
-    overlay.translatesAutoresizingMaskIntoConstraints = NO;
-    overlay.userInteractionEnabled = NO;
-    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
-    spinner.color = UIColor.secondaryLabelColor;
-    spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    [spinner startAnimating];
-    [overlay addSubview:spinner];
-    UILabel *label = [[UILabel alloc] init];
-    label.text = @"正在启动…";
-    label.font = [UIFont systemFontOfSize:15];
-    label.textColor = UIColor.secondaryLabelColor;
-    label.translatesAutoresizingMaskIntoConstraints = NO;
-    [overlay addSubview:label];
-    [self.view addSubview:overlay];
-    [NSLayoutConstraint activateConstraints:@[
-        [overlay.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [overlay.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [overlay.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [overlay.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [spinner.centerXAnchor constraintEqualToAnchor:overlay.centerXAnchor],
-        [spinner.centerYAnchor constraintEqualToAnchor:overlay.centerYAnchor constant:-12],
-        [label.centerXAnchor constraintEqualToAnchor:overlay.centerXAnchor],
-        [label.topAnchor constraintEqualToAnchor:spinner.bottomAnchor constant:12]
-    ]];
-    self.czfLoadingOverlay = overlay;
-    // 兜底：8 秒后无论如何撤掉，遮罩永不盖住内容。
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [weakSelf czfHideLoadingOverlay];
-    });
-}
-
-- (void)czfHideLoadingOverlay {
-    UIView *overlay = self.czfLoadingOverlay;
-    if (!overlay) return;
-    self.czfLoadingOverlay = nil;
-    [UIView animateWithDuration:0.25 animations:^{
-        overlay.alpha = 0;
-    } completion:^(BOOL finished) {
-        [overlay removeFromSuperview];
-    }];
 }
 
 - (void)updateOriginalFrame {
