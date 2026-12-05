@@ -1346,6 +1346,12 @@ private struct LCSourcesRootView: View, Equatable {
     // 没开，但失败反馈仍走自己独立的 alert 叶子，不与批量汇总
     // 的 errorMessage 共用槽位；成功不留文本。
     @State private var czfAddSourceError: String?
+    // 第一百六十版：源页不再呈现「安卓系统」整段（用户
+    // 2026-12-05 17:12 亲令「安卓系统去掉了，留源就行了」）。
+    // 只关呈现：下方列表里 CZFTwoYiSection 的构建入口由本
+    // 开关关掉；下载/安装/删除/更新检查等底层逻辑与数据
+    // 一字不动，改回 true 即整段恢复。
+    private let czfTwoYiSectionPresented = false
     // TwoYi 安卓系统（3.8.628，按需下载，不编进包）：
     // 安装状态派生（见 Shared.swift 的 CZFTwoYi），不另存 key。
     @State private var czfTwoYiDownloading = false
@@ -1552,7 +1558,9 @@ private struct LCSourcesRootView: View, Equatable {
                         // 3.8.724（F-3）：搜索零结果时隐藏——搜不到 App
                         // 时卡片占位又无意义；搜清后重现，onAppear 再跑
                         // 更新检查（30 分钟节流在内，不丢不重复查）。
-                        if !(isFiltering && totalFilteredAppCount == 0) {
+                        // 第一百六十版：整段呈现由 czfTwoYiSectionPresented
+                        // 关掉（见上方开关注释），本 if 与内部构建原样保留。
+                        if czfTwoYiSectionPresented && !(isFiltering && totalFilteredAppCount == 0) {
                             CZFTwoYiSection(
                                 installed: czfTwoYiApp != nil,
                                 isDownloading: czfTwoYiDownloading,
