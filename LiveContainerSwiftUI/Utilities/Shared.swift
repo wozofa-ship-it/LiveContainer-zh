@@ -336,32 +336,6 @@ extension Color {
     }
 }
 
-struct ImageDocument: FileDocument {
-    var data: Data
-    
-    static var readableContentTypes: [UTType] {
-        [UTType.image] // Specify that the document supports image files
-    }
-    
-    // Initialize with data
-    init(uiImage: UIImage) {
-        self.data = uiImage.pngData()!
-    }
-    
-    // Function to read the data from the file
-    init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        self.data = data
-    }
-    
-    // Write data to the file
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        return FileWrapper(regularFileWithContents: data)
-    }
-}
-
 
 struct SiteAssociationDetailItem : Codable {
     var appID: String?
@@ -396,20 +370,6 @@ struct SiteAssociation : Codable {
     var applinks: AppLinks?
 }
 
-
-struct JITStreamerEBLaunchAppResponse : Codable {
-    let ok: Bool
-    let launching: Bool
-    let position: Int?
-    let error: String?
-}
-
-struct JITStreamerEBStatusResponse : Codable {
-    let ok: Bool
-    let done: Bool
-    let position: Int?
-    let error: String?
-}
 
 struct JITStreamerEBMountResponse : Codable {
     let ok: Bool

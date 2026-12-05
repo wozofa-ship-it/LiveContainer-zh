@@ -185,15 +185,6 @@ struct ShareApp: Identifiable, Hashable {
     }
 }
 
-struct ShareLaunchItem: Identifiable, Hashable {
-    let app: ShareApp
-    let container: ShareContainer
-
-    var id: String {
-        "\(app.id)|\(container.id)"
-    }
-}
-
 struct ShareExtensionError: LocalizedError {
     let message: String
 

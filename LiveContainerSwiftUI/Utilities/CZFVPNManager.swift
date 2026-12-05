@@ -210,11 +210,6 @@ public final class CZFVPNManager {
         get { UserDefaults.standard.bool(forKey: "CZFVPNPrewarmSuppressedAfterPing") }
         set { UserDefaults.standard.set(newValue, forKey: "CZFVPNPrewarmSuppressedAfterPing") }
     }
-    // 设置页显示用：测速后预热是否被压着（开关开着也不预热时，
-    // 界面要把这个状态说出来，不能让用户以为预热坏了）。
-    public var isPrewarmSuppressedAfterPing: Bool {
-        UserDefaults.standard.bool(forKey: "CZFVPNPrewarmSuppressedAfterPing")
-    }
     // 3.8.282：核心上次开/关（重启恢复用）：start() 成功写
     // true，stop() 写 false；没写过（nil，从没动过开关）
     // 时按老行为（只预热，不强制恢复）。测速的停→启走同
@@ -1487,15 +1482,6 @@ public final class CZFVPNManager {
         // 清——停完切回前台又被预热起回来，和测速后翻盘是
         // 同一类毛病；想恢复预热，拨一次预热开关即可。
         if started { prewarmSuppressedAfterPing = false }
-        vpnCoreLock.unlock()
-    }
-
-    // 设置页亲手拨预热开关时调：只清掉测速后的预热抑制，
-    // 不记进 coreActionEpoch——拨开关本身不动核心状态，
-    // 不应让测速收尾因此跳过恢复。
-    public func notePrewarmSwitchToggled() {
-        vpnCoreLock.lock()
-        prewarmSuppressedAfterPing = false
         vpnCoreLock.unlock()
     }
 

@@ -5678,7 +5678,6 @@ struct LCDataManagementView : View {
             // 3.8.582（BKP-1）：备份时快照已过期的 App——报告单列明报。
             var staleSnapshotApps: [String] = []
             var versionMismatchApps: [String] = []
-            var missingFolders: [URL] = []
             // v216：无数据文件夹（与 noDataApps 文本并行）：结果
             // 弹窗里“在文件 App 里打开”按钮用它定位核对。
             var noDataFolders: [NoDataFolderEntry] = []

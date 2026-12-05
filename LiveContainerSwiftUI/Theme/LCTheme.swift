@@ -42,7 +42,6 @@ enum LCTheme {
         static let m: CGFloat = 14
         static let l: CGFloat = 16
         static let xl: CGFloat = 20
-        static let xxl: CGFloat = 24
     }
 
     // MARK: 圆角刻度
@@ -83,10 +82,6 @@ enum LCTheme {
     // MARK: 语义色（系统色集中别名，将来统一调整只改这里）
 
     enum ColorToken {
-        /// 卡片底（横幅卡 / 搜索快捷卡现行值）
-        static let cardBackground = Color(.secondarySystemBackground)
-        /// 分组页卡片底（设置 / 数据管理现行值）
-        static let groupedCardBackground = Color(.secondarySystemGroupedBackground)
         /// 卡片描边（第十一版新增）：半透明主色描边，让卡片
         /// 与页面底分层；深浅模式下都随 primary 自动适配。
         static let cardStroke = Color.primary.opacity(0.08)
