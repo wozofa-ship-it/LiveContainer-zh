@@ -1995,124 +1995,237 @@ private struct LCSourcesRootView: View, Equatable {
         }
     }
 
+    // 第一百五十八版：导航内容链从 czfSourcesBodyA 逐字抽出
+    // （只搬家不改逻辑），供两个系统版本各挂自己的 .toolbar。
+    @ViewBuilder
+    private var czfSourcesNavContent: some View {
+        czfSourcesContent
+        // 大标题改内联（3.8.420）：与 App 页同款，标题收进顶栏
+        // 一行，页面更紧凑，顶栏不留大片空白。
+        // 顶栏改实底（3.8.422，建议第 1 条）：与 App 页同款，
+        // 导航栏背景改不透明，内容往上滑不从玻璃顶栏/搜索栏
+        // 下面透出来，顶部干净。
+        .navigationTitle("lc.tabView.sources".loc)
+        .navigationBarTitleDisplayMode(.inline)
+        // 全屏壁纸（第一百零六版挂页面根、第一百零七版改挂
+        // 内容根）：106 版把 .background 挂在 NavigationView
+        // 本体（容器外）——真机上导航容器的不透明底把图整
+        // 幅盖死、整页纯白（用户 2026-12-01 17:20 实报）；
+        // 同构小 App 模拟器复现同症（挂容器外=纯白、挂内容
+        // 根=全幅透出顶栏/搜索/分段与屏底）。改挂导航内容
+        // 本体（czfSourcesContent，与标题/顶栏同层）：
+        // 图全幅整屏，沉到状态栏/顶栏/搜索/分段控件与悬浮
+        // 底栏之后，无纯色带、无硬边。第一百零九版：挂点不
+        // 变，顶栏由超薄材质改全透明（材质把头部纹理糊平、
+        // 真机成纯色带+分界，量测见 ViewExtensions）。源页
+        // 无开关门（原口径），压暗走 DimPercent 键 + 明暗
+        // 罩色（第一百零二版口径不变）。文件夹分段同页同
+        // 根，一并受益。
+        .background {
+            CZFPageWallpaperBackground(
+                image: czfBackgroundImage,
+                dimColor: czfSourceBackgroundDimColor,
+                dimOpacity: czfSourceBackgroundDimOpacity
+            )
+        }
+        // 顶栏透壁纸（3.8.453 立、第一百零九版改定）：之前实底
+        // czfSolidToolbarBackground，App 页 .toolbarBackground
+        // 没生效透出深色壁纸变黑、源页实底白，两页顶黑白不一。
+        // 3.8.453 改走 czfWallpaperToolbarBackground 超薄材质；
+        // 109 版实测材质把头部纹理糊成纯色带，改定顶栏背景全
+        // 透明、照片原样透出（根因与量测见 ViewExtensions 助
+        // 手注释）；两页一致，iOS 15 走默认半透明。
+        .czfWallpaperToolbarBackground()
+    }
+
+    // 第一百五十八版：iOS 26 以下（含 15–25）顶栏走原构造——
+    // 原 .toolbar 内容逐字搬入，一字不改。
+    @ToolbarContentBuilder
+    private var czfSourcesToolbarLegacy: some ToolbarContent {
+        // D-01（顶栏对称，观感审批件——本副本待用户看图点
+        // 头后才合入）：左右两组改同一构造。基线左组是三个
+        // 独立 ToolbarItem 靠 iOS 26 系统分组拼成一颗胶囊
+        // （图标中心距 ≈54.6pt，量测见冻结清单附录），右组
+        // 是一个 ToolbarItem 内嵌 HStack（中心距 ≈45.5pt），
+        // 两套机制两套节奏、并置不呼应（用户 14:43 亲指
+        // 「源这两个按键都连在一起了」）。统一后：两组各一
+        // 个 ToolbarItem、内嵌 HStack、spacing 同一常量
+        // CZFTopBarPill.spacing（取基线右组默认值 8，右组
+        // 渲染一字不变），图标钮同一种 Label 写法——两组
+        // 节奏由同一套常量决定，结构上对称。
+        // 条件钮两态口径：「全部更新（N）」是左组组内一员，
+        // 出现时按同一 spacing 插在刷新与批量之间、组宽随
+        // 文字宽增长；不出现时其余两钮的间距不变。右组批
+        // 量模式的「安装」文字钮同理（原本就在 HStack 内，
+        // 口径不变）。刷新中的 ProgressView 占刷新钮原位
+        // （与基线同位替换）。
+        ToolbarItem(placement: .topBarLeading) {
+            HStack(spacing: CZFTopBarPill.spacing) {
+                if viewModel.isRefreshingAll {
+                    ProgressView()
+                } else {
+                    Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
+                        Task { await czfRefreshAllManuallyAndSummarize() }
+                    }
+                }
+                // 有已装 App 能更新时才出现：点开先列清单
+                // （见 showUpdatableList 注释），不在这直接装
+                if !cachedUpdatableApps.isEmpty {
+                    Button("全部更新（\(cachedUpdatableApps.count)）") {
+                        showUpdatableList = true
+                    }
+                }
+                // 顶栏统一（3.8.419，建议第 2 条）：批量按钮
+                // 从 trailing 收到 leading，跟刷新并排。
+                Button(isBatchMode ? "lc.common.cancel".loc : "lc.sources.batchSelect".loc, systemImage: isBatchMode ? "xmark" : "checkmark.circle") {
+                    isBatchMode.toggle()
+                    if !isBatchMode {
+                        selectedIDs.removeAll()
+                    }
+                }
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            HStack(spacing: CZFTopBarPill.spacing) {
+                if isBatchMode {
+                    Button("lc.common.install".loc) {
+                        batchInstallSelected()
+                    }
+                    .disabled(selectedIDs.isEmpty)
+                }
+                // 网格设置挪到 trailing（3.8.421，建议第 2 条）：
+                // leading 原来三个图标（刷新/批量/网格设置）挤一个
+                // 宽 pill，太宽、中间“源”字没地方；网格设置挪到
+                // 右边“+”旁边，leading 只留刷新+批量，pill 变窄。
+                // U12：只打开设置 sheet，不强制切网格——模式由
+                // sheet 里的显示模式 Picker 决定。
+                Button {
+                    czfSourceGridSettingsShow = true
+                } label: {
+                    Label("网格设置", systemImage: "slider.horizontal.3")
+                }
+                // 3.8.722（F-1）：扫码添加源——“添加源”按钮旁加扫码
+                // 按钮，相机扫含源 JSON 链接的二维码，直接走现有
+                // handleAddSource 加源（扫到 IPA 直链走待装队列，
+                // 3.8.728 F-1）；扫码页在下面 sheet。
+                Button("扫码", systemImage: "qrcode.viewfinder") {
+                    czfShowQRScanner = true
+                }
+                Button("lc.sources.addSource".loc, systemImage: "plus") {
+                    isManagingSources = true
+                }
+            }
+        }
+    }
+
+    // 第一百五十八版（用户 2026-12-05 16:01 亲选「拆成两个
+    // 独立圆钮」）：iOS 26+ 左组拆分——刷新与批量各自一颗
+    // 44pt 玻璃圆（.glassEffect(.regular.interactive(),
+    // in: .circle)，与现胶囊同为系统液态玻璃；两圆间距
+    // 14pt → 圆心距 58.0pt（harness158 模拟器实测：圆
+    // 44×44、圆心距 58.0、标题居中、右组不动）。承载 item
+    // 关掉共享底（.sharedBackgroundVisibility(.hidden)），
+    // 否则系统会把相邻 item 并回一颗胶囊（842 基线实证）；
+    // ToolbarSpacer 分组在复刻里实测无效，故不用。
+    // 刷新中 ProgressView 在刷新圆内同位替换（条件/动作与
+    // 基线逐字一致，两分支各自带同一玻璃圆）。
+    // 「全部更新（N）」独立一个 ToolbarItem、走系统胶囊
+    // （842 原形态）；条件写进 item 内容里，空 item 不占位
+    // （App 页折叠钮同款），出现/消失不挪两圆位置。注意：
+    // 复刻量测下该状态顶栏总宽吃紧（左组末端 ≈278pt），
+    // 真机（NavigationView/iOS 26.0）待验。
+    @available(iOS 26.0, *)
+    @ToolbarContentBuilder
+    private var czfSourcesToolbar26: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            HStack(spacing: 14) {
+                if viewModel.isRefreshingAll {
+                    ProgressView()
+                        .frame(width: 44, height: 44)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                } else {
+                    Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
+                        Task { await czfRefreshAllManuallyAndSummarize() }
+                    }
+                    .frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                }
+                // 顶栏统一（3.8.419，建议第 2 条）：批量按钮
+                // 从 trailing 收到 leading，跟刷新并排。
+                Button(isBatchMode ? "lc.common.cancel".loc : "lc.sources.batchSelect".loc, systemImage: isBatchMode ? "xmark" : "checkmark.circle") {
+                    isBatchMode.toggle()
+                    if !isBatchMode {
+                        selectedIDs.removeAll()
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
+            }
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarLeading) {
+            // 有已装 App 能更新时才出现：点开先列清单
+            // （见 showUpdatableList 注释），不在这直接装
+            if !cachedUpdatableApps.isEmpty {
+                Button("全部更新（\(cachedUpdatableApps.count)）") {
+                    showUpdatableList = true
+                }
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            HStack(spacing: CZFTopBarPill.spacing) {
+                if isBatchMode {
+                    Button("lc.common.install".loc) {
+                        batchInstallSelected()
+                    }
+                    .disabled(selectedIDs.isEmpty)
+                }
+                // 网格设置挪到 trailing（3.8.421，建议第 2 条）：
+                // leading 原来三个图标（刷新/批量/网格设置）挤一个
+                // 宽 pill，太宽、中间“源”字没地方；网格设置挪到
+                // 右边“+”旁边，leading 只留刷新+批量，pill 变窄。
+                // U12：只打开设置 sheet，不强制切网格——模式由
+                // sheet 里的显示模式 Picker 决定。
+                Button {
+                    czfSourceGridSettingsShow = true
+                } label: {
+                    Label("网格设置", systemImage: "slider.horizontal.3")
+                }
+                // 3.8.722（F-1）：扫码添加源——“添加源”按钮旁加扫码
+                // 按钮，相机扫含源 JSON 链接的二维码，直接走现有
+                // handleAddSource 加源（扫到 IPA 直链走待装队列，
+                // 3.8.728 F-1）；扫码页在下面 sheet。
+                Button("扫码", systemImage: "qrcode.viewfinder") {
+                    czfShowQRScanner = true
+                }
+                Button("lc.sources.addSource".loc, systemImage: "plus") {
+                    isManagingSources = true
+                }
+            }
+        }
+    }
+
     // body 再拆分（3.8.424，423 构建仍红字）：与 App 页同款，
     // body 还是算不过来。抽 Group 不够，改两段拆：A=导航栏+
     // 弹层，body=A+搜索+事件回调。只拆不改逻辑。
     @ViewBuilder
     private var czfSourcesBodyA: some View {
         NavigationView {
-            czfSourcesContent
-            // 大标题改内联（3.8.420）：与 App 页同款，标题收进顶栏
-            // 一行，页面更紧凑，顶栏不留大片空白。
-            // 顶栏改实底（3.8.422，建议第 1 条）：与 App 页同款，
-            // 导航栏背景改不透明，内容往上滑不从玻璃顶栏/搜索栏
-            // 下面透出来，顶部干净。
-            .navigationTitle("lc.tabView.sources".loc)
-            .navigationBarTitleDisplayMode(.inline)
-            // 全屏壁纸（第一百零六版挂页面根、第一百零七版改挂
-            // 内容根）：106 版把 .background 挂在 NavigationView
-            // 本体（容器外）——真机上导航容器的不透明底把图整
-            // 幅盖死、整页纯白（用户 2026-12-01 17:20 实报）；
-            // 同构小 App 模拟器复现同症（挂容器外=纯白、挂内容
-            // 根=全幅透出顶栏/搜索/分段与屏底）。改挂导航内容
-            // 本体（czfSourcesContent，与标题/顶栏同层）：
-            // 图全幅整屏，沉到状态栏/顶栏/搜索/分段控件与悬浮
-            // 底栏之后，无纯色带、无硬边。第一百零九版：挂点不
-            // 变，顶栏由超薄材质改全透明（材质把头部纹理糊平、
-            // 真机成纯色带+分界，量测见 ViewExtensions）。源页
-            // 无开关门（原口径），压暗走 DimPercent 键 + 明暗
-            // 罩色（第一百零二版口径不变）。文件夹分段同页同
-            // 根，一并受益。
-            .background {
-                CZFPageWallpaperBackground(
-                    image: czfBackgroundImage,
-                    dimColor: czfSourceBackgroundDimColor,
-                    dimOpacity: czfSourceBackgroundDimOpacity
-                )
-            }
-            // 顶栏透壁纸（3.8.453 立、第一百零九版改定）：之前实底
-            // czfSolidToolbarBackground，App 页 .toolbarBackground
-            // 没生效透出深色壁纸变黑、源页实底白，两页顶黑白不一。
-            // 3.8.453 改走 czfWallpaperToolbarBackground 超薄材质；
-            // 109 版实测材质把头部纹理糊成纯色带，改定顶栏背景全
-            // 透明、照片原样透出（根因与量测见 ViewExtensions 助
-            // 手注释）；两页一致，iOS 15 走默认半透明。
-            .czfWallpaperToolbarBackground()
-            .toolbar {
-                // D-01（顶栏对称，观感审批件——本副本待用户看图点
-                // 头后才合入）：左右两组改同一构造。基线左组是三个
-                // 独立 ToolbarItem 靠 iOS 26 系统分组拼成一颗胶囊
-                // （图标中心距 ≈54.6pt，量测见冻结清单附录），右组
-                // 是一个 ToolbarItem 内嵌 HStack（中心距 ≈45.5pt），
-                // 两套机制两套节奏、并置不呼应（用户 14:43 亲指
-                // 「源这两个按键都连在一起了」）。统一后：两组各一
-                // 个 ToolbarItem、内嵌 HStack、spacing 同一常量
-                // CZFTopBarPill.spacing（取基线右组默认值 8，右组
-                // 渲染一字不变），图标钮同一种 Label 写法——两组
-                // 节奏由同一套常量决定，结构上对称。
-                // 条件钮两态口径：「全部更新（N）」是左组组内一员，
-                // 出现时按同一 spacing 插在刷新与批量之间、组宽随
-                // 文字宽增长；不出现时其余两钮的间距不变。右组批
-                // 量模式的「安装」文字钮同理（原本就在 HStack 内，
-                // 口径不变）。刷新中的 ProgressView 占刷新钮原位
-                // （与基线同位替换）。
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: CZFTopBarPill.spacing) {
-                        if viewModel.isRefreshingAll {
-                            ProgressView()
-                        } else {
-                            Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
-                                Task { await czfRefreshAllManuallyAndSummarize() }
-                            }
-                        }
-                        // 有已装 App 能更新时才出现：点开先列清单
-                        // （见 showUpdatableList 注释），不在这直接装
-                        if !cachedUpdatableApps.isEmpty {
-                            Button("全部更新（\(cachedUpdatableApps.count)）") {
-                                showUpdatableList = true
-                            }
-                        }
-                        // 顶栏统一（3.8.419，建议第 2 条）：批量按钮
-                        // 从 trailing 收到 leading，跟刷新并排。
-                        Button(isBatchMode ? "lc.common.cancel".loc : "lc.sources.batchSelect".loc, systemImage: isBatchMode ? "xmark" : "checkmark.circle") {
-                            isBatchMode.toggle()
-                            if !isBatchMode {
-                                selectedIDs.removeAll()
-                            }
-                        }
+            // 第一百五十八版：顶栏按系统版本分版（分支在
+            // ViewBuilder 层——ToolbarContentBuilder 层做版本
+            // 分支是 3.8.334 的红字根因，不重蹈）。iOS 26+ 左组
+            // 拆独立圆钮（czfSourcesToolbar26）；以下走原构造
+            // （czfSourcesToolbarLegacy，逐字基线）。
+            if #available(iOS 26.0, *) {
+                czfSourcesNavContent
+                    .toolbar {
+                        czfSourcesToolbar26
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: CZFTopBarPill.spacing) {
-                        if isBatchMode {
-                            Button("lc.common.install".loc) {
-                                batchInstallSelected()
-                            }
-                            .disabled(selectedIDs.isEmpty)
-                        }
-                        // 网格设置挪到 trailing（3.8.421，建议第 2 条）：
-                        // leading 原来三个图标（刷新/批量/网格设置）挤一个
-                        // 宽 pill，太宽、中间“源”字没地方；网格设置挪到
-                        // 右边“+”旁边，leading 只留刷新+批量，pill 变窄。
-                        // U12：只打开设置 sheet，不强制切网格——模式由
-                        // sheet 里的显示模式 Picker 决定。
-                        Button {
-                            czfSourceGridSettingsShow = true
-                        } label: {
-                            Label("网格设置", systemImage: "slider.horizontal.3")
-                        }
-                        // 3.8.722（F-1）：扫码添加源——“添加源”按钮旁加扫码
-                        // 按钮，相机扫含源 JSON 链接的二维码，直接走现有
-                        // handleAddSource 加源（扫到 IPA 直链走待装队列，
-                        // 3.8.728 F-1）；扫码页在下面 sheet。
-                        Button("扫码", systemImage: "qrcode.viewfinder") {
-                            czfShowQRScanner = true
-                        }
-                        Button("lc.sources.addSource".loc, systemImage: "plus") {
-                            isManagingSources = true
-                        }
+            } else {
+                czfSourcesNavContent
+                    .toolbar {
+                        czfSourcesToolbarLegacy
                     }
-                }
             }
         }
         // 全屏壁纸的挂点在上方导航内容本体上（第一百零七版，
