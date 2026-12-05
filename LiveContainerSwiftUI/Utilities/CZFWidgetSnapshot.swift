@@ -3,6 +3,7 @@
 //
 //  3.8.722（F-3）：桌面小组件的数据源——主 App 侧把置顶 App 的
 //  快照写进 App Group 共享容器，小组件只读快照渲染。
+//  v164：快照口径改为已安装 App 全量（现行顺序），见 sync 头注。
 //  为什么不能小组件自己扫盘：客 App 的包在主 App 沙盒
 //  Documents/Applications（或共享区 LiveContainer/Applications），
 //  小组件进程读不到主 App 沙盒；只有 App Group 共享容器两边都
@@ -15,7 +16,9 @@
 import UIKit
 import WidgetKit
 
-/// 小组件快照：置顶 App 列表 + 图标小图，写在 App Group 共享容器里。
+/// 小组件快照：App 列表 + 图标小图，写在 App Group 共享容器里。
+/// v164 起列表口径＝已安装 App 全量（现行顺序、隐藏的除外），
+/// 见 sync(apps:) 头注；3.8.722 初版只写置顶项。
 enum CZFWidgetSnapshot {
     /// 快照文件名（App Group 根目录下）。
     static let fileName = "CZFWidgetPinnedApps.json"
@@ -39,23 +42,36 @@ enum CZFWidgetSnapshot {
         LCSharedUtils.appGroupPath()
     }
 
-    /// 全量同步：按当前置顶键 + 传入的模型表重建快照与图标。
-    /// 固定键里 "src:" 开头的是源固定项（无已装实例、无法启动），
-    /// 小组件只显示已装 App，跳过。模型表里查不到的残留键跳过，
-    /// 不删固定数据（CZFPinnedAppsStore 同款：残留键留着无害）。
-    /// 无置顶项时写空数组（小组件显示空态），旧图标一并清掉。
-    /// 写完调 WidgetCenter 刷新时间线，小组件当场更新，不用等
-    /// 下次系统轮询。
+    /// 全量同步：按传入的模型表重建快照与图标。
+    /// v164（用户 2026-12-05 亲令「桌面小组件显示已安装 App」，
+    /// 19:31 追加定序）：列表口径由「只写置顶项」改为「已安装
+    /// App 全量」，且**单趟按模型表现行顺序写、不重排**——小
+    /// 组件按规格取快照前 N 个（小 9 / 中 21 / 大 42），取到的
+    /// 就是已装列表最前面的 N 个，不新增任何排序逻辑（置顶机制
+    /// 与 App 内入口原样保留，只是不再决定组件顺序）。同一实例
+    /// （固定键相同）只写一次。隐藏 App 不进小组件（别把藏起来
+    /// 的 App 在桌面上显形），但被用户亲手置顶的隐藏 App 照旧
+    /// 包含——置顶是明示动作，与初版口径一致（这是过滤、不是
+    /// 排序）。无已装 App 时写空数组（小组件显示空态），旧图标
+    /// 一并清掉。写完调 WidgetCenter 刷新时间线，小组件当场
+    /// 更新，不用等下次系统轮询。
     static func sync(apps: [LCAppModel]) {
         guard let groupURL = appGroupURL() else { return }
-        let pinnedKeys = LCUtils.appGroupUserDefault.stringArray(forKey: "CZFPinnedPanelApps") ?? []
+        let pinnedKeySet = Set(LCUtils.appGroupUserDefault.stringArray(forKey: "CZFPinnedPanelApps") ?? [])
+        var ordered: [LCAppModel] = []
+        var seenKeys = Set<String>()
+        for app in apps {
+            let key = CZFPinnedAppsStore.pinKey(for: app)
+            guard seenKeys.insert(key).inserted else { continue }
+            // 隐藏 App 不上桌面小组件，被亲手置顶的除外。
+            if app.appInfo.isHidden && !pinnedKeySet.contains(key) { continue }
+            ordered.append(app)
+        }
         var entries: [Entry] = []
         var liveIconNames = Set<String>()
-        for key in pinnedKeys {
-            // 源固定项（"src:包名"）没有已装实例，跳过。
-            guard !key.hasPrefix("src:") else { continue }
-            guard let app = apps.first(where: { CZFPinnedAppsStore.pinKey(for: $0) == key }),
-                  let relativeBundlePath = app.appInfo.relativeBundlePath else { continue }
+        for app in ordered {
+            let key = CZFPinnedAppsStore.pinKey(for: app)
+            guard let relativeBundlePath = app.appInfo.relativeBundlePath else { continue }
             let displayName = app.appInfo.displayName() ?? app.appInfo.bundleIdentifier() ?? key
             // 深链的容器参数：当前选中容器优先，取不到退到 dataUUID
             //（容器文件夹名就是 dataUUID，见 CZFAppGridView 复制深链）。
@@ -77,7 +93,7 @@ enum CZFWidgetSnapshot {
         if let data = try? JSONEncoder().encode(entries) {
             try? data.write(to: url, options: .atomic)
         }
-        // 清掉不再置顶的残留图标（只删本目录下 .png，且不在本轮 live 集里）。
+        // 清掉不在本轮列表里的残留图标（只删本目录下 .png，且不在本轮 live 集里）。
         let iconsDir = groupURL.appendingPathComponent(iconsDirName, isDirectory: true)
         if let leftovers = try? FileManager.default.contentsOfDirectory(at: iconsDir, includingPropertiesForKeys: nil) {
             for file in leftovers where file.pathExtension.lowercased() == "png" && !liveIconNames.contains(file.lastPathComponent) {

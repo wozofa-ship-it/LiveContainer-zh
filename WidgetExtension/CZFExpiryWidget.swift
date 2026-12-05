@@ -10,6 +10,11 @@
 //  小组件 target 不依赖主 App target）。
 //  label 分支是 CZFSignatureExpiry.label(forDaysLeft:) 的复制
 //  （主 App target 内，扩展读不到；置顶 widget :17-19 同款模式）。
+//
+//  v164：入口视图 body 根挂 containerBackground(for: .widget)
+//  （与置顶件同款）——iOS 17+ 适配、背景 Color.clear 透明，
+//  缺了它系统只显示 "Please adopt containerBackground API"
+//  占位。
 
 import SwiftUI
 import WidgetKit
@@ -76,6 +81,20 @@ struct CZFExpiryWidgetView: View {
     }
 
     var body: some View {
+        // containerBackground 挂入口视图 body 根（与置顶件同款，
+        // 苹果模板位置），背景 Color.clear 透明。
+        if #available(iOS 17.0, *) {
+            czfContent
+                .containerBackground(for: .widget) {
+                    Color.clear
+                }
+        } else {
+            czfContent
+        }
+    }
+
+    @ViewBuilder
+    private var czfContent: some View {
         if entry.items.isEmpty {
             // 无到期信息时显示空态文案，不 crash（置顶 widget :156-161 同款）。
             Text("暂无快到期签名")

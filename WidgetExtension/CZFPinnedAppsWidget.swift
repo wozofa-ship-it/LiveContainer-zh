@@ -12,6 +12,19 @@
 //  同款桥接，扩展进程里 team 拿不到的兜底都在里面）。
 //  快照 Entry 与 CZFWidgetSnapshot.Entry 同款 Codable（两边各一份，
 //  小组件 target 不依赖主 App target）。
+//
+//  v164（用户 2026-12-05 亲令）：①修显示——本文件与
+//  CZFExpiryWidget 的入口视图 body 根挂
+//  containerBackground(for: .widget)：iOS 17 起小组件不适配
+//  这个 API，系统只显示 "Please adopt containerBackground API"
+//  占位、真内容不渲染（用户真机添加组件页实证）。②显示已安装
+//  App——快照口径已由主 App 侧 CZFWidgetSnapshot.sync 改为已装
+//  全量（现行顺序、隐藏的除外）；本视图按定版规格排网格：
+//  小 3×3＝9、中 7×3＝21、大 7×6＝42，纯图标格。③背景透明——
+//  containerBackground 背景用 Color.clear，透出桌面壁纸
+//  （用户参考图：整块无底色、图标直接排在壁纸上）。透明限制
+//  写明：主屏幕普通模式下成立；画廊预览、待机、着色等场景
+//  系统仍可能自垫底色，那是系统行为。
 
 import SwiftUI
 import WidgetKit
@@ -96,107 +109,77 @@ struct CZFPinnedAppsWidgetView: View {
     var entry: CZFWidgetTimelineEntry
     @Environment(\.widgetFamily) var family
 
-    // 小号 4 个、中号 8 个、大号 12 个：再多排不下；超量在网格
-    // 末尾补一块“+N” tile（B-3），不再静默截掉。
-    private var visibleApps: [CZFWidgetApp] {
-        Array(entry.apps.prefix(family == .systemSmall ? 4 : family == .systemLarge ? 12 : 8))
-    }
-
-    /// 超出 visibleApps 的个数；>0 时网格末尾补“+N” tile。
-    private var czfOverflowCount: Int {
-        max(0, entry.apps.count - visibleApps.count)
-    }
-
-    /// 小尺寸放不下第 5 块 tile：有超量时只排 3 个 App，末尾
-    /// 一块留给“+N”，仍是 2×2 不溢出；中/大号 tile 数不变。
-    private var czfGridApps: [CZFWidgetApp] {
-        if family == .systemSmall, czfOverflowCount > 0 {
-            return Array(visibleApps.prefix(3))
+    // v164 定版规格（用户 2026-12-05 19:31–19:32 亲定）：小号
+    // 3 列×3 行＝9 个、中号 7 列×3 行＝21 个、大号 7 列×6 行＝42 个
+    // （大号与中号同宽同密度、高度约两倍）。取快照前 N 个——快照
+    // 顺序就是主 App 已装列表的现行顺序（CZFWidgetSnapshot.sync
+    // 单趟不重排）；不足 N 个有几个显示几个、空位不补假图；超过
+    // N 个只显示前 N 个（格数已由规格定死，不再放旧版「+N」折叠
+    // 块）。格面只放图标：参照用户给的启动器组件形态（纯图标
+    // 网格），且 7 列/3×3 带名字物理上排不下；名字进无障碍标签，
+    // 点按仍经各自深链启动。
+    private var czfColumns: Int { family == .systemSmall ? 3 : 7 }
+    private var czfRows: Int {
+        switch family {
+        case .systemSmall, .systemMedium: return 3
+        default: return 6
         }
-        return visibleApps
+    }
+    private var czfCap: Int { czfColumns * czfRows }
+    private var czfIconSize: CGFloat { family == .systemSmall ? 36 : 34 }
+
+    private var czfGridApps: [CZFWidgetApp] {
+        Array(entry.apps.prefix(czfCap))
     }
 
     var body: some View {
+        // containerBackground 挂在入口视图 body 的根上（苹果模板
+        // 位置，harness164 探针实证系统确实提取并应用这个背景：
+        // 探针色能改掉组件底色）。背景 Color.clear＝透明。
+        if #available(iOS 17.0, *) {
+            czfContent
+                .containerBackground(for: .widget) {
+                    Color.clear
+                }
+        } else {
+            czfContent
+        }
+    }
+
+    @ViewBuilder
+    private var czfContent: some View {
         if entry.apps.isEmpty {
-            Text("在 LiveContainer 内固定 App 后，这里显示一键启动")
+            Text("在 LiveContainer 内安装 App 后，这里显示一键启动")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding()
-        } else if family == .systemSmall {
-            czfSmallGrid
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 12)], spacing: 12) {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: czfColumns),
+                spacing: 12
+            ) {
                 ForEach(czfGridApps) { app in
-                    czfAppTile(app, iconSize: 56)
-                }
-                if czfOverflowCount > 0 {
-                    czfOverflowTile(size: 56)
+                    czfAppTile(app)
                 }
             }
-            .padding()
+            .padding(6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    /// 小尺寸 2×2 紧凑格（F-2）：图标 40 + 名字一行，padding 8、
-    /// 间距 8——两行约 138pt，小组件 155pt 内不溢出。
+    /// 一个 App 的 tile：纯图标 + 深链（无深链时只展示），
+    /// 名字作无障碍标签。
     @ViewBuilder
-    private var czfSmallGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-            ForEach(czfGridApps) { app in
-                czfAppTile(app, iconSize: 40)
-            }
-            if czfOverflowCount > 0 {
-                czfOverflowTile(size: 40)
-            }
-        }
-        .padding(8)
-    }
-
-    /// 一个 App 的 tile（中/大/小号共用，只差图标尺寸）。
-    @ViewBuilder
-    private func czfAppTile(_ app: CZFWidgetApp, iconSize: CGFloat) -> some View {
+    private func czfAppTile(_ app: CZFWidgetApp) -> some View {
         if let url = app.launchURL {
             Link(destination: url) {
-                VStack(spacing: 4) {
-                    czfIcon(for: app, size: iconSize)
-                    Text(app.entry.displayName)
-                        .font(.caption2)
-                        .lineLimit(1)
-                }
+                czfIcon(for: app, size: czfIconSize)
             }
+            .accessibilityLabel(app.entry.displayName)
         } else {
-            VStack(spacing: 4) {
-                czfIcon(for: app, size: iconSize)
-                Text(app.entry.displayName)
-                    .font(.caption2)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    /// “+N” tile（B-3）：点开 Live App 页——走现成
-    /// livecontainer-launch?bundle-name=ui（只打开界面、
-    /// 不启动 App，App 页 handleURL 的约定），不新造深链；
-    /// 路由：LCTabView.dispatchURL 切 .apps。
-    @ViewBuilder
-    private func czfOverflowTile(size: CGFloat) -> some View {
-        if let url = URL(string: "livecontainer://livecontainer-launch?bundle-name=ui") {
-            Link(destination: url) {
-                VStack(spacing: 4) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 13)
-                            .fill(Color.secondary.opacity(0.25))
-                        Text("+\(czfOverflowCount)")
-                            .font(.title3.bold())
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(width: size, height: size)
-                    Text("更多")
-                        .font(.caption2)
-                        .lineLimit(1)
-                }
-            }
+            czfIcon(for: app, size: czfIconSize)
+                .accessibilityLabel(app.entry.displayName)
         }
     }
 
@@ -231,7 +214,7 @@ struct CZFPinnedAppsWidget: Widget {
             CZFPinnedAppsWidgetView(entry: entry)
         }
         .configurationDisplayName("固定 App")
-        .description("一点即在 LiveContainer 内启动固定的 App")
+        .description("一点即在 LiveContainer 内启动已安装的 App")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
