@@ -794,19 +794,44 @@ struct CZFInlineIpaFolderSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // 3.8.854（文件夹页 UI 优化三件之三，用户 2026-12-05
+        // 17:55 看整页图亲批）：外层栈距 12→16——开关行→搜索
+        // 框间距统一为 16（与页顶距同值，harness-folderopt
+        // 量测口径）；统计行并入标题下副行后头部 3 行收成
+        // 2 行，收紧省出的高度正好并入这 4pt，搜索框与首行
+        // 图标的纵向位置与改前锁同（头部总跨不变）。
+        VStack(alignment: .leading, spacing: 16) {
             // 3.8.712：表头分两行——单行 7 项理想宽约 540pt > 440pt
             // 屏宽，SwiftUI 压最低优先级的可换行 Text，Toggle label
             // “只看有新版”被压成一字宽竖条、排序 Menu 也折两行。
             // 两行各加 fixedSize + lineLimit(1)，再宽也不竖排。
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                // 3.8.854（件二）：标题行改顶对齐——文件夹图标
+                // 顶垫 3 与标题文字对齐；标题下挂统计副行
+                // （栈距 4，原开关行下方的独立统计行撤掉）；
+                // 右侧排序/多选各顶垫 2 与标题文字行对齐
+                // （harness-folderopt 量测：两钮 midY 相对标
+                // 题文字 Δ≈-0.3，全宽收进内容区不探屏边）。
+                HStack(alignment: .top) {
                     Image(systemName: "folder")
                         .foregroundStyle(.secondary)
-                    Text("本地 IPA 文件夹")
-                        .font(.headline)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.top, 3)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("本地 IPA 文件夹")
+                            .font(.headline)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        if folderURL != nil {
+                            // 3.8.720（F-3）的总量文案搬家：由
+                            // 开关行下方的独立行改挂标题下副行，
+                            // 文案与数值口径（czfFolderSummary-
+                            // Text 实时统计）一字未动。
+                            Text(czfFolderSummaryText)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                     Spacer()
                     if folderURL != nil {
                         // 3.8.649（F3）：排序切换——Picker 放 Menu 里
@@ -825,6 +850,9 @@ struct CZFInlineIpaFolderSection: View {
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
+                        // 3.8.854（件二）：与标题文字行对齐（顶垫 2，
+                        // 与下面多选钮同值，harness-folderopt 口径）。
+                        .padding(.top, 2)
                         // 3.8.662（F2）：多选开关——点开后格子点按改为
                         // 勾选（App 页菜单“多选”同款语义）；关掉即清选中。
                         Button(czfBatchMode ? "完成" : "多选") {
@@ -834,6 +862,9 @@ struct CZFInlineIpaFolderSection: View {
                         .font(.footnote)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
+                        // 3.8.854（件二）：顶垫 2 与标题文字行对齐
+                        // （与上面排序 Menu 同值）。
+                        .padding(.top, 2)
                     }
                 }
                 if folderURL != nil {
@@ -895,11 +926,8 @@ struct CZFInlineIpaFolderSection: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
-                    // 3.8.720（F-3）：文件夹总量行——n 个包 · 共 X 大小。
-                    Text(czfFolderSummaryText)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    // 3.8.854（件二）：原在此处的独立统计行已撤，
+                    // 搬到标题下副行（见标题行处注释）。
                 }
             }
             if let url = folderURL {
@@ -1230,7 +1258,14 @@ struct CZFInlineIpaFolderGrid: View {
                         }
                     }
                     .padding(8)
-                    .background(Color(UIColor.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                    // 3.8.854（件一）：白实心底（secondarySystem-
+                    // Background）改与源页搜索胶囊同一份玻璃定义
+                    // czfGlassTrackBackground（超薄材质＋蓝灰染色、
+                    // 圆角 10 同值）；占位字/放大镜/清除钮/内边距
+                    // 与框高一字未动，搜索过滤机制不碰（harness-
+                    // folderopt 同壁纸采样：改后框内色与分段轨道
+                    // Δ≤(5,4,0)，残差为壁纸竖向渐变）。
+                    .czfGlassTrackBackground()
                     if czfDisplayedItems.isEmpty {
                         // 3.8.672（F-3）：筛空文案——筛选开着且搜索本身
                         // 有结果时，是“只看有新版”筛掉的，用 App 页
