@@ -278,19 +278,30 @@ extension View {
     }
 }
 
-// 源页分段控件（本版，用户 2026-12-05 点单）：代系统
-// Picker(.segmented)——系统选中段是实心白块、与整页玻璃风
-// 不一致。改自绘：玻璃轨道（与搜索胶囊同一配方、圆角 10、
-// 高 36 与胶囊对齐成一套）+ 选中段半透玻璃高亮（圆角 8、
-// 随选择滑动）。绑定与切换语义与原 Picker 一字不变（仍是
-// czfSourcesTab 的 0/1）。
+// 源页分段控件（第一百五十三版立自绘玻璃分段、第一百六
+// 十二版改拆独立胶囊）：代系统 Picker(.segmented)——系统
+// 选中段是实心白块、与整页玻璃风不一致（153 版缘由）。162
+// 版用户 2026-12-05 17:56 圈图亲点：整条轨道仍嫌「连在一
+// 起」，令把胶囊样式分开——改两颗独立胶囊并排：每段自带
+// 一份轨道同款玻璃底（czfGlassTrackBackground 单一来源、
+// 圆角 10、高 36 与搜索胶囊对齐成一套），中间留 12pt 空
+// 隙（与第一百五十九版左组两圆的边距同级：真机实测圆径
+// 43.3、圆心距约 56、边距约 12.7）；选中胶囊在玻璃底上
+// 再叠现白丸同款高亮（thumbColor＋同值阴影、圆角随胶囊
+// 改 10），未选中只剩玻璃底。切换动画改两颗各自高亮淡
+// 入淡出（原 matchedGeometry 白丸滑动随整条轨道一并退
+// 役）——胶囊帧不随选中态变，切换零位移。绑定与切换语
+// 义与原 Picker 一字不变（仍是 czfSourcesTab 的 0/1），
+// 切换副作用（源页 onChange 清词等）在调用点、不在本件。
+// 与第一百五十八版工具栏 .glassEffect 自创路的区别：本
+// 件是页面内容区自绘控件，背景全是 153–161 版已在真机
+// 兑现的材质＋染色层叠，不碰工具栏玻璃修饰。
 struct CZFGlassSegmentedControl: View {
     @Binding var selection: Int
     let titles: [String]
-    @Namespace private var thumbNamespace
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 12) {
             ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) { selection = index }
@@ -299,25 +310,21 @@ struct CZFGlassSegmentedControl: View {
                         .font(.subheadline.weight(selection == index ? .semibold : .regular))
                         .foregroundStyle(selection == index ? Color.primary : Color.secondary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 32)
+                        .frame(height: 36)
                         .background {
                             if selection == index {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(CZFGlassStyle.thumbColor)
                                     .shadow(color: Color.black.opacity(0.12), radius: 2, x: 0, y: 1)
-                                    .matchedGeometryEffect(id: "czfGlassSegmentThumb", in: thumbNamespace)
                             }
                         }
-                        .contentShape(Rectangle())
+                        .czfGlassTrackBackground()
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(2)
         .frame(height: 36)
-        // 轨道背景与搜索胶囊共用同一份定义（单一来源，第一
-        // 百五十五版收敛，见 CZFGlassStyle 处注释）。
-        .czfGlassTrackBackground()
         .accessibilityLabel("显示")
     }
 }
