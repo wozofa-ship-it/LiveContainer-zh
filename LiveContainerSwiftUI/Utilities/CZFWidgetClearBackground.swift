@@ -3,14 +3,21 @@
 //
 //  v166（用户 2026-12-05 亲定）：桌面小组件「透明」变体
 //  （CZFPinnedAppsClearWidget）的壁纸裁图存储与几何。
-//  原理（裁图法）：iOS 不给小组件真透明、也不给壁纸；让
-//  用户截一张空桌面截图，本文件按「组件尺寸 × 组件在桌面
-//  上的位置」把截图中对应矩形裁出来存进 App Group，透明
-//  变体组件以裁片为 containerBackground——裁片与身后真实
-//  壁纸像素对齐时，组件看起来不存在。已知缺陷（换壁纸即
-//  失效、位置必须钉死、视角缩放/动态壁纸会偏、深浅色壁纸
-//  不同要各裁一张）已写进设置页说明，不藏着。
+//  原理（裁图法）：iOS 不给小组件真透明、也不给壁纸；本
+//  文件按「组件尺寸 × 组件在桌面上的位置」把满屏壁纸图
+//  中对应矩形裁出来存进 App Group，透明变体组件以裁片
+//  为 containerBackground——裁片与身后真实壁纸像素对齐
+//  时，组件看起来不存在。已知缺陷（换壁纸即失效、位置
+//  必须钉死、视角缩放/动态壁纸会偏、深浅色壁纸不同要
+//  各裁一张）已写进设置页说明，不藏着。
 //  裁片只存本机 App Group，不外传、不进备份快照。
+//
+//  v168：满屏图的来源加一条主路——用户直接选正在用的
+//  壁纸原图，本文件按系统放壁纸的规则（居中、等比填满
+//  屏幕、超出裁掉）把原图还原成满屏图（fullScreenImage），
+//  再走与截图完全相同的裁存管线；产物格式、文件名与组
+//  件读取端一律不变。空桌面截图保留为备用路（壁纸经过
+//  系统二次处理时截图更准）。
 //
 //  文件名约定（与 WidgetExtension/CZFPinnedAppsWidget.swift
 //  读取端逐字一致，两边各一份、改名须同步）：
@@ -122,6 +129,37 @@ enum CZFWidgetClearBackground {
         return UIImage(cgImage: cropped, scale: screenshot.scale, orientation: .up)
     }
 
+    /// 把壁纸原图按系统放壁纸的规则还原成满屏图：等比
+    /// 放大到填满屏幕（取宽/高两向比例的大者）、居中、
+    /// 超出部分裁掉，输出像素＝屏幕点数 × 本机 scale
+    /// （即原生像素）。draw(in:) 按图的方向角渲染，与用
+    /// 户在相册里看到的朝向一致。系统实际显示还叠加视
+    /// 角缩放/视差（设置页已提示关掉视角缩放）；静态居
+    /// 中填满是各裁图工具通行口径，harness168 以坐标编
+    /// 码测试图对照解析真值实测（位置误差与色差见该版
+    /// 提交说明）。
+    static func fullScreenImage(fromWallpaper original: UIImage, screenPoints: CGSize) -> UIImage? {
+        let iw = original.size.width
+        let ih = original.size.height
+        guard iw > 0, ih > 0, screenPoints.width > 0, screenPoints.height > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = UIScreen.main.scale
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: screenPoints, format: format)
+        return renderer.image { _ in
+            // 原图若有透明区，系统壁纸是压在黑底上显示的。
+            UIColor.black.setFill()
+            UIRectFill(CGRect(origin: .zero, size: screenPoints))
+            let s = max(screenPoints.width / iw, screenPoints.height / ih)
+            let dw = iw * s
+            let dh = ih * s
+            original.draw(in: CGRect(
+                x: (screenPoints.width - dw) / 2,
+                y: (screenPoints.height - dh) / 2,
+                width: dw, height: dh))
+        }
+    }
+
     /// 截图长宽比与本机屏幕对得上才像本机全屏截图（容差 3%）。
     static func looksLikeFullScreenshot(_ image: UIImage, screenPoints: CGSize) -> Bool {
         guard let cg = image.cgImage, cg.height > 0, screenPoints.height > 0 else { return false }
@@ -148,6 +186,14 @@ enum CZFWidgetClearBackground {
         }
         WidgetCenter.shared.reloadTimelines(ofKind: clearWidgetKind)
         return true
+    }
+
+    /// 选壁纸原图路：先还原满屏图，再走与截图完全相同
+    /// 的裁存管线（同几何、同文件名、同刷时间线）。
+    @discardableResult
+    static func saveCropFromWallpaper(original: UIImage, familyKey: String, startRow: Int, side: Int, dark: Bool, screenPoints: CGSize) -> Bool {
+        guard let full = fullScreenImage(fromWallpaper: original, screenPoints: screenPoints) else { return false }
+        return saveCrop(screenshot: full, familyKey: familyKey, startRow: startRow, side: side, dark: dark, screenPoints: screenPoints)
     }
 
     /// 已存的裁片（设置页预览用）。
