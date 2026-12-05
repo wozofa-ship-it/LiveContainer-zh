@@ -1377,15 +1377,15 @@ private struct LCSourcesRootView: View, Equatable {
     @ViewBuilder
     private var czfSourcesContent: some View {
         VStack(spacing: 0) {
-            Picker("显示", selection: $czfSourcesTab) {
-                Text("源").tag(0)
-                Text("文件夹").tag(1)
-            }
-            .pickerStyle(.segmented)
+            // 本版（UI 合并版）：系统分段换自绘玻璃分段（系统选
+            // 中段是实心白块、与整页玻璃风不一致，用户
+            // 2026-12-05 点单）；绑定/分支/边距一字不变，控件
+            // 本体见 ViewExtensions 的 CZFGlassSegmentedControl。
+            CZFGlassSegmentedControl(selection: $czfSourcesTab, titles: ["源", "文件夹"])
             .padding(.horizontal)
             .padding(.top, 8)
             // 3.8.501（L22）：分段下方补 8pt 白，与上方搜索框到分段
-            // 的 8pt（同款 .padding(.top, 8)）一样大；白在 Picker
+            // 的 8pt（同款 .padding(.top, 8)）一样大；白在分段控件
             // 外（页面底色），不在壁纸 ScrollView 里——放 ScrollView
             // 顶 padding 的话是壁纸不是白。文件夹分支同款受益。
             .padding(.bottom, 8)

@@ -104,7 +104,12 @@ struct CZFPullSearchField: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 36)
-            .background(Color(.systemBackground).opacity(0.78),
+            // 本版（UI 合并版）：白块改玻璃——撤 0.78 实白，改与
+            // 多任务标题栏同一套配方（超薄材质 + 动态白染色
+            // 0.35/0.18，CZFGlassStyle），透出壁纸、与页面其他
+            // 玻璃条同色。染色层在前、材质在后（.background 链
+            // 先挂的在上层），与标题栏「模糊层上盖染色」同构。
+            .background(CZFGlassStyle.tintColor,
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .background(.ultraThinMaterial,
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -122,6 +127,18 @@ struct CZFPullSearchField: View {
     }
 }
 
+// 本版（UI 合并版，用户 2026-12-05 12:56/12:57 两次点单）：
+// ① 呈现改占位——原 overlay 浮层露出时直接压住内容（源页首
+// 个源标题「安卓系统」整行被盖、右侧状态字同被盖；App 页首
+// 行图标被盖上半截，真机截图实证），改走 safeAreaInset：胶
+// 囊进布局流、内容整体下推，零遮挡；显隐信号仍走同一
+// onScrollGeometryChange 口径（harness153 实测：占位前后静
+// 止态 topDelta 恒 0，判定阈值不受 insets 变化干扰）。
+// ② 胶囊底边到首行内容的间距：占位区底 padding 6→12pt，
+// 加上内容自身原有顶距（源页栈距 16 / App 页栈距 12），露
+// 出态总间距源页 28pt / App 页 24pt（改前为负值：源 −26 /
+// App −30，即压住的深度；harness153 帧探针实测）。
+// ③ 胶囊底色改玻璃（见 CZFPullSearchField 内注释）。
 @available(iOS 18.0, *)
 struct CZFPullRevealSearchModifier: ViewModifier {
     @Binding var text: String
@@ -130,7 +147,7 @@ struct CZFPullRevealSearchModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .top) {
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if shown || !text.isEmpty {
                     CZFPullSearchField(text: $text, editing: $editing) {
                         text = ""
@@ -138,7 +155,7 @@ struct CZFPullRevealSearchModifier: ViewModifier {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -165,6 +182,71 @@ struct CZFPullRevealSearchModifier: ViewModifier {
         } else if topDelta < -52, shown, text.isEmpty, !editing {
             withAnimation(.easeInOut(duration: 0.22)) { shown = false }
         }
+    }
+}
+
+// 玻璃配方（本版立，与多任务标题栏 3.8.789 同口径）：超薄材
+// 质打底 + 动态白染色（浅 0.35 / 深 0.18）。搜索胶囊与源页
+// 分段轨道共用 tintColor；分段选中块用 thumbColor（半透白
+// 高亮，非实心白）。UIColor 动态提供者随外观自动切换，与标
+// 题栏 ObjC 侧的 colorWithDynamicProvider 同值。
+enum CZFGlassStyle {
+    static var tintColor: Color {
+        Color(uiColor: UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(white: 1.0, alpha: 0.18)
+                : UIColor(white: 1.0, alpha: 0.35)
+        })
+    }
+    static var thumbColor: Color {
+        Color(uiColor: UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(white: 1.0, alpha: 0.35)
+                : UIColor(white: 1.0, alpha: 0.60)
+        })
+    }
+}
+
+// 源页分段控件（本版，用户 2026-12-05 点单）：代系统
+// Picker(.segmented)——系统选中段是实心白块、与整页玻璃风
+// 不一致。改自绘：玻璃轨道（与搜索胶囊同一配方、圆角 10、
+// 高 36 与胶囊对齐成一套）+ 选中段半透玻璃高亮（圆角 8、
+// 随选择滑动）。绑定与切换语义与原 Picker 一字不变（仍是
+// czfSourcesTab 的 0/1）。
+struct CZFGlassSegmentedControl: View {
+    @Binding var selection: Int
+    let titles: [String]
+    @Namespace private var thumbNamespace
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { selection = index }
+                } label: {
+                    Text(title)
+                        .font(.subheadline.weight(selection == index ? .semibold : .regular))
+                        .foregroundStyle(selection == index ? Color.primary : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background {
+                            if selection == index {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(CZFGlassStyle.thumbColor)
+                                    .shadow(color: Color.black.opacity(0.12), radius: 2, x: 0, y: 1)
+                                    .matchedGeometryEffect(id: "czfGlassSegmentThumb", in: thumbNamespace)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .frame(height: 36)
+        .background(CZFGlassStyle.tintColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityLabel("显示")
     }
 }
 

@@ -52,11 +52,22 @@ static const char kCZFAppearanceDrivenKey;
 // 3.8.587（BLACKLAUNCH-1）：启动加载遮罩——客场景渲染出第一帧之前窗口是黑底（systemBackground），看着像死了；遮罩盖住黑底、居中转圈，内容一到就撤。
 @property(nonatomic) UIView *czfLoadingOverlay;
 @property(nonatomic) BOOL czfHideLoadingOnNextSettingsUpdate;
-// 3.8.789：标题栏上方玻璃条（拉满到顶时盖住状态栏区的那一截），
-// 与标题栏同材质同染色；高度由 czfStripHeightConstraint 管，
-// 只在「最大化 + 顶部栏 + 栏可见」时为安全区顶距，其余恒 0/隐藏。
-@property(nonatomic) UIVisualEffectView *czfGlassStrip;
+// 3.8.789：标题栏上方那一截（拉满到顶时盖住状态栏区），高度
+// 由 czfStripHeightConstraint 管，只在「最大化 + 顶部栏 + 栏
+// 可见」时为安全区顶距，其余恒 0/隐藏。
+// 本版（UI 合并版）：这一截改透明占位——玻璃改由它与标题栏
+// 共用的一块背景（czfSharedBarBackground）渲染：两区同一视
+// 图、不存在两套合成路径对不齐的色差（见 setupDecoratedView
+// 处注释）。
+@property(nonatomic) UIView *czfStripSpacer;
 @property(nonatomic) NSLayoutConstraint *czfStripHeightConstraint;
+// 条+栏共用玻璃背景：超薄材质 + 与原标题栏相同的动态白染色
+// （浅 0.35 / 深 0.18）。约束钉条顶↔栏底（底部栏模式改钉栏
+// 顶↔栏底，切换在 updateVerticalConstraints），显隐与透明度
+// 与标题栏同步。
+@property(nonatomic) UIVisualEffectView *czfSharedBarBackground;
+@property(nonatomic) NSLayoutConstraint *czfBgTopToStripConstraint;
+@property(nonatomic) NSLayoutConstraint *czfBgTopToBarConstraint;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -338,20 +349,23 @@ static const char kCZFAppearanceDrivenKey;
     UINavigationBar *navigationBar = [[UINavigationBar alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width, navBarHeight)];
     navigationBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     // 标题栏玻璃半透明（3.8.789，用户 2026-12-01 点单「实白丑」）：
-    // 与 App 页搜索框玻璃同路（3.8.787）——透明底 + 系统超薄材质
-    // 模糊 + 白染色（浅 0.35 / 深 0.18，随外观动态），透出窗口
-    // 背后的宿主壁纸。取代 3.8.279 的不透明同色（那是治「三条白
-    // 不在一个色上」的缝，用户现在明确要玻璃、不要实色）。
-    // 透光的前提：窗口根视图背景改透明（见下），内容区的实色
-    // 兜底挪到内容容器上（见下），内容区观感不变。
+    // 透明底 + 系统超薄材质模糊 + 白染色（浅 0.35 / 深 0.18，随
+    // 外观动态），透出窗口背后的宿主壁纸。透光的前提：窗口根
+    // 视图背景改透明（见下），内容区观感不变。
+    // 本版（UI 合并版）：玻璃不再由栏的 appearance 渲染——
+    // 用户 2026-12-05 真机截图量得状态条 rgb(196,215,232) 与
+    // 标题栏 rgb(202,220,236) 不是一个色：条（UIVisualEffectView
+    // +染色子层）与栏（appearance 合成）是两套渲染路径，
+    // 3.8.792 在模拟器里调染色对到 Δ≤(4,2,0)，真机（iOS 26.0）
+    // 仍差 Δ(6,5,4)。改法：条与栏共用一块玻璃背景
+    // （czfSharedBarBackground，超薄材质 + 与原栏相同的
+    // 0.35/0.18 染色，见下方构造），栏 appearance 只留全透
+    // 明、栏本体只管标题与按钮。同一视图不存在路径差：同构
+    // 实测（harness153）纯色底上条/栏采样 Δ≤(1,0,1)；渐变底
+    // 上残差仅为两区背后壁纸本身的明暗差，非渲染差。
     UINavigationBarAppearance *czfBarAppearance = [[UINavigationBarAppearance alloc] init];
     [czfBarAppearance configureWithTransparentBackground];
-    czfBarAppearance.backgroundEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
-    czfBarAppearance.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traitCollection) {
-        return traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithWhite:1.0 alpha:0.18]
-            : [UIColor colorWithWhite:1.0 alpha:0.35];
-    }];
+    czfBarAppearance.backgroundColor = UIColor.clearColor;
     navigationBar.standardAppearance = czfBarAppearance;
     navigationBar.scrollEdgeAppearance = czfBarAppearance;
     navigationBar.translucent = YES;
@@ -367,32 +381,47 @@ static const char kCZFAppearanceDrivenKey;
 
     self.navigationBar = navigationBar;
     self.navigationItem = navigationBar.items.firstObject;
-    // 3.8.789：玻璃条排在标题栏之前（栈内第一段）。为什么不用
+    // 3.8.789：条排在标题栏之前（栈内第一段）。为什么不用
     // 「把标题栏加高」：同构实测——独立 UINavigationBar（非导航
     // 控制器托管）不按自身安全区布局内容，栏加高到 106 后标题
     // 与按钮仍贴在栏顶（y≈4），正撞状态栏/灵动岛。故栏保持 44、
-    // 内容落点一字不动，上面另加一截同材质玻璃条盖住状态栏区：
-    // 超薄材质模糊 + 与栏相同的动态白染色，视觉上是同一块玻璃。
-    // 纯装饰：不接手势（userInteractionEnabled=NO）。
-    UIVisualEffectView *czfStrip = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
-    UIView *czfStripTint = [[UIView alloc] initWithFrame:czfStrip.bounds];
-    czfStripTint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    // 3.8.792：浅色下条染色比栏略浓（0.40 对栏的 0.35）——栏的
-    // backgroundColor 合成强度比「模糊层上盖一层染色」略大，同
-    // 构实测同 alpha 时条比栏暗约 Δ(5,3,1)、0.40 时条与栏上/
-    // 中/下三点 Δ≤(4,2,0)；深色实测 0.18 已对齐（Δ≤(4,1,4)，
-    // 0.22 反而过亮），深色不动。
-    czfStripTint.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traitCollection) {
-        return traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithWhite:1.0 alpha:0.18]
-            : [UIColor colorWithWhite:1.0 alpha:0.40];
-    }];
-    [czfStrip.contentView addSubview:czfStripTint];
+    // 内容落点一字不动，上面另加一截盖住状态栏区。
+    // 本版（UI 合并版）：这一截改透明占位，只管高度与次序；玻
+    // 璃由条+栏共用的背景（czfSharedBarBackground）一块渲染
+    // （缘由见上方 appearance 处注释；3.8.792 给条单调染色
+    // 0.40 的旧构造随之退役）。共用背景以普通子视图身份沉到
+    // 栈底（不进 arranged 名单），约束钉条顶↔栏底；底部栏模
+    // 式下条在顶、栏在底，改钉栏顶↔栏底（切换在
+    // updateVerticalConstraints 里跟 bottomWindowBar 走）。
+    // 纯占位：不接手势（userInteractionEnabled=NO）。
+    UIView *czfStrip = [[UIView alloc] init];
+    czfStrip.backgroundColor = UIColor.clearColor;
     czfStrip.userInteractionEnabled = NO;
     czfStrip.hidden = YES;
-    self.czfGlassStrip = czfStrip;
+    self.czfStripSpacer = czfStrip;
     self.czfStripHeightConstraint = [czfStrip.heightAnchor constraintEqualToConstant:0];
     self.czfStripHeightConstraint.active = YES;
+    UIVisualEffectView *czfBarBg = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    UIView *czfBarBgTint = [[UIView alloc] initWithFrame:czfBarBg.bounds];
+    czfBarBgTint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    czfBarBgTint.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull traitCollection) {
+        return traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithWhite:1.0 alpha:0.18]
+            : [UIColor colorWithWhite:1.0 alpha:0.35];
+    }];
+    [czfBarBg.contentView addSubview:czfBarBgTint];
+    czfBarBg.userInteractionEnabled = NO;
+    czfBarBg.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view insertSubview:czfBarBg atIndex:0];
+    self.czfSharedBarBackground = czfBarBg;
+    self.czfBgTopToStripConstraint = [czfBarBg.topAnchor constraintEqualToAnchor:czfStrip.topAnchor];
+    self.czfBgTopToBarConstraint = [czfBarBg.topAnchor constraintEqualToAnchor:navigationBar.topAnchor];
+    [NSLayoutConstraint activateConstraints:@[
+        [czfBarBg.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [czfBarBg.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [czfBarBg.bottomAnchor constraintEqualToAnchor:navigationBar.bottomAnchor],
+        self.czfBgTopToStripConstraint,
+    ]];
     [self.view addArrangedSubview:czfStrip];
     if (!self.navigationBar.superview) {
         [self.view addArrangedSubview:self.navigationBar];
@@ -1141,7 +1170,7 @@ static const char kCZFAppearanceDrivenKey;
         }
         // 3.8.789：客场景高 = 窗口高 − 顶部铬合金（玻璃条 + 标题
         // 栏）；玻璃条高 0 时与原公式一字不差。
-        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - (self.navigationBar.frame.size.height + self.czfGlassStrip.frame.size.height)/self.scaleRatio);
+        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - (self.navigationBar.frame.size.height + self.czfStripSpacer.frame.size.height)/self.scaleRatio);
         
         if(UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
             settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
@@ -1205,12 +1234,12 @@ static const char kCZFAppearanceDrivenKey;
         } else {
             self.navigationItem.rightBarButtonItems = self.navigationItem.leftBarButtonItems;
             self.navigationItem.leftBarButtonItems = nil;
-            // 3.8.789：玻璃条恒在最顶、标题栏紧随其后——切回顶部
+            // 3.8.789：条恒在最顶、标题栏紧随其后——切回顶部
             // 栏时把两者的次序一并归位（条是后加的分段，只移栏
             // 会让条落到栏下面）。
-            if (self.czfGlassStrip) {
-                [self.view removeArrangedSubview:self.czfGlassStrip];
-                [self.view insertArrangedSubview:self.czfGlassStrip atIndex:0];
+            if (self.czfStripSpacer) {
+                [self.view removeArrangedSubview:self.czfStripSpacer];
+                [self.view insertArrangedSubview:self.czfStripSpacer atIndex:0];
                 [self.view removeArrangedSubview:self.navigationBar];
                 [self.view insertArrangedSubview:self.navigationBar atIndex:1];
             } else {
@@ -1350,7 +1379,16 @@ static const char kCZFAppearanceDrivenKey;
         // 0：栏在底部，贴顶与它无关，原样。
         CGFloat stripHeight = (!hideWindowBar && self.isMaximized && !bottomWindowBar) ? self.view.window.safeAreaInsets.top : 0;
         self.czfStripHeightConstraint.constant = stripHeight;
-        self.czfGlassStrip.hidden = stripHeight <= 0;
+        self.czfStripSpacer.hidden = stripHeight <= 0;
+        // 本版（UI 合并版）：共用玻璃背景的钉法与显隐跟栏走——
+        // 顶部栏模式钉条顶↔栏底（条高 0 时即栏本体一截），底部
+        // 栏模式改钉栏顶↔栏底；藏栏时背景同步藏。重排 arranged
+        // 后层级可能翻转，顺手把背景沉回栈底。
+        self.czfBgTopToStripConstraint.active = !bottomWindowBar;
+        self.czfBgTopToBarConstraint.active = bottomWindowBar;
+        self.czfSharedBarBackground.alpha = hideWindowBar ? 0 : 1;
+        self.czfSharedBarBackground.hidden = hideWindowBar;
+        [self.view sendSubviewToBack:self.czfSharedBarBackground];
         CGFloat navBarHeight = hideWindowBar ? 0 : 44 + stripHeight;
         // 3.8.799（第一百二十五版）：标题栏自身的高度约束只给
         // 栏本体（44），不再给「条+栏」总高。原先栏帧高 =
