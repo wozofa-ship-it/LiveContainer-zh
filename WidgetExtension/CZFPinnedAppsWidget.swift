@@ -40,9 +40,40 @@
 //  侧残留旧口径（详 LiveContainerSwiftUIApp 启动期 sync 注），
 //  渲染侧改按用户 20:39 参照图的密度口径自适应排布（图标
 //  大、间隙小而匀、填满组件，见 czfGridMetrics 注）。
+//
+//  v166（用户 2026-12-05 20:31–20:32 亲定模式）：画廊材质
+//  变体——同一网格组件在添加画廊里出三种背景材质页，左右
+//  滑动选、加哪个用哪个（换材质删掉重加）：
+//  ①系统默认（kind CZFPinnedAppsWidget，即 v165 本体，老用
+//  户已添加的组件不受影响）；②液态玻璃（kind
+//  CZFPinnedAppsGlassWidget，containerBackground 走材质底）；
+//  ③透明（kind CZFPinnedAppsClearWidget，壁纸裁图法：用户在
+//  主 App「设置 › 界面 › 小组件透明背景」传空桌面截图并选好
+//  尺寸/位置，主 App 按机型几何裁出对应图存进 App Group，
+//  本变体以该图为 containerBackground；没配好时组件内显示
+//  一行引导文案，不白屏、不出系统占位字）。
+//  三变体共用同一 CZFWidgetProvider 与同一网格视图（材质只
+//  是视图的一个参数 + 背景构造不同），快照与深链口径不变。
+//  裁片文件名约定（与主 App 侧 CZFWidgetClearBackground 逐
+//  字一致，两边各一份、改名须同步）：
+//  CZFWidgetClearBG-{small|medium|large}-{light|dark}.png，
+//  放在 App Group 根目录；当前外观取不到对应图时退另一外观
+//  的图（用户只传了一张时两外观共用）。
 
 import SwiftUI
 import WidgetKit
+
+/// 小组件背景材质（v166 画廊变体）。三变体共用 provider 与
+/// 网格视图，差异只在 containerBackground 的构造与透明变体
+/// 未配置时的引导态。
+enum CZFWidgetMaterial {
+    /// 系统默认：现状（Color.clear，系统卡由系统合成）。
+    case system
+    /// 液态玻璃：材质底（磨砂半透，透出程度以系统合成为准）。
+    case glass
+    /// 透明（裁图）：以 App Group 里的壁纸裁片为背景。
+    case clear
+}
 
 /// 快照里的一个置顶 App（字段与主 App 侧 CZFWidgetSnapshot.Entry 一一对应）。
 struct CZFWidgetPinnedEntry: Codable {
@@ -122,7 +153,10 @@ struct CZFWidgetProvider: TimelineProvider {
 
 struct CZFPinnedAppsWidgetView: View {
     var entry: CZFWidgetTimelineEntry
+    /// v166：材质变体（默认 .system 与 v165 行为逐字一致）。
+    var material: CZFWidgetMaterial = .system
     @Environment(\.widgetFamily) var family
+    @Environment(\.colorScheme) var colorScheme
 
     // v164 定版规格（用户 2026-12-05 19:31–19:32 亲定）：小号
     // 3 列×3 行＝9 个、中号 7 列×3 行＝21 个、大号 7 列×6 行＝42 个
@@ -179,20 +213,96 @@ struct CZFPinnedAppsWidgetView: View {
     var body: some View {
         // containerBackground 挂在入口视图 body 的根上（苹果模板
         // 位置，harness164 探针实证系统确实提取并应用这个背景：
-        // 探针色能改掉组件底色）。背景 Color.clear＝透明。
+        // 探针色能改掉组件底色）。背景构造按材质分（v166）。
         if #available(iOS 17.0, *) {
             czfContent
                 .containerBackground(for: .widget) {
-                    Color.clear
+                    czfBackground
                 }
         } else {
+            // iOS 15/16 无 containerBackground：三变体都退系统
+            // 默认底（材质/裁片在低系统上不呈现，网格照常）。
             czfContent
         }
     }
 
+    /// v166 背景构造：系统默认＝Color.clear（v165 现状）；
+    /// 液态玻璃＝材质填充（快照合成时呈磨砂半透）；透明＝
+    /// App Group 裁片图拉满整帧（裁片即按本组件帧裁的，宽高
+    /// 比与帧一致、直接 resizable 拉伸即像素对位）；透明变体
+    /// 没配到裁片时退 Color.clear（系统卡托住引导文案）。
+    @ViewBuilder
+    private var czfBackground: some View {
+        switch material {
+        case .system:
+            Color.clear
+        case .glass:
+            Rectangle()
+                .fill(.ultraThinMaterial)
+        case .clear:
+            if let image = czfClearImage {
+                Image(uiImage: image)
+                    .resizable()
+            } else {
+                Color.clear
+            }
+        }
+    }
+
+    /// 透明变体的裁片（按本组件尺寸 + 当前外观从 App Group
+    /// 读；当前外观没图退另一外观——用户只传一张时共用）。
+    /// 文件名约定见文件头 v166 注。
+    private var czfClearImage: UIImage? {
+        guard material == .clear,
+              let groupURL = LCSharedUtils.appGroupPath() else { return nil }
+        let fam: String
+        switch family {
+        case .systemSmall: fam = "small"
+        case .systemMedium: fam = "medium"
+        default: fam = "large"
+        }
+        let first = colorScheme == .dark ? "dark" : "light"
+        let second = colorScheme == .dark ? "light" : "dark"
+        for mode in [first, second] {
+            let url = groupURL.appendingPathComponent("CZFWidgetClearBG-\(fam)-\(mode).png")
+            if let raw = UIImage(contentsOfFile: url.path), let cg = raw.cgImage {
+                // 裁片点尺寸必须与画布同量级：裁片按像素存、
+                // contentsOfFile 读回 scale≈1，点尺寸是画布
+                // 的数倍时系统合成背景快照失败、组件永久停
+                // 在占位（harness166 实测：点宽 6.4 倍画布必
+                // 挂、3 倍正常）。按 family 名义宽把 scale 归
+                // 一，使点宽≈画布宽，任何来源的裁片都安全。
+                let targetW: CGFloat = fam == "small" ? 176 : 378
+                let scale = max(raw.scale, CGFloat(cg.width) / targetW)
+                return UIImage(cgImage: cg, scale: scale, orientation: .up)
+            }
+        }
+        return nil
+    }
+
     @ViewBuilder
     private var czfContent: some View {
-        if entry.apps.isEmpty {
+        if material == .clear && czfClearImage == nil {
+            // 透明变体未配置（没裁片）：一行引导，不白屏、
+            // 不出系统占位字。网格/空态都让位给引导——背景都
+            // 还没成立，先把用户领去配置页。
+            VStack(spacing: 6) {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                Text("透明背景还没设置")
+                    .font(.footnote.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text("到 LiveContainer「设置 › 界面 › 小组件透明背景」传一张空桌面截图，这里就会变透明")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(10)
+        } else if entry.apps.isEmpty {
             Text("在 LiveContainer 内安装 App 后，这里显示一键启动")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -280,27 +390,75 @@ struct CZFPinnedAppsWidgetView: View {
     }
 }
 
-struct CZFPinnedAppsWidget: Widget {
-    let kind: String = "CZFPinnedAppsWidget"
+/// v166：画廊材质变体配置构造（三变体共用一份）。选型
+/// 说明：用独立 kind 而不是单 kind + 配置意图——画廊按
+/// kind 天然分页，用户在添加时滑动选材质正是亲定模式
+/// （参照 App「一页一种材质、换材质重新添加」）；配置意图
+/// 的选项藏在「编辑小组件」里，与该模式不符。Widget 协议
+/// 要求无参 init()，故三个变体各是一个无参结构体（即
+/// kind 声明本身）；配置构造、网格渲染
+/// （CZFPinnedAppsWidgetView）与快照（CZFWidgetProvider）
+/// 全部共用一份，差异只在 material 参数。
+private func czfPinnedAppsConfiguration(
+    kind: String,
+    material: CZFWidgetMaterial,
+    displayName: String,
+    summary: String
+) -> some WidgetConfiguration {
+    // v165 试错记录：本想显式加 containerBackgroundRemovable(true)
+    // （iOS 17+），两条路都走不通——if #available 分支写法被
+    // 编译器拒（some WidgetConfiguration 两分支类型不一致，
+    // harness165 实测报错）；无条件写法要 iOS 17+，本扩展
+    // 部署目标 15.0，升目标会让 iOS 15/16 直接没组件，不取。
+    // 且按苹果文档《Displaying the right widget background》，
+    // 背景经 containerBackground 定义后默认即可被系统移除，
+    // containerBackgroundRemovable(false) 才是禁止移除——
+    // 显式 true 语义上是空操作。故维持单链：本组件在待机、
+    // iPad 锁屏、iOS 26 透明/着色外观等场景下背景可被摘除
+    // 的资格已由 containerBackground 本身成立，不缺这行。
+    StaticConfiguration(kind: kind, provider: CZFWidgetProvider()) { entry in
+        CZFPinnedAppsWidgetView(entry: entry, material: material)
+    }
+    .configurationDisplayName(displayName)
+    .description(summary)
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+}
 
+/// 系统默认变体：kind 与结构体名都与 v165 逐字一致
+/// （CZFPinnedAppsWidget），老用户已添加的组件原地升级、
+/// 不丢配置。
+struct CZFPinnedAppsWidget: Widget {
     var body: some WidgetConfiguration {
-        // v165 试错记录：本想显式加 containerBackgroundRemovable(true)
-        // （iOS 17+），两条路都走不通——if #available 分支写法被
-        // 编译器拒（some WidgetConfiguration 两分支类型不一致，
-        // harness165 实测报错）；无条件写法要 iOS 17+，本扩展
-        // 部署目标 15.0，升目标会让 iOS 15/16 直接没组件，不取。
-        // 且按苹果文档《Displaying the right widget background》，
-        // 背景经 containerBackground 定义后默认即可被系统移除，
-        // containerBackgroundRemovable(false) 才是禁止移除——
-        // 显式 true 语义上是空操作。故维持单链：本组件在待机、
-        // iPad 锁屏、iOS 26 透明/着色外观等场景下背景可被摘除
-        // 的资格已由 containerBackground 本身成立，不缺这行。
-        StaticConfiguration(kind: kind, provider: CZFWidgetProvider()) { entry in
-            CZFPinnedAppsWidgetView(entry: entry)
-        }
-        .configurationDisplayName("固定 App")
-        .description("一点即在 LiveContainer 内启动已安装的 App")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        czfPinnedAppsConfiguration(
+            kind: "CZFPinnedAppsWidget",
+            material: .system,
+            displayName: "固定 App",
+            summary: "一点即在 LiveContainer 内启动已安装的 App")
+    }
+}
+
+/// 液态玻璃变体（v166 新增）：背景走 ultraThinMaterial
+/// 毛玻璃（调研路线 E）。
+struct CZFPinnedAppsGlassWidget: Widget {
+    var body: some WidgetConfiguration {
+        czfPinnedAppsConfiguration(
+            kind: "CZFPinnedAppsGlassWidget",
+            material: .glass,
+            displayName: "固定 App · 液态玻璃",
+            summary: "液态玻璃背景 · 一点即在 LiveContainer 内启动已安装的 App")
+    }
+}
+
+/// 透明变体（v166 新增）：背景走 App Group 里的壁纸裁图
+/// （见 CZFWidgetClearBackground）；未配置时组件内显示
+/// 引导文案，不白屏。
+struct CZFPinnedAppsClearWidget: Widget {
+    var body: some WidgetConfiguration {
+        czfPinnedAppsConfiguration(
+            kind: "CZFPinnedAppsClearWidget",
+            material: .clear,
+            displayName: "固定 App · 透明",
+            summary: "透明背景（先在设置里传空桌面截图）· 一点即在 LiveContainer 内启动已安装的 App")
     }
 }
 
@@ -308,6 +466,8 @@ struct CZFPinnedAppsWidget: Widget {
 struct CZFPinnedAppsWidgetBundle: WidgetBundle {
     var body: some Widget {
         CZFPinnedAppsWidget()
+        CZFPinnedAppsGlassWidget()
+        CZFPinnedAppsClearWidget()
         // 3.8.732（F-3）：第二种小组件——签名快到期，kind 与置顶的不同。
         CZFExpiryWidget()
     }

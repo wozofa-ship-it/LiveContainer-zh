@@ -793,6 +793,17 @@ struct LCSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            // v166：外观组末尾追加「小组件透明背景」入口
+            // （CZFWidgetClearBackgroundView：透明变体组件
+            // 的裁图设置）。只追加，不动现有各行。
+            NavigationLink {
+                CZFWidgetClearBackgroundView()
+            } label: {
+                HStack {
+                    LCSettingsIcon(systemName: "photo.on.rectangle.angled", color: .teal)
+                    Text("小组件透明背景")
+                }
+            }
         } header: {
             Text("lc.settings.interface".loc)
         }

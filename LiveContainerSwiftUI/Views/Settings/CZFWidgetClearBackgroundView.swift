@@ -1,0 +1,287 @@
+//  CZFWidgetClearBackgroundView.swift
+//  LiveContainerSwiftUI
+//
+//  v166：「固定 App · 透明」小组件的背景配置页（设置 ›
+//  界面进入）。流程：传一张空桌面截图（浅色必传、深色
+//  可选）→ 选组件尺寸与它在桌面上的位置 → 保存，主 App
+//  按机型几何裁出对应区域存进 App Group（见
+//  CZFWidgetClearBackground），透明变体组件拿裁片当背景。
+//  裁图法的先天缺陷（换壁纸失效、位置钉死、视角缩放会偏）
+//  在说明区如实写明，不藏着。
+
+import SwiftUI
+import PhotosUI
+import UIKit
+
+struct CZFWidgetClearBackgroundView: View {
+    /// 选图目标（浅色/深色两张截图各走一次选择器）。
+    private enum PickerTarget: Int, Identifiable {
+        case light, dark
+        var id: Int { rawValue }
+    }
+
+    @State private var lightImage: UIImage?
+    @State private var darkImage: UIImage?
+    @State private var familyKey = "small"
+    @State private var startRow = 1
+    @State private var side = 0
+    @State private var pickerTarget: PickerTarget?
+    @State private var note: String?
+    @State private var noteIsError = false
+    /// 保存/清除后递增，强制重读已存裁片预览。
+    @State private var storeStamp = 0
+
+    private var screenPoints: CGSize { UIScreen.main.bounds.size }
+
+    private var maxRow: Int {
+        CZFWidgetClearBackground.maxStartRow(screen: screenPoints, familyKey: familyKey)
+    }
+
+    var body: some View {
+        List {
+            introSection
+            screenshotSection
+            positionSection
+            saveSection
+            storedSection
+        }
+        .navigationTitle("小组件透明背景")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $pickerTarget) { target in
+            CZFWidgetPhotoPicker { image in
+                if target == .light {
+                    lightImage = image ?? lightImage
+                } else {
+                    darkImage = image ?? darkImage
+                }
+            }
+        }
+        .onChange(of: familyKey) { _ in
+            if startRow > maxRow { startRow = maxRow }
+        }
+    }
+
+    // MARK: - 说明
+
+    private var introSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("「固定 App · 透明」组件没有系统给的真透明背景，它靠一张裁好的壁纸图冒充透明：你传一张空桌面截图，选好组件摆的位置，这里把那个位置的壁纸裁出来给它当背景，对齐了就像不存在。")
+                Text("步骤：① 在桌面滑到一页空白页（或长按拖出空白页）截一张图；② 回这里传图、选尺寸和位置；③ 桌面添加「固定 App · 透明」，把它摆到你选的位置。")
+                Text("注意：换壁纸、挪组件位置都会对不上，要回来重裁；截图前请关掉壁纸「视角缩放」，不然会偏；主屏图标如果是「大图标」模式，位置会对不齐。深色模式壁纸不同的话，再传一张深色模式下截的图。")
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        } header: {
+            Text("怎么用")
+        }
+    }
+
+    // MARK: - 截图
+
+    @ViewBuilder
+    private func shotRow(title: String, image: UIImage?, target: PickerTarget, required: Bool) -> some View {
+        HStack(spacing: 12) {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 40, height: 72)
+                    .clipped()
+                    .cornerRadius(6)
+            } else {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.secondary.opacity(0.15))
+                    .frame(width: 40, height: 72)
+                    .overlay {
+                        Image(systemName: "photo")
+                            .foregroundStyle(.secondary)
+                    }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(image == nil ? (required ? "还没传" : "可不传（深色模式先用浅色图）") : "已选，点右侧可换一张")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("选择") { pickerTarget = target }
+                .buttonStyle(.bordered)
+        }
+    }
+
+    private var screenshotSection: some View {
+        Section {
+            shotRow(title: "浅色截图", image: lightImage, target: .light, required: true)
+            shotRow(title: "深色截图", image: darkImage, target: .dark, required: false)
+        } header: {
+            Text("空桌面截图")
+        }
+    }
+
+    // MARK: - 位置
+
+    private var positionSection: some View {
+        Section {
+            Picker("组件尺寸", selection: $familyKey) {
+                Text("小").tag("small")
+                Text("中").tag("medium")
+                Text("大").tag("large")
+            }
+            .pickerStyle(.segmented)
+            Picker("起始行", selection: $startRow) {
+                ForEach(1...maxRow, id: \.self) { row in
+                    Text("第 \(row) 行").tag(row)
+                }
+            }
+            if familyKey == "small" {
+                Picker("左右", selection: $side) {
+                    Text("左").tag(0)
+                    Text("右").tag(1)
+                }
+                .pickerStyle(.segmented)
+            }
+            Text("起始行＝组件顶边对齐的图标行：组件摆在桌面第几行开始，就选第几行。每个尺寸只存一个位置；同尺寸摆两个透明组件，只有这个位置上的对得齐。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("组件位置")
+        }
+    }
+
+    // MARK: - 保存
+
+    private var saveSection: some View {
+        Section {
+            Button {
+                save()
+            } label: {
+                HStack {
+                    Spacer()
+                    Text("裁好并保存")
+                        .bold()
+                    Spacer()
+                }
+            }
+            .disabled(lightImage == nil)
+            if let note {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(noteIsError ? .red : .secondary)
+            }
+        }
+    }
+
+    private func save() {
+        guard let light = lightImage else { return }
+        guard CZFWidgetClearBackground.looksLikeFullScreenshot(light, screenPoints: screenPoints) else {
+            note = "浅色这张不像本机全屏截图（长宽比对不上），换一张桌面截图试试。"
+            noteIsError = true
+            return
+        }
+        let okLight = CZFWidgetClearBackground.saveCrop(
+            screenshot: light, familyKey: familyKey, startRow: startRow,
+            side: side, dark: false, screenPoints: screenPoints)
+        var okDark = true
+        if let dark = darkImage {
+            if CZFWidgetClearBackground.looksLikeFullScreenshot(dark, screenPoints: screenPoints) {
+                okDark = CZFWidgetClearBackground.saveCrop(
+                    screenshot: dark, familyKey: familyKey, startRow: startRow,
+                    side: side, dark: true, screenPoints: screenPoints)
+            } else {
+                okDark = false
+            }
+        } else {
+            // 只传浅色：清掉旧深色裁片，让深色模式回退到新浅色片。
+            CZFWidgetClearBackground.removeDarkCrop(familyKey: familyKey)
+        }
+        storeStamp += 1
+        if okLight && okDark {
+            note = "已保存。去桌面把「固定 App · 透明」摆到刚选的位置上看效果；已经摆好的会自动刷新。"
+            noteIsError = false
+        } else if okLight {
+            note = "浅色已保存；深色那张没存上（不像全屏截图或裁图失败），深色模式先用浅色片。"
+            noteIsError = true
+        } else {
+            note = "保存失败，再试一次。"
+            noteIsError = true
+        }
+    }
+
+    // MARK: - 已存裁片
+
+    private var storedSection: some View {
+        Section {
+            let famName = familyKey == "small" ? "小" : (familyKey == "large" ? "大" : "中")
+            if let light = CZFWidgetClearBackground.storedCrop(familyKey: familyKey, dark: false) {
+                HStack(spacing: 12) {
+                    Image(uiImage: light)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(height: 54)
+                        .cornerRadius(6)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(famName)号 · 浅色裁片已存")
+                        if CZFWidgetClearBackground.storedCrop(familyKey: familyKey, dark: true) != nil {
+                            Text("深色裁片也已存")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                }
+                .id(storeStamp)
+                Button("清除本尺寸裁片", role: .destructive) {
+                    CZFWidgetClearBackground.removeCrops(familyKey: familyKey)
+                    storeStamp += 1
+                    note = "已清除。透明组件会回到未设置状态。"
+                    noteIsError = false
+                }
+            } else {
+                Text("\(famName)号还没存裁片")
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("当前裁片")
+        }
+    }
+}
+
+/// PHPicker 单选图片（部署目标 iOS 15，用 UIKit 桥接，
+/// 不依赖 iOS 16 的 PhotosPicker）。
+private struct CZFWidgetPhotoPicker: UIViewControllerRepresentable {
+    var onPick: (UIImage?) -> Void
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let vc = PHPickerViewController(configuration: config)
+        vc.delegate = context.coordinator
+        return vc
+    }
+
+    func updateUIViewController(_ vc: PHPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPick: onPick)
+    }
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let onPick: (UIImage?) -> Void
+        init(onPick: @escaping (UIImage?) -> Void) { self.onPick = onPick }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            picker.dismiss(animated: true)
+            guard let provider = results.first?.itemProvider,
+                  provider.canLoadObject(ofClass: UIImage.self) else {
+                onPick(nil)
+                return
+            }
+            provider.loadObject(ofClass: UIImage.self) { object, _ in
+                let image = object as? UIImage
+                DispatchQueue.main.async { self.onPick(image) }
+            }
+        }
+    }
+}
