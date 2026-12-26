@@ -2593,6 +2593,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         .refreshable {
             await czfRefreshAppList()
         }
+        .czfStatusBarDrawer()
         // 自定义背景（3.8.415）：图挂在 ScrollView 的 .background
         // 里，不包 ZStack——413 把 ScrollView 包进 ZStack 后，
         // NavigationView 的大标题/搜索栏/切换行全叠到一块
@@ -2780,7 +2781,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 丢弃。这里与顶栏同层、挂在导航内容本体上，
             // 容器才解析得到，胶囊随页面明暗走（浅底深字/
             // 深底浅字）。只钉外观，搜索绑定与过滤不动。
-            .czfPinNavBarColorScheme()
+            .czfPinNavBarColorScheme(forceDark: czfBackgroundEnabled && czfBackgroundImage != nil)
             // 搜索框玻璃底（第一百一十三版）：顶栏全透明后独
             // 搜索框还留一整块死白底（用户 22:42 实报），探针
             // 把字段底换成玻璃半透明、壁纸透过去；跟壁纸开关

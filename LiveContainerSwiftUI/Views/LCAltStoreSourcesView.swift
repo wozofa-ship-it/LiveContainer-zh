@@ -2052,6 +2052,8 @@ private struct LCSourcesRootView: View, Equatable {
         // 透明、照片原样透出（根因与量测见 ViewExtensions 助
         // 手注释）；两页一致，iOS 15 走默认半透明。
         .czfWallpaperToolbarBackground()
+        .czfPinNavBarColorScheme(forceDark: czfBackgroundImage != nil)
+        .czfStatusBarDrawer()
     }
 
     // 第一百五十八版：iOS 26 以下（含 15–25）顶栏走原构造——

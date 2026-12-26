@@ -9,7 +9,23 @@ import Foundation
 import SwiftUI
 import UIKit
 
+// czf881StatusDrawer: 根部状态栏显隐（iOS 16+ statusBarHidden，
+    // 低版本原样）；withAnimation 驱动抽屉式滑入滑出。
+private struct CZFStatusBarDrawerRootModifier: ViewModifier {
+    let hidden: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.statusBarHidden(hidden)
+        } else {
+            content
+        }
+    }
+}
+
 struct LCTabView: View {
+    // czf881StatusDrawer: 状态栏抽屉显隐（往下拉藏/往上滑显，
+    // 通知来自滚动修饰符与客窗拖动），动画抽屉式滑入滑出。
+    @State private var czfStatusBarHidden = false
     @State var errorShow = false
     @State var crashReportShow = false
     @State var errorInfo = ""
@@ -174,6 +190,11 @@ struct LCTabView: View {
         // 第十四版：根部统一注入主题色（开关、标签栏、按钮等
         // 系统控件跟随；显式主色引用点走 LCThemeColor.accent）。
         .tint(czfThemeTint)
+        .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden))
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("CZFStatusBarDrawer"))) { note in
+            guard let hidden = (note.object as? NSNumber)?.boolValue else { return }
+            withAnimation(.easeInOut(duration: 0.28)) { czfStatusBarHidden = hidden }
+        }
         .overlay(
             VStack {
                 Spacer()

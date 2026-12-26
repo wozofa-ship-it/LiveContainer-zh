@@ -341,10 +341,36 @@ struct CZFGlassSegmentedControl: View {
 // 实栽，同 3.8.317 presentationDetents 的教训）。
 @available(iOS 16.0, *)
 struct CZFNavBarColorSchemePinModifier: ViewModifier {
+    // czf881StatusWhite: 壁纸在场时钉 .dark——状态栏时间/信号/
+    // 电量白字、顶栏钮白字，透明融入壁纸（用户视频规格）；
+    // 无壁纸才随系统深浅，不在浅底上白字看不见。
+    var forceDark: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     func body(content: Content) -> some View {
         content
-            .toolbarColorScheme(colorScheme == .dark ? .dark : .light, for: .navigationBar)
+            .toolbarColorScheme(forceDark || colorScheme == .dark ? .dark : .light, for: .navigationBar)
+    }
+}
+
+// czf881StatusDrawer: 状态栏抽屉——往下拉隐藏、往上滑动显示。
+// 滚动偏移减小=手指往下拉→发隐藏；偏移增大=往上滑→发显示。
+// 只发通知，显隐状态与抽屉动画由根 LCTabView 一处持有。
+@available(iOS 18.0, *)
+struct CZFStatusBarDrawerModifier: ViewModifier {
+    @State private var lastOffset: CGFloat? = nil
+    func body(content: Content) -> some View {
+        content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.y
+        } action: { _, offset in
+            defer { lastOffset = offset }
+            guard let last = lastOffset else { return }
+            let delta = offset - last
+            if delta < -6 {
+                NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: true))
+            } else if delta > 6 {
+                NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: false))
+            }
+        }
     }
 }
 
@@ -485,9 +511,18 @@ extension View {
     // 是 iOS 16+ API；iOS 15 的搜索走默认 placement、不在
     // 工具栏里，无需钉版，原样返回。
     @ViewBuilder
-    func czfPinNavBarColorScheme() -> some View {
+    func czfStatusBarDrawer() -> some View {
+        if #available(iOS 18.0, *) {
+            self.modifier(CZFStatusBarDrawerModifier())
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func czfPinNavBarColorScheme(forceDark: Bool = false) -> some View {
         if #available(iOS 16.0, *) {
-            self.modifier(CZFNavBarColorSchemePinModifier())
+            self.modifier(CZFNavBarColorSchemePinModifier(forceDark: forceDark))
         } else {
             self
         }

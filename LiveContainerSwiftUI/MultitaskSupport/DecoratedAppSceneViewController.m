@@ -87,8 +87,9 @@ static const char kCZFAppearanceDrivenKey;
 // czfStatusBarAdaptive: 状态栏字色随深浅外观，切换外观即刷新，
 // 不再深底黑字/浅底白字看不清。
 - (UIStatusBarStyle)preferredStatusBarStyle {
-    return self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
-        ? UIStatusBarStyleLightContent : UIStatusBarStyleDarkContent;
+    // czf881StatusWhite: 用户视频规格——状态栏透明融入壁纸、
+    // 时间/信号/电量白字，不再随深浅外观翻黑字。
+    return UIStatusBarStyleLightContent;
 }
 - (BOOL)prefersStatusBarHidden { return NO; }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -471,7 +472,7 @@ static const char kCZFAppearanceDrivenKey;
         [czfBarBg.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [czfBarBg.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [czfBarBg.bottomAnchor constraintEqualToAnchor:navigationBar.bottomAnchor],
-        self.czfBgTopToStripConstraint,
+        self.czfBgTopToBarConstraint,
     ]];
     
     CGRect contentFrame = CGRectMake(0, 0, self.view.frame.size.width, self.view.frame.size.height - navBarHeight);
@@ -1376,6 +1377,12 @@ static const char kCZFAppearanceDrivenKey;
 
     CGPoint point = [sender translationInView:self.view];
     [sender setTranslation:CGPointZero inView:self.view];
+    // czf881StatusDrawer: 客窗往下拉藏状态栏、往上滑显（抽屉）。
+    if (point.y > 6) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"CZFStatusBarDrawer" object:@YES];
+    } else if (point.y < -6) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"CZFStatusBarDrawer" object:@NO];
+    }
 
     self.view.center = CGPointMake(self.view.center.x + point.x, self.view.center.y + point.y);
     [self updateOriginalFrame];
@@ -1505,8 +1512,11 @@ static const char kCZFAppearanceDrivenKey;
         // 顶部栏模式钉条顶↔栏底（条高 0 时即栏本体一截），底部
         // 栏模式改钉栏顶↔栏底；藏栏时背景同步藏。重排 arranged
         // 后层级可能翻转，顺手把背景沉回栈底。
-        self.czfBgTopToStripConstraint.active = !bottomWindowBar;
-        self.czfBgTopToBarConstraint.active = bottomWindowBar;
+        // czf881StripTransparent: 共用玻璃只盖标题栏本体，不再
+        // 盖状态栏条——条区全透明，宿主壁纸原样透出（用户视频：
+        // 状态栏融入壁纸、无霜带），三钮仍在条下顶栏胶囊里。
+        self.czfBgTopToStripConstraint.active = NO;
+        self.czfBgTopToBarConstraint.active = YES;
         self.czfSharedBarBackground.alpha = hideWindowBar ? 0 : 1;
         self.czfSharedBarBackground.hidden = hideWindowBar;
         [self.view sendSubviewToBack:self.czfSharedBarBackground];

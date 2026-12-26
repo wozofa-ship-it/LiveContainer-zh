@@ -45,6 +45,21 @@ enum CZFWidgetSnapshot {
         LCSharedUtils.appGroupPath()
     }
 
+    // czf881WidgetGroups: 宿主与小组件扩展各自解析 App Group，
+    // 两边候选序/Apps 偏好结果可能不一致（SideStore/AltStore
+    // 双组并存时），宿主写 A 组、组件读 B 组＝老是不显示。
+    // 快照写进全部可达候选组，组件侧读第一份非空快照。
+    private static func czfAllGroupURLs() -> [URL] {
+        var urls: [URL] = []
+        var seen = Set<String>()
+        if let primary = appGroupURL(), seen.insert(primary.path).inserted { urls.append(primary) }
+        for group in ["group.com.SideStore.SideStore", "group.com.rileytestut.AltStore"] {
+            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
+               seen.insert(url.path).inserted { urls.append(url) }
+        }
+        return urls
+    }
+
     /// 全量同步：按传入的模型表重建快照与图标。
     /// v164（用户 2026-12-05 亲令「桌面小组件显示已安装 App」，
     /// 19:31 追加定序）：列表口径由「只写置顶项」改为「已安装
@@ -82,7 +97,13 @@ enum CZFWidgetSnapshot {
     /// 135px），180px 留足余量，显示清晰度/尺寸/排列不变；
     /// ≤180px 的源图仍走原样 pngData() 编码，字节与旧版一致。
     static func sync(apps: [LCAppModel]) {
-        guard let groupURL = appGroupURL() else { return }
+        // czf881WidgetGroups: 全部候选组各写一份（见 czfAllGroupURLs）。
+        for groupURL in czfAllGroupURLs() {
+            czfSyncOne(apps: apps, groupURL: groupURL)
+        }
+    }
+
+    private static func czfSyncOne(apps: [LCAppModel], groupURL: URL) {
         let pinnedKeySet = Set(LCUtils.appGroupUserDefault.stringArray(forKey: "CZFPinnedPanelApps") ?? [])
         var ordered: [LCAppModel] = []
         var seenKeys = Set<String>()
@@ -140,7 +161,11 @@ enum CZFWidgetSnapshot {
         let existingJSON = try? Data(contentsOf: url)
         let jsonChanged = jsonData != nil && jsonData != existingJSON
         guard jsonChanged || !pendingIcons.isEmpty else {
-            // 整份没变：JSON 不重写、图标不重编、时间线不空刷。
+            // czf881WidgetReload: 内容没变但仍有缺图时也要刷时间线，
+            // 否则组件攥着旧字母格归档、宿主这边永远等不到重读。
+            if !czfMissingIconApps.isEmpty {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
             return
         }
         let iconsToWrite = pendingIcons
@@ -199,7 +224,7 @@ enum CZFWidgetSnapshot {
     // 会对同一 App 无限重试（字母格永远等不到后面的 App 被补）。
     // 改批量补齐全部缺图 + 本进程已试集合（失败本进程不再重试，
     // 下次启动再试），锁保护，全部完成只重同步一次。
-    private static var czfHealAttempted = Set<String>()
+    private static var czfHealAttempted: [String: Date] = [:] // czf881WidgetRetry
     private static var czfHealing = false
     private static func czf879ValidIconFile(_ url: URL) -> Bool {
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
@@ -207,7 +232,14 @@ enum CZFWidgetSnapshot {
     }
     private static func czfHealMissingIcons(missing: [LCAppModel], apps: [LCAppModel]) {
         czfStateLock.lock()
-        let todo = missing.filter { czfHealAttempted.insert(CZFPinnedAppsStore.pinKey(for: $0)).inserted }
+        // czf881WidgetRetry: 生成失败不再本进程永不重试，120 秒后可再试。
+        let now = Date()
+        let todo = missing.filter { app in
+            let key = CZFPinnedAppsStore.pinKey(for: app)
+            if let last = czfHealAttempted[key], now.timeIntervalSince(last) < 120 { return false }
+            czfHealAttempted[key] = now
+            return true
+        }
         if czfHealing || todo.isEmpty { czfStateLock.unlock(); return }
         czfHealing = true
         czfStateLock.unlock()

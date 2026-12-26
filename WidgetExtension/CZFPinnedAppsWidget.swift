@@ -107,7 +107,15 @@ struct CZFWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> CZFWidgetTimelineEntry {
         // czfWidgetPlaceholderReal: 占位也读真快照，重启/归档未赶上时
         // 先摆真图标，不摆空面/字母格。
-        loadEntry()
+        // czf881WidgetPlaceholderCap: 占位只解本尺寸格数，64 图全解
+        // 易超占位时限被系统退回字母面。
+        let cap: Int
+        switch context.family {
+        case .systemSmall: cap = 16
+        case .systemMedium: cap = 36
+        default: cap = 64
+        }
+        return loadEntry(cap: cap)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (CZFWidgetTimelineEntry) -> Void) {
@@ -124,18 +132,34 @@ struct CZFWidgetProvider: TimelineProvider {
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
 
-    private func loadEntry() -> CZFWidgetTimelineEntry {
-        guard let groupURL = LCSharedUtils.appGroupPath() else {
-            return CZFWidgetTimelineEntry(date: Date(), apps: [])
+    private func loadEntry(cap: Int = 64) -> CZFWidgetTimelineEntry {
+        // czf881WidgetGroups: 逐个候选组找第一份非空快照，宿主
+        // 写哪组都能读到（双组并存时两边解析可能不一致）。
+        var candidates: [URL] = []
+        var seen = Set<String>()
+        if let primary = LCSharedUtils.appGroupPath(), seen.insert(primary.path).inserted { candidates.append(primary) }
+        for group in ["group.com.SideStore.SideStore", "group.com.rileytestut.AltStore"] {
+            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
+               seen.insert(url.path).inserted { candidates.append(url) }
         }
-        let file = groupURL.appendingPathComponent("CZFWidgetPinnedApps.json")
-        guard let data = try? Data(contentsOf: file),
-              let decoded = try? JSONDecoder().decode([CZFWidgetPinnedEntry].self, from: data) else {
+        var groupURL: URL?
+        var decoded: [CZFWidgetPinnedEntry] = []
+        for candidate in candidates {
+            let file = candidate.appendingPathComponent("CZFWidgetPinnedApps.json")
+            if let data = try? Data(contentsOf: file),
+               let entries = try? JSONDecoder().decode([CZFWidgetPinnedEntry].self, from: data),
+               !entries.isEmpty {
+                groupURL = candidate
+                decoded = entries
+                break
+            }
+        }
+        guard let groupURL else {
             return CZFWidgetTimelineEntry(date: Date(), apps: [])
         }
         let iconsDir = groupURL.appendingPathComponent("CZFWidgetIcons", isDirectory: true)
         // czf879Cap64: 视图最多 64 格，全量解码只拖慢 placeholder/归档。
-        let apps = decoded.prefix(64).map { item -> CZFWidgetApp in
+        let apps = decoded.prefix(cap).map { item -> CZFWidgetApp in
             var image: UIImage?
             if !item.iconFileName.isEmpty {
                 // czfWidgetThumb: 读入即缩略到 144px，归档帧轻不退占位。
