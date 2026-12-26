@@ -759,9 +759,16 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
 
                     }
                 }
-                // “?”已移进“>”展开的工具组（用户 21:48 令）：leading
-                // 只留“+”（+ 有 SideStore 时还有它图标），不再常驻
-                // 占地方；要帮助点“>”展开就能看到。
+                // czf884VideoAlign: 视频顶左是「+ ?」玻璃胶囊，
+                // “?”回 leading 常驻（展开工具组里那份保留）。
+                if !czfIsGuestScene {
+                    Button {
+                        czfLogMenuItemTap("帮助")
+                        helpPresent = true
+                    } label: {
+                        Label("Help".loc, systemImage: "questionmark")
+                    }
+                }
             }
         }
         
@@ -770,12 +777,23 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         // 三个图标在它右边展开，其余图标（+、?、链接、排序）
         // 不动，三个功能本身也不动。
         ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                // P0 hitTest 诊断（3.8.676）：只镜像开关态，不改行为。
-                CZFHitTestState.topToolsExpanded = !topToolsExpanded
-                withAnimation { topToolsExpanded.toggle() }
-            } label: {
-                Label("更多工具".loc, systemImage: topToolsExpanded ? "chevron.left" : "chevron.right")
+            // czf884VideoAlign: 视频顶右是「链接 列表」玻璃胶囊。
+            // 链接=从 URL 安装（与“+”菜单同动作），列表=展开/
+            // 收起工具组（原“>”同功能换视频同款图标）。
+            HStack(spacing: 16) {
+                if !czfIsGuestScene {
+                    Button {
+                        Task{ await startInstallFromUrl() }
+                    } label: {
+                        Label("lc.appList.installFromUrl".loc, systemImage: "link")
+                    }
+                }
+                Button {
+                    CZFHitTestState.topToolsExpanded = !topToolsExpanded
+                    withAnimation { topToolsExpanded.toggle() }
+                } label: {
+                    Label("更多工具".loc, systemImage: topToolsExpanded ? "xmark" : "list.bullet")
+                }
             }
         }
         // 3.8.334：333 的 #available 修法是错的——ToolbarContentBuilder
@@ -1262,7 +1280,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
     // 网格模式（3.8.406）：标准 UserDefaults。默认网格，
     // 列数默认 5，图标大小默认 0=大（1=中，2=小）。
     @AppStorage("CZFAppListGridMode") private var czfGridMode = true
-    @AppStorage("CZFAppGridColumns") private var czfGridColumns = 5
+    @AppStorage("CZFAppGridColumns") private var czfGridColumns = 4 // czf884VideoAlign: 视频 4 列
     @AppStorage("CZFAppGridIconSize") private var czfGridIconSize = 0
     // 图标文字两开关（第八十五版）：本视图声明它们只为让开关
     // 变化时 body 重算——列表横幅经 updateUIViewController 重跑
@@ -2764,8 +2782,10 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 左右“+”与“>”按钮及其功能不动，.inline 模式保留
             // （顶栏仍是一行高，内容起点不移）。设置页版本页脚的
             // 同款字样（LCUtils.getVersionInfo）不在本版范围。
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
+            // czf884VideoAlign: 视频 App 页左上大标题「App」+
+            // 标题下透明搜索；恢复大标题（原空标题内联）。
+            .navigationTitle("App")
+            .navigationBarTitleDisplayMode(.large)
             // 顶栏透壁纸（3.8.453 立、第一百零九版改定）：之前实底
             // czfSolidToolbarBackground，App 页 .toolbarBackground
             // 没生效透出深色壁纸变黑、源页实底白，两页顶黑白不一。

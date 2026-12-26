@@ -107,7 +107,7 @@ struct LCSettingsView: View {
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
     // v170：底栏自动隐藏开关（App 页读同一键 CZFDockAutoHide，
     // 默认开；关掉底栏恢复常驻）。
-    @AppStorage("CZFDockAutoHide") var czfDockAutoHide = true
+    @AppStorage("CZFDockAutoHide") var czfDockAutoHide = false // czf884VideoAlign
     // 3.8.670（F-3）：仅 Wi-Fi 下载——默认关；CZFVPNManager
     // .hostDownloadConfiguration 读同一键（标准 UserDefaults），
     // 新起的下载会话不走蜂窝；开关状态随 App 重开保留。

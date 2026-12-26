@@ -66,7 +66,7 @@ struct LCTabView: View {
     // 开关读 CZFDockAutoHide（设置页同键，默认开）；呼出态与
     // 计时在本层持有，App 页左滑命中后发 CZFDockRevealRequest
     // 通知、本层接住呼出。四个页签根统一挂同一结论（见 body）。
-    @AppStorage("CZFDockAutoHide") private var czfDockAutoHide = true
+    @AppStorage("CZFDockAutoHide") private var czfDockAutoHide = false // czf884VideoAlign: 视频底栏常驻，默认关自动隐藏
     @State private var czfDockShown = false
     @State private var czfDockHideTask: Task<Void, Never>? = nil
 
@@ -105,6 +105,18 @@ struct LCTabView: View {
     // 修饰符做可用性分流——iOS 16 以下底栏保持常驻（功能降
     // 级、原行为不变），iOS 16+ 才走显隐（870 构建修正，定义
     // 随判定一并搬到本层）。
+    // czf884VideoAlign: 系统标签栏不缩成小胶囊（视频底栏常驻
+    // 全宽玻璃栏）；iOS 26 以下无此行为、原样。
+    private struct CZFTabBarNeverMinimizeModifier: ViewModifier {
+        func body(content: Content) -> some View {
+            if #available(iOS 26.0, *) {
+                content.tabBarMinimizeBehavior(.never)
+            } else {
+                content
+            }
+        }
+    }
+
     private struct CZFDockTabBarVisibilityModifier: ViewModifier {
         let hidden: Bool
         func body(content: Content) -> some View {
@@ -194,6 +206,7 @@ struct LCTabView: View {
         // 第十四版：根部统一注入主题色（开关、标签栏、按钮等
         // 系统控件跟随；显式主色引用点走 LCThemeColor.accent）。
         .tint(czfThemeTint)
+        .modifier(CZFTabBarNeverMinimizeModifier()) // czf884VideoAlign
         .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden))
         // czf883StatusDrawer: 根部并行拖动手势通道——内容短
         // 滚不动时（如 App 页只有 10 个 App）滚动偏移累计不到
@@ -249,6 +262,15 @@ struct LCTabView: View {
             )
         }
         .onAppear {
+            // czf884VideoAlign: 一次性迁移——旧默认开存下的 true
+            // 让底栏折叠成底部「...」小胶囊（用户 02:51 圈图），
+            // 视频里底栏是常驻玻璃标签栏。迁移关自动隐藏、
+            // 网格改视频同款 4 列；之后用户在设置里改的为准。
+            if !UserDefaults.standard.bool(forKey: "CZF884VideoAlign") {
+                UserDefaults.standard.set(true, forKey: "CZF884VideoAlign")
+                czfDockAutoHide = false
+                UserDefaults.standard.set(4, forKey: "CZFAppGridColumns")
+            }
             // 3.8.684（F3）：进页即挂一次 Tab 栏观察（桥的 makeUIView
             // 时 Tab 栏可能还没进窗口，onAppear 时再补挂一次）。
             CZFTabBarTapObserver.shared.attachIfNeeded()
