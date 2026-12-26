@@ -56,6 +56,10 @@ static const char kCZFAppearanceDrivenKey;
 // czf882StatusDrawer: 客窗拖动方向累计量（881 每事件清零比
 // 6pt、平滑拖动单帧够不到、永不触发；本版累计满 24pt 触发）。
 @property(nonatomic) CGFloat czfDrawerDragAccum;
+// czf888StatusDrawer: 客窗状态栏抽屉真生效——此前
+// prefersStatusBarHidden 写死 NO，抽屉通知只藏宿主 TabView
+// 的状态栏，客窗里拉多少都不藏。本 VC 自己持有显隐态。
+@property(nonatomic) BOOL czfStatusBarDrawerHidden;
 // 3.8.586（GEST-4）：还原小窗尺寸净化（定义在 updateOriginalFrame 上方；返回 CGSize，须先声明，否则调用点按 id 推断编不过）。
 - (CGSize)czfSanitizedSmallSizeWithMaxFrame:(CGRect)maxFrame;
 // 3.8.794（第一百二十版）：客场景视图与内容容器的层级显式定序（定义在 setupDecoratedView 下方）。
@@ -169,7 +173,14 @@ static const char kCZFAppearanceDrivenKey;
     for (UIBarButtonItem *item in self.navigationItem.leftBarButtonItems) item.tintColor = fg;
     [self setNeedsStatusBarAppearanceUpdate];
 }
-- (BOOL)prefersStatusBarHidden { return NO; }
+- (BOOL)prefersStatusBarHidden { return self.czfStatusBarDrawerHidden; } // czf888StatusDrawer
+- (UIStatusBarAnimation)preferredStatusBarUpdateAnimation { return UIStatusBarAnimationSlide; } // czf888StatusDrawer 抽屉滑入滑出
+- (void)czfStatusBarDrawerNote:(NSNotification *)note {
+    BOOL hidden = [note.object boolValue];
+    if (self.czfStatusBarDrawerHidden == hidden) return;
+    self.czfStatusBarDrawerHidden = hidden;
+    [UIView animateWithDuration:0.28 animations:^{ [self setNeedsStatusBarAppearanceUpdate]; }];
+}
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     if (previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
@@ -680,6 +691,8 @@ static const char kCZFAppearanceDrivenKey;
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
 
     [defaults addObserver:self forKeyPath:@"LCMultitaskBottomWindowBar" options:NSKeyValueObservingOptionNew context:NULL];
+    // czf888StatusDrawer: 宿主滚动/客窗拖动的抽屉通知都到这里。
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(czfStatusBarDrawerNote:) name:@"CZFStatusBarDrawer" object:nil];
     // czf885BarUnify: 顶栏色跟客底走，1 秒采样一次（窄条渲染）。
     __weak typeof(self) czfWeakSelf = self;
     self.czfBarColorTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {

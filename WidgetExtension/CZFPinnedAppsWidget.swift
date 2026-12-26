@@ -142,16 +142,26 @@ struct CZFWidgetProvider: TimelineProvider {
             if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
                seen.insert(url.path).inserted { candidates.append(url) }
         }
+        // czf888WidgetPick: 不再认第一份非空快照——双组并存时
+        // 第一份可能只有名单没图标（字母格），另一组图标齐全。
+        // 逐组打分：有图标文件数优先、条目数次之，选最全一份。
         var groupURL: URL?
         var decoded: [CZFWidgetPinnedEntry] = []
+        var bestScore = (-1, -1)
         for candidate in candidates {
             let file = candidate.appendingPathComponent("CZFWidgetPinnedApps.json")
-            if let data = try? Data(contentsOf: file),
-               let entries = try? JSONDecoder().decode([CZFWidgetPinnedEntry].self, from: data),
-               !entries.isEmpty {
+            guard let data = try? Data(contentsOf: file),
+                  let entries = try? JSONDecoder().decode([CZFWidgetPinnedEntry].self, from: data),
+                  !entries.isEmpty else { continue }
+            let dir = candidate.appendingPathComponent("CZFWidgetIcons", isDirectory: true)
+            let withIcon = entries.prefix(64).filter { e in
+                !e.iconFileName.isEmpty && FileManager.default.fileExists(atPath: dir.appendingPathComponent(e.iconFileName).path)
+            }.count
+            let score = (withIcon, entries.count)
+            if score > bestScore {
+                bestScore = score
                 groupURL = candidate
                 decoded = entries
-                break
             }
         }
         guard let groupURL else {

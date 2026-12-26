@@ -2579,7 +2579,13 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
     @ViewBuilder
     private var czfAppScrollContent: some View {
         ScrollViewReader { proxy in
+        // czf888TabShrink: 底栏收缩成一个按钮靠 iOS26 系统
+        // .onScrollDown，内容比视口短（只有十来个 App）时根本
+        // 滚不下去、收缩永不触发（886 隐患）。内容最小高给到
+        // 视口+96，短页也能下滑收缩、上滑展开；长页无影响。
+        GeometryReader { czfGeo in
         ScrollView {
+            VStack(spacing: 8) {
             // 3.8.684（F3）：回到顶部锚点——点当前“App” Tab 即滚到这里。
             Color.clear.frame(height: 0).id("czfAppListTop")
             czfUpdatableStaleHint
@@ -2604,7 +2610,9 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             } else {
                 czfListContent
             }
-
+            Color.clear.frame(height: 96) // czf888TabShrink 下滑余量
+            }
+            .frame(minHeight: czfGeo.size.height + 96, alignment: .top)
         }
         // F2（3.8.635）：下拉刷新——后台重扫磁盘上的 App 列表。
         // .refreshable 是 iOS 15.0+ API，部署目标 iOS 15 可直接用。
@@ -2671,7 +2679,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             czfCheckClipboardForIpaLink()
             // 3.8.722（F-3）：进页同步小组件快照（新装/更新/改名后
             // 小组件的名字与图标跟着变，不用等下次固定切换）。
-            CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps)
+            CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps) // czf888WidgetSync 口径与启动期一致，不再把 arm32 项同步没了
         }
         .onChange(of: czfBackgroundVersion) { _ in
             czfBackgroundImage = CZFAppBackground.loadImage()
@@ -2690,7 +2698,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             czfRefreshSignatureExpiry()
             // 3.8.722（F-3）：列表变了也同步小组件快照（新装 App
             // 追加后置顶项的名字与图标即时对上）。
-            CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps)
+            CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps) // czf888WidgetSync 口径与启动期一致，不再把 arm32 项同步没了
         }
         // 3.8.641（F2）：开关翻动即重跑过滤；坞表变化（窗口开关）也重跑，
         // 否则开着筛选时 App 退出后仍赖在列表里——订阅走下面后台挂的
@@ -2755,6 +2763,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         // （20 轮）同款一行现成助手；App 页此前全文件无
         // scrollDismissesKeyboard 调用。回顶锚点不动。
         .czfScrollDismissesKeyboard()
+        } // czf888TabShrink GeometryReader
     }
     }
 

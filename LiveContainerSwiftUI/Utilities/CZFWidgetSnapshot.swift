@@ -232,6 +232,10 @@ enum CZFWidgetSnapshot {
     }
     private static func czfHealMissingIcons(missing: [LCAppModel], apps: [LCAppModel]) {
         czfStateLock.lock()
+        // czf888WidgetHeal: 正在补图时新来的缺图单不能先记
+        // attempted 再丢掉（旧码记了账又因 czfHealing 返回，
+        // 这批 120 秒内永不补、组件一直字母格）。先判忙再记账。
+        if czfHealing { czfStateLock.unlock(); return }
         // czf881WidgetRetry: 生成失败不再本进程永不重试，120 秒后可再试。
         let now = Date()
         let todo = missing.filter { app in
@@ -240,7 +244,7 @@ enum CZFWidgetSnapshot {
             czfHealAttempted[key] = now
             return true
         }
-        if czfHealing || todo.isEmpty { czfStateLock.unlock(); return }
+        if todo.isEmpty { czfStateLock.unlock(); return }
         czfHealing = true
         czfStateLock.unlock()
         let group = DispatchGroup()
@@ -251,6 +255,9 @@ enum CZFWidgetSnapshot {
         group.notify(queue: .main) {
             czfStateLock.lock(); czfHealing = false; czfStateLock.unlock()
             sync(apps: apps)
+            // czf888WidgetHeal: 补图后仍缺图（生成失败）125 秒后
+            // 自动再同步一轮重试，不等用户重进 App 页。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 125) { sync(apps: apps) }
         }
     }
 

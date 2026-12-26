@@ -466,7 +466,7 @@ struct LCAppSettingsView: View {
     // 缓存链，czfSet/Remove 内部已逐出，无需在此处理。
     private func czfRefreshAfterCustomIconChange() {
         IconCacheManager.shared.clearCache()
-        CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps)
+        CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps) // czf888WidgetSync
         czfCustomIconTick += 1
     }
 
