@@ -171,11 +171,12 @@ struct MultitaskAppWindow: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .ignoresSafeArea(.all, edges: .all)
+            // czf879NativeBarSafeArea: 877 顶栏贴屏幕最顶，压在状态栏/
+            // 灵动岛底下，三钮点按被状态栏吞；改避开安全区顶距。
             .overlay(alignment: .top) {
-                // 原生窗口顶栏（像截图）：标题 + 最小化/最大化还原/关闭。
-                // 虚拟窗走 Decorated 标题栏三钮，不叠这一条。
                 if multitaskMode == .nativeWindow {
                     czfNativeWindowBar(appInfo: appInfo)
+                        .padding(.top, sceneDelegate.window?.safeAreaInsets.top ?? 0)
                 }
             }
             .navigationTitle(Text("\(appInfo.displayName) - \(String(pid))"))
@@ -268,6 +269,8 @@ struct MultitaskAppWindow: View {
                 czfRequestNativeGeometry(maximized: czfNativeMaximized)
             }
             czfNativeBarButton("xmark.circle", "关闭窗口") {
+                // czf879StatusTapStale: 关窗即摘状态栏转发目标，不吞回顶。
+                (sceneDelegate.window?.windowScene?.statusBarManager as? LCStatusBarManager)?.nativeWindowViewController = nil
                 show = false // updateUIViewController 里 terminate 客进程
                 MultitaskDockManager.shared.removeRunningApp(appInfo.dataUUID)
                 requestSceneDestruction(isManual: true)

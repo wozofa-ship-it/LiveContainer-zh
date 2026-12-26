@@ -34,6 +34,19 @@
 @end
 
 @implementation AppSceneViewController
+// czf879StatusBarNative: 877 只给虚拟窗 Decorated（子 VC，系统
+// 不问它）；原生窗根链是本 VC，状态栏字色随深浅外观在此生效。
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+        ? UIStatusBarStyleLightContent : UIStatusBarStyleDarkContent;
+}
+- (BOOL)prefersStatusBarHidden { return NO; }
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        [self setNeedsStatusBarAppearanceUpdate];
+    }
+}
 
 
 - (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID delegate:(id<AppSceneViewControllerDelegate>)delegate {

@@ -97,6 +97,7 @@ enum CZFWidgetSnapshot {
         czfLoadStampsIfNeeded(groupURL: groupURL)
         var entries: [Entry] = []
         var liveIconNames = Set<String>()
+        var czfMissingIconApps: [LCAppModel] = [] // czf879BatchHeal
         // 本轮真要落盘的图标（编码+写盘在后台队列做）。
         var pendingIcons: [(name: String, image: UIImage, stamp: String?)] = []
         for app in ordered {
@@ -122,17 +123,18 @@ enum CZFWidgetSnapshot {
                 if !unchanged {
                     pendingIcons.append((name: iconFileName, image: icon, stamp: stamp))
                 }
-            } else if FileManager.default.fileExists(atPath: iconsDir.appendingPathComponent("\(key).png").path) {
-                // czfWidgetIconHeal: 本轮缓存没命中、上一轮好图标还在盘上——
-                // 继续引用它并计入 live 集，清理逻辑不会删；后台补生成。
+            } else if czf879ValidIconFile(iconsDir.appendingPathComponent("\(key).png")) {
+                // czfWidgetIconHeal + czf879ValidOldIcon: 上一轮好图标还在
+                // 且非空才引用（0 字节残文件引用了照样字母占位）；后台补生成。
                 iconFileName = "\(key).png"
                 liveIconNames.insert(iconFileName)
-                czfHealMissingIcon(app: app, apps: apps)
+                czfMissingIconApps.append(app)
             } else {
-                czfHealMissingIcon(app: app, apps: apps)
+                czfMissingIconApps.append(app)
             }
             entries.append(Entry(key: key, displayName: displayName, relativeBundlePath: relativeBundlePath, folderName: folderName, iconFileName: iconFileName))
         }
+        if !czfMissingIconApps.isEmpty { czfHealMissingIcons(missing: czfMissingIconApps, apps: apps) }
         let url = groupURL.appendingPathComponent(fileName)
         let jsonData = try? JSONEncoder().encode(entries)
         let existingJSON = try? Data(contentsOf: url)
@@ -166,15 +168,18 @@ enum CZFWidgetSnapshot {
                     CZFWidgetSnapshot.czfRecordStamps(newStamps, liveNames: liveNames, groupURL: groupURL)
                 }
             }
+            var czfJSONOK = !jsonChanged // czf879CleanupGate
             if jsonChanged, let data = jsonData {
                 do {
                     try data.write(to: url, options: .atomic)
                     wroteAny = true
+                    czfJSONOK = true
                 } catch {
                 }
             }
-            // 清掉不在本轮列表里的残留图标（只删本目录下 .png，且不在本轮 live 集里）。
-            if let leftovers = try? fm.contentsOfDirectory(at: iconsDir, includingPropertiesForKeys: nil) {
+            // czf879CleanupGate: JSON 没写成时旧快照还在被组件读，
+            // 此时删残留图标会把旧快照引用的图删成字母格——跳过清理。
+            if czfJSONOK, let leftovers = try? fm.contentsOfDirectory(at: iconsDir, includingPropertiesForKeys: nil) {
                 for file in leftovers where file.pathExtension.lowercased() == "png" && !liveNames.contains(file.lastPathComponent) {
                     do {
                         try fm.removeItem(at: file)
@@ -190,14 +195,29 @@ enum CZFWidgetSnapshot {
         }
     }
 
-    // czfWidgetIconHeal: 缓存未命中时后台生成图标，生成完重同步一次；
-    // 防重入，一轮只补一个，下一轮同步再补下一个。
+    // czf879BatchHeal: 877 只补一个/轮且生成失败时完成回调重同步
+    // 会对同一 App 无限重试（字母格永远等不到后面的 App 被补）。
+    // 改批量补齐全部缺图 + 本进程已试集合（失败本进程不再重试，
+    // 下次启动再试），锁保护，全部完成只重同步一次。
+    private static var czfHealAttempted = Set<String>()
     private static var czfHealing = false
-    private static func czfHealMissingIcon(app: LCAppModel, apps: [LCAppModel]) {
-        guard !czfHealing else { return }
+    private static func czf879ValidIconFile(_ url: URL) -> Bool {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
+        return (size?.int64Value ?? 0) > 0
+    }
+    private static func czfHealMissingIcons(missing: [LCAppModel], apps: [LCAppModel]) {
+        czfStateLock.lock()
+        let todo = missing.filter { czfHealAttempted.insert(CZFPinnedAppsStore.pinKey(for: $0)).inserted }
+        if czfHealing || todo.isEmpty { czfStateLock.unlock(); return }
         czfHealing = true
-        CZFAppIconLoader.loadIconAsync(for: app.appInfo, darkModeIcon: false) { _ in
-            czfHealing = false
+        czfStateLock.unlock()
+        let group = DispatchGroup()
+        for app in todo {
+            group.enter()
+            CZFAppIconLoader.loadIconAsync(for: app.appInfo, darkModeIcon: false) { _ in group.leave() }
+        }
+        group.notify(queue: .main) {
+            czfStateLock.lock(); czfHealing = false; czfStateLock.unlock()
             sync(apps: apps)
         }
     }

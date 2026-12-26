@@ -134,7 +134,8 @@ struct CZFWidgetProvider: TimelineProvider {
             return CZFWidgetTimelineEntry(date: Date(), apps: [])
         }
         let iconsDir = groupURL.appendingPathComponent("CZFWidgetIcons", isDirectory: true)
-        let apps = decoded.map { item -> CZFWidgetApp in
+        // czf879Cap64: 视图最多 64 格，全量解码只拖慢 placeholder/归档。
+        let apps = decoded.prefix(64).map { item -> CZFWidgetApp in
             var image: UIImage?
             if !item.iconFileName.isEmpty {
                 // czfWidgetThumb: 读入即缩略到 144px，归档帧轻不退占位。
@@ -143,7 +144,10 @@ struct CZFWidgetProvider: TimelineProvider {
                     if raw.size.width > maxPx || raw.size.height > maxPx {
                         let sc = maxPx / max(raw.size.width, raw.size.height)
                         let target = CGSize(width: raw.size.width * sc, height: raw.size.height * sc)
-                        image = UIGraphicsImageRenderer(size: target).image { _ in
+                        // czf879ThumbScale1: 默认 renderer scale=屏倍率，
+                        // 144pt 目标会渲成 432px，归档更重与初衷相反。
+                        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
+                        image = UIGraphicsImageRenderer(size: target, format: fmt).image { _ in
                             raw.draw(in: CGRect(origin: .zero, size: target))
                         }
                     } else { image = raw }
