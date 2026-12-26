@@ -269,10 +269,11 @@ extension LCUtils {
             }
 
             // 3.8.500（L19）：顶层插件签名 continuation 加 5 分钟超时兜底——
-            // 与启动路签名（LCAppModel signApp，L18）同款：ZSigner 回调
-            // 一直不来时原来永远挂起（zsign.mm 的 dispatch_group_wait
+            // 与启动路签名（LCAppModel signApp，L18）同款：签名回调
+            // 一直不来时原来永远挂起（旧 ZSigner 的 dispatch_group_wait
             // 是 DISPATCH_TIME_FOREVER，单个文件签名卡住就永远等不到
-            // 回调），runApp 永不返、isAppRunning 一直 true、App 再也
+            // 回调；v169 换上游 Security.framework 签名器后兜底保留），
+            // runApp 永不返、isAppRunning 一直 true、App 再也
             // 点不开。超时与正常完成用 CZFOnceFlag 互斥，resume 只调
             // 一次；超时后抛错走原有失败路径（文件夹不记已验，下次
             // 启动重试）。
@@ -285,7 +286,7 @@ extension LCUtils {
                         c.resume(throwing: "模块签名超时（已等待 5 分钟），请重试")
                     }
                 }
-                let progress = signFilesWithZSign(with: topFiles) { success, error in
+                let progress = signFiles(with: topFiles) { success, error in
                     if czfTopResumeOnce.claim() {
                         if(success) {
                             c.resume()
@@ -332,7 +333,7 @@ extension LCUtils {
                         c.resume(returning: false)
                     }
                 }
-                let progress = signFilesWithZSign(with: nestedFiles) { success, _ in
+                let progress = signFiles(with: nestedFiles) { success, _ in
                     if czfNestedResumeOnce.claim() {
                         c.resume(returning: success)
                     }
@@ -384,7 +385,7 @@ extension LCUtils {
                     c.resume(throwing: "模块签名超时（已等待 5 分钟），请重试")
                 }
             }
-            let _ = signFilesWithZSign(with: [fileURL]) { success, error in
+            let _ = signFiles(with: [fileURL]) { success, error in
                 if czfSingleResumeOnce.claim() {
                     if success {
                         c.resume()

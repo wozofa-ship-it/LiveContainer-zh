@@ -670,37 +670,7 @@ extension Notification.Name {
             // 里就照常摘；原生窗口本来就没进表，守卫照旧拦住、
             // 不碰 VPN 待停等后续。守卫放块里与删条目同线程，
             // 不在调用线程读 @Published。
-            // 3.8.566（L295-1）：原生模式 ping 窗口内关掉的 App，它排进 deferredEnsureApps 的启动请求也要取消——原生条目从不进 apps 表，顶上 guard 拦住后下面旧取消点够不到（closedAppInfo 取自 apps 表，原生恒为 nil）；收尾补跑会把核心起在已关 App 的节点上，起后无人能停（V:1050-1061 注释自述）。guard 之前按 dataUUID 从 apps + hiddenApps 取 appInfo（先例 K:781）；没排进的取消是空操作；关与 async 块执行之间 App 被删则查不到、跳过。
-            // 3.8.900（L589-A2）：按 App 的全部容器找，不只认 dataUUID——关掉的窗的 appUUID 是启动时选中的容器，面板按实例行 / 死窗重开带非默认容器启动时 dataUUID（默认容器）对不上，查不到就取消不掉 deferred 启动请求，测速收尾补跑会把核心起在已关 App 的节点上、还取消掉 L588-A2 排好的待停，核心此后一直跑到下次 App 开关。
-            if let closedAppInfo = (DataManager.shared.model.apps + DataManager.shared.model.hiddenApps).first(where: { $0.appInfo.dataUUID == appUUID || $0.uiContainers.contains(where: { c in c.folderName == appUUID }) })?.appInfo {
-                CZFVPNManager.shared.cancelDeferredEnsure(for: closedAppInfo)
-            }
             guard self.isDockEnabled() || self.apps.contains(where: { $0.appUUID == appUUID }) else {
-                // 3.8.900（L594-A #2）：原生窗关窗不走坞表，守卫拦住后
-                // 自动停永远排不上——noteRunningAppsChanged 的三个调用方
-                // 全够不到原生关窗（本函数 K:628 在守卫之后、设置页
-                // :763 只算虚拟窗、M:1207 只在启动失败时调），核心按档位
-                // 本该停却一直跑着、状态行一直显示运行中。按
-                // checkPendingStop 原生复核同口径（V:1714：apps +
-                // hiddenApps + arm32EmuApps 里 isEnabled 且任一容器在
-                // MultitaskManager.isUsing 中）现算是否还有在跑的标 VPN
-                // App，算时排除刚关的这个容器（注册表注销与 disconnect
-                // 通知的时序未定，排除才稳）；没有就排一次待停。虚拟路
-                // 一字不动；到点仍有虚拟 + 原生两道复核兜底；宿主代理开
-                // 着时也照常排待停（2026-11-24 发热 H-2：第一分支不再因
-                // 开关开而取消，到点凭宿主最后活动时间判闲置）。
-                // CZFHostKeepAlive.refresh 不跟进——它只读坞表，
-                // 原生关窗本来就不调它，行为不变。
-                let czfNativeStillRunning = (DataManager.shared.model.apps + DataManager.shared.model.hiddenApps + DataManager.shared.model.arm32EmuApps).contains { app in
-                    guard CZFVPNManager.isEnabled(for: app.appInfo) else { return false }
-                    var czfUUIDs = Set(app.uiContainers.map { $0.folderName })
-                    if let uuid = app.appInfo.dataUUID { czfUUIDs.insert(uuid) }
-                    czfUUIDs.remove(appUUID)
-                    return czfUUIDs.contains { MultitaskManager.isUsing(container: $0) }
-                }
-                if !czfNativeStillRunning {
-                    CZFVPNManager.shared.noteRunningAppsChanged(stillHasFlagged: false)
-                }
                 return
             }
             // 3.8.501（L22）：摘掉本分身的 uuid 名；bid 名只在没有
@@ -719,13 +689,6 @@ extension Notification.Name {
                 self.updateDockFrame()
             }
 
-            // 单 App VPN 核心自动停：还在跑的 App 里没有被标记
-            // 的了，通知管理器排队停核心（它内部有防抖）
-            let stillHasFlagged = self.apps.contains { app in
-                guard let info = app.appInfo else { return false }
-                return CZFVPNManager.isEnabled(for: info)
-            }
-            CZFVPNManager.shared.noteRunningAppsChanged(stillHasFlagged: stillHasFlagged)
             CZFHostKeepAlive.shared.refresh()
         }
     }
@@ -5136,9 +5099,6 @@ struct SourcesPanelView: View {
     @EnvironmentObject var dockManager: MultitaskDockManager
     @StateObject private var viewModel = AltStoreSourcesViewModel()
     @State private var errorMessage: String?
-    // 3.8.308：VPN 开关状态（CZFVPNManager 不是 ObservableObject，
-    // 读 isRunning 落 @State，打开面板时刷新一次、切完再刷新一次）
-    @State private var vpnCoreRunning: Bool = false
     // 3.8.310：添加自定义快捷方式的选单开关（点“+”弹选单，
     // 选设置页或 App 的某个设置加进快捷行）。
     @State private var showCustomSettingsPicker: Bool = false
@@ -5177,14 +5137,6 @@ struct SourcesPanelView: View {
     // 的 czfDirectPage 与 LCTabView 的 sheet）。本地
     // czfDirectDataPage/czfDirectBackupApp/czfPreselectedLoginOnly
     // 三个 @State 一并删掉，不留摆设。
-    // 3.8.309：VPN 节点菜单状态（与 App 页盾牌同款：长按选节点
-    // 挂延迟，点按开关核心；测速结果内存里只存本面板，L134-2 后
-    // 测完也写共用缓存，App 页/VPN 页切过来不再显示“未测速”）。
-    @State private var vpnPingResults: [Int: CZFVPNManager.CZFNodePingResult] = [:]
-    // L134-2：测速结果属于哪个节点列表的快照 + 测量时间（App 页 L58-2 同款）。
-    @State private var vpnPingResultNodes: [String] = []
-    @State private var vpnPingResultsFetchedAt: Date?
-    @State private var vpnPinging: Bool = false
     // 3.8.586（L118）：面板下载在途 URL 集——“下载”按钮没有在途
     // 态，连点两下会起两个 Task 并发下同一个 URL；两个 Task 各下
     // 一份、先后落盘，各弹一次分享框。源页同款有 DownloadHelper
@@ -5206,216 +5158,6 @@ struct SourcesPanelView: View {
     // 法）；第二下直接 return，第一份装完自己报结果。
     // 3.8.543（L160）
     @State private var panelInstallingTweakKeys: Set<String> = []
-
-    // 3.8.309：VPN 开关（与 App 页 toggleVPNCore 同款：先记手动
-    // 切换、再起/停、再刷新状态）。
-    // 3.8.549（L193）：测速窗口内不许亲手起停核心——测速前
-    // stopCoreForPing 已把核心停下并快照，窗口内点“停止核心”
-    // 只是空操作，测完 completion 还会 restartCoreAfterPing
-    // 把核心起回来，用户亲手停核心的意图被 undo（App 页与
-    // 设置页同款按钮都挂 .disabled(vpnPinging)，只坞面板漏了；
-    // 盾牌有 primaryAction，按钮上挂 disabled 盖不住，须在
-    // 函数内守卫）。测速窗口内点“启动核心”同样被拦，无害——
-    // 核心已为测速停下，start() 走探针守卫本来就被拒。
-    private func togglePanelVPNCore() {
-        guard !vpnPinging else { return }
-        // 3.8.900（L574-2）：同 App 页/设置页——三处开关里的第三处，侦察
-        // 只改了前两处、这里漏了：起/停的决定读 manager 现值，别读面板
-        // 镜像（调出时才刷、开着不补刷，子窗口里开标 VPN 的 App 会把
-        // 核心起停、镜像收不到通知）。钉死核心正跑着时镜像仍是“未启
-        // 动”，点“启动核心”走 start() 抢回全局节点、悄悄换 IP。
-        let czfCoreRunningNow = CZFVPNManager.shared.isRunning
-        // 3.8.900（L595-A #1）：同 App 页盾牌开关——文案与现值分叉时不执行，只把镜像刷成现值（见 App 页）。
-        guard vpnCoreRunning == czfCoreRunningNow else {
-            vpnCoreRunning = czfCoreRunningNow
-            return
-        }
-        CZFVPNManager.shared.noteManualCoreToggle(started: !czfCoreRunningNow)
-        // 3.8.900（L577-1）：同 App 页盾牌开关——起/停核心是同步阻塞的 CGoInvoke，主线程直调冻界面；放 manager 的串行队列跑（点按顺序不变），做完回主线程刷新状态、起失败再弹原因（L576-2 同款，只改到后台跑）。noteManualCoreToggle 仍同步记（见设置页同款）。
-        CZFVPNManager.czfCoreStartQueue.async {
-            var czfStartError: String?
-            if czfCoreRunningNow {
-                CZFVPNManager.shared.czfStopFromQueuedToggle() // 3.8.900（L587-A1）：排队停核执行时再验一次，点按后刚开起来的 VPN App 不被悄悄断网（见 V）。
-            } else {
-                // L576-2：起失败要报出来，别静默吞掉——没节点/节点起不来/别处正在测速时 start() 都返回 false，原来返回值直接丢掉，用户点了“启动核心”毫无反应、也无从知道为什么（App 页 toggleVPNCore 的 VPN-6 同款已弹错，设置页状态行也显示 lastError，只坞面板漏了）。用面板已有的 errorMessage + alert 弹（安装/下载报错同款宿主）。
-                if !CZFVPNManager.shared.czfStartFromQueuedToggle() { // 3.8.900（L593-A #1）：排队起核执行时再验一次，点按后刚开起来的钉死 App 不被抢回全局节点（见 V）。
-                    czfStartError = CZFVPNManager.shared.lastError ?? "核心启动失败"
-                }
-            }
-            DispatchQueue.main.async {
-                if let czfStartError = czfStartError {
-                    errorMessage = czfStartError
-                }
-                vpnCoreRunning = CZFVPNManager.shared.isRunning
-            }
-        }
-    }
-
-    // 3.8.309：节点行字（与 App 页 vpnNodeMenuLabel 同款：当前
-    // 节点打 ✓，测过延迟挂毫秒数，失败挂“失败”）。
-    private func panelVPNNodeMenuLabel(idx: Int, link: String) -> String {
-        let name = CZFVPNManager.nodeDisplay(for: link).name
-        var suffix = ""
-        // L134-2：内存结果的下标属于旧列表时不挂延迟——设置页增删/重排
-        // 后下标仍在界内、指的却是另一个节点（App 页 L58-2 同款）。
-        if vpnPingResultNodes == CZFVPNManager.shared.nodeLinks, let r = vpnPingResults[idx] {
-            suffix = r.success ? " · \(r.delay)ms" : " · 失败"
-        }
-        let mark = idx == CZFVPNManager.shared.activeNodeIndex ? "✓ " : ""
-        return mark + name + suffix
-    }
-
-    // 3.8.309：测延迟（与 App 页 toolbarPingNodes 同款：先停核心
-    // 再测、测完重启原来那条；被拒不覆写旧结果；测完自动切最快）。
-    private func panelToolbarPingNodes() {
-        guard !vpnPinging else { return }
-        let links = CZFVPNManager.shared.nodeLinks
-        // 3.8.900（L601-A#1）：起跑时快照活动下标（设置页 startVPNPing 同款）——completion 的自动切最快不认窗口内亲手换的节点，测速中途在节点子菜单点的节点会被自动切盖掉；仅当下标未变才自动切。
-        let czfPingStartActiveIndex = CZFVPNManager.shared.activeNodeIndex
-        guard !links.isEmpty else { return }
-        // 2026-11-24（发热 H-6）：60 秒内不重复全量测（App 页同款）；
-        // 放停核心之前——节流拦下时核心不能停，停了就没人重启它。
-        guard !CZFVPNManager.shared.czfFullPingThrottled() else { return }
-        let pingStoppedCore = CZFVPNManager.shared.stopCoreForPing()
-        vpnPinging = true
-        CZFVPNManager.shared.pingAllNodes { results, rejected in
-            self.vpnPinging = false
-            var bestIndex: Int? = nil
-            // 3.8.726（B-2）：App 页 L573-2 同款守卫——测速期间增删/
-            // 重排节点后，旧快照结果不能再覆写内存、不能再落盘
-            //（savePingResults 按旧 links 裁剪缓存，会清掉新加节点
-            // 的已缓存结果、把已删节点的条目写回去）；只在列表未变
-            // 时写结果与报最快，停过的核心照常重启。
-            let listUnchanged = CZFVPNManager.shared.nodeLinks == links
-            if !rejected, listUnchanged {
-                var stored: [Int: CZFVPNManager.CZFNodePingResult] = [:]
-                for (idx, r) in results.enumerated() { stored[idx] = r }
-                self.vpnPingResults = stored
-                // L134-2：结果按下标记存，快照记下它属于哪个列表（App 页
-                // L58-2 同款）；结果写共用缓存，App 页/VPN 页切过来也
-                // 不再显示“未测速”（App 页 R-3 同款）。
-                self.vpnPingResultNodes = links
-                self.vpnPingResultsFetchedAt = Date()
-                CZFVPNManager.savePingResults(stored, nodes: links)
-                if let best = results.enumerated().filter({ $0.element.success }).min(by: { $0.element.delay < $1.element.delay }) {
-                    bestIndex = best.offset
-                }
-            }
-            if pingStoppedCore {
-                CZFVPNManager.shared.restartCoreAfterPing()
-            }
-            // L134-2：best 是测速起跑时快照 links 里的下标——测速期间去
-            // 设置页增删/重排节点后，照旧下标切会切到错的节点；按链接
-            // 内容换算成当前列表下标，找不到了（已删）就不切（App 页
-            // L58-2 同款）。
-            if let best = bestIndex, best < links.count,
-               let liveIdx = CZFVPNManager.shared.nodeLinks.firstIndex(of: links[best]),
-               CZFVPNManager.shared.activeNodeIndex == czfPingStartActiveIndex,
-               liveIdx != CZFVPNManager.shared.activeNodeIndex {
-                CZFVPNManager.shared.setActiveNode(at: liveIdx)
-            }
-        }
-    }
-
-    // 3.8.309：切到最快（与 App 页 switchToFastestNode 同款：有
-    // 本轮测速结果直接切，没有就先测再切；下标先判界防越界）。
-    private func panelSwitchToFastestNode() {
-        let links = CZFVPNManager.shared.nodeLinks
-        // L134-2：内存结果的下标属于旧列表时（设置页增删/重排后没回过
-        // 本页），先清掉再现场重测——只判 best.key < links.count 不够，
-        // 列表变了下标仍在界内、指的却是另一个节点（App 页 L58-2 同款）。
-        if !vpnPingResults.isEmpty, vpnPingResultNodes != links {
-            vpnPingResults = [:]
-            vpnPingResultNodes = []
-            vpnPingResultsFetchedAt = nil
-        }
-        // 内存结果也会过期：面板常驻、App 连续活过 24h 不重启时，测得的
-        // 旧数仍在内存里，按旧数切会切到次优节点。有测量时间且在 24h
-        // 内才走内存快路，否则现场重测（App 页 L58-2 同款）。
-        let memoryFresh = vpnPingResultsFetchedAt.map { Date().timeIntervalSince($0) <= CZFVPNManager.pingCacheStaleAfter } ?? false
-        if memoryFresh, let best = vpnPingResults.filter({ $0.value.success && $0.key < links.count }).min(by: { $0.value.delay < $1.value.delay }) {
-            CZFVPNManager.shared.setActiveNode(at: best.key)
-            return
-        }
-        panelToolbarPingNodes()
-    }
-
-    // 3.8.309：菜单顶上当前节点名和延迟（与 App 页同款；没测过
-    // 显示“未测速”，没节点显示“暂无节点”）。
-    private var panelVPNCurrentNodeLabel: String {
-        let links = CZFVPNManager.shared.nodeLinks
-        guard !links.isEmpty else { return "暂无节点" }
-        let idx = CZFVPNManager.shared.activeNodeIndex
-        guard idx < links.count else { return "暂无节点" }
-        let name = CZFVPNManager.nodeDisplay(for: links[idx]).name
-        // L134-2：同上，快照与当前列表不一致时不显示旧下标的延迟。
-        if vpnPingResultNodes == links, let r = vpnPingResults[idx] {
-            return r.success ? "当前节点：\(name) · \(r.delay)ms" : "当前节点：\(name) · 失败"
-        }
-        return "当前节点：\(name) · 未测延迟"
-    }
-
-    // 3.8.309：节点子菜单（与 App 页 vpnNodeSubmenu 同款）。
-    @ViewBuilder
-    private var panelVPNNodeSubmenu: some View {
-        Menu("选择节点") {
-            if CZFVPNManager.shared.nodeLinks.isEmpty {
-                Button("暂无节点") {}
-                    .disabled(true)
-            } else {
-                ForEach(Array(CZFVPNManager.shared.nodeLinks.enumerated()), id: \.offset) { idx, link in
-                    Button {
-                        CZFVPNManager.shared.setActiveNode(at: idx)
-                    } label: {
-                        Text(panelVPNNodeMenuLabel(idx: idx, link: link))
-                    }
-                }
-            }
-        }
-    }
-
-    // 3.8.309：VPN 盾牌菜单（与 App 页 vpnShieldMenu 同款：点按
-    // 开关核心，长按弹菜单；图标是小圆底盾牌，绿=开、灰=关）。
-    @ViewBuilder
-    private var panelVPNMenu: some View {
-        Menu {
-            Button(panelVPNCurrentNodeLabel) {}
-                .disabled(true)
-            Button(vpnCoreRunning ? "停止核心" : "启动核心") {
-                togglePanelVPNCore()
-            }
-            Button(vpnPinging ? "测延迟中…" : "测延迟") {
-                panelToolbarPingNodes()
-            }
-            .disabled(vpnPinging || CZFVPNManager.shared.nodeLinks.isEmpty)
-            panelVPNNodeSubmenu
-            Button("切到最快") {
-                panelSwitchToFastestNode()
-            }
-            .disabled(CZFVPNManager.shared.nodeLinks.isEmpty)
-            Button("前往 VPN 设置") {
-                closePanel()
-                DataManager.shared.model.selectedTab = .settings
-            }
-        } label: {
-            // 3.8.315：盾牌常驻实心——之前关时用空心 shield，
-            // 细线条在灰圆底上显得比旁边实心蓝图标小一圈，
-            // 用户 19:40 红条指出跟固定图标对不齐；改成常驻
-            // shield.fill，开关只靠颜色区分（绿=开、灰=关），
-            // 跟旁边实心图标同等视觉分量。
-            Image(systemName: "shield.fill")
-                .font(.system(size: 22))
-                .foregroundStyle(vpnCoreRunning ? .green : .secondary)
-                .frame(width: 40, height: 40)
-                .background(Color(UIColor.secondarySystemBackground))
-                .clipShape(Circle())
-                // 无障碍：纯图标菜单钮补标签，文案与 App 页同款
-                // 盾牌菜单的 Label 标题“VPN”一致。
-                .accessibilityLabel("VPN")
-        } primaryAction: {
-            togglePanelVPNCore()
-        }
-    }
 
     private func closePanel() {
         if let czfPanelClose = czfPanelClose {
@@ -5527,7 +5269,6 @@ struct SourcesPanelView: View {
         switch setting {
         case .schedMin: return isSchedMinOn(for: app)
         case .fixNotify: return app.uiFixLocalNotification
-        case .vpn: return CZFVPNManager.isEnabled(for: app.appInfo)
         case .keepAlive: return isKeepAliveOn(for: app)
         case .jit: return app.uiIsJITNeeded
         case .fixPicker: return app.uiFixFilePickerNew
@@ -5570,7 +5311,6 @@ struct SourcesPanelView: View {
         switch setting {
         case .schedMin: toggleSchedMin(for: app)
         case .fixNotify: app.uiFixLocalNotification.toggle()
-        case .vpn: CZFVPNManager.setEnabled(!CZFVPNManager.isEnabled(for: app.appInfo), for: app.appInfo)
         case .keepAlive: toggleKeepAlive(for: app)
         case .jit: app.uiIsJITNeeded.toggle()
         case .fixPicker: app.uiFixFilePickerNew.toggle()
@@ -5764,8 +5504,6 @@ struct SourcesPanelView: View {
             // 与固定区统一。里面按钮/菜单/拖动一字不动。
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
-                    // VPN：点按开关核心，长按弹节点菜单
-                    panelVPNMenu
                     // 3.8.315：用户 19:39 令——快捷行只留 VPN 默认，
                     // 数据管理固定图标去掉（数据管理仍在设置页里，
                     // 不再占快捷行一个位置）。
@@ -5980,7 +5718,6 @@ struct SourcesPanelView: View {
             .padding(.top, 8)
             .padding(.bottom, 8)
             .onAppear {
-                vpnCoreRunning = CZFVPNManager.shared.isRunning
                 CZFPanelCustomShortcuts.migrateIfNeeded()
                 customShortcuts = CZFPanelCustomShortcuts.items
                 refreshSettingStates()
@@ -6078,7 +5815,6 @@ struct SourcesPanelView: View {
                 // 不留上次滑动的位置）+ 刷新源数据 + 刷新 VPN
                 // 开关状态（与 App 面板同款）
                 proxy.scrollTo("czfSourcesPanelTop", anchor: .top)
-                vpnCoreRunning = CZFVPNManager.shared.isRunning
                 // L113-1：面板的 viewModel 与源页是两个实例，覆盖层常驻、
                 // @StateObject 只建一次；只刷已知 URL 的话，源页新加的
                 // 源进不了面板、删掉的还留着——调出前先按 UserDefaults
@@ -7581,7 +7317,6 @@ enum CZFPanelCustomShortcuts {
 enum CZFPanelAppSetting: String, CaseIterable {
     case schedMin = "schedmin"
     case fixNotify = "fixnotify"
-    case vpn = "vpn"
     case keepAlive = "keepalive"
     case jit = "jit"
     case fixPicker = "fixpicker"
@@ -7603,7 +7338,6 @@ enum CZFPanelAppSetting: String, CaseIterable {
         switch self {
         case .schedMin: return "定时最小化打开"
         case .fixNotify: return "修复本地通知"
-        case .vpn: return "单 App VPN"
         case .keepAlive: return "保活"
         case .jit: return "JIT 启动"
         case .fixPicker: return "修复文件选择器"
@@ -7621,7 +7355,6 @@ enum CZFPanelAppSetting: String, CaseIterable {
         switch self {
         case .schedMin: return "clock.fill"
         case .fixNotify: return "bell.fill"
-        case .vpn: return "shield.fill"
         case .keepAlive: return "heart.fill"
         case .jit: return "bolt.fill"
         case .fixPicker: return "folder.fill"

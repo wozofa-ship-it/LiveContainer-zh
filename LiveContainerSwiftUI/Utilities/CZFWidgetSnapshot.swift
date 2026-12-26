@@ -12,6 +12,9 @@
 //  LCAppIconLight.png 磁盘缓存（LCAppInfo.m:185-222），这里只
 //  读缓存、不生成——没缓存的项小组件显示首字母占位，等用户逛
 //  一次 App 页（网格/列表会后台生成图标写盘）下次同步即有图。
+//  v173（3.8.873）：sync 改为没变跳过重编重写、写盘挪后台、
+//  图标落盘缩到小组件显示尺寸（≤180px），落盘内容口径不变，
+//  见 sync 头注。
 
 import UIKit
 import WidgetKit
@@ -55,6 +58,29 @@ enum CZFWidgetSnapshot {
     /// 排序）。无已装 App 时写空数组（小组件显示空态），旧图标
     /// 一并清掉。写完调 WidgetCenter 刷新时间线，小组件当场
     /// 更新，不用等下次系统轮询。
+    ///
+    /// v173（3.8.873，流畅度第一刀）：落盘内容与口径不变，写盘
+    /// 方式三改——①图标按「源文件 stamp」判变：源文件就是
+    /// cachedIconOnly 实际读的那份（默认 LCAppIconLight.png、
+    /// 自定义图标文件、内置 SideStore 的缓存文件，取法与读序
+    /// 逐一对应），其路径+修改时间+大小组成 stamp；stamp 与
+    /// 上轮写成功后记下的相同、且目标文件还在，本轮跳过该图标
+    /// 的编码与写盘。②快照 JSON 与盘上现有字节逐字节比对，
+    /// 没变不重写；图标与 JSON 都没变时，残留清理与
+    /// reloadAllTimelines 一并跳过（小组件已在显示这份数据，
+    /// 再刷是空转；残留只可能随列表变化出现，而列表变化必
+    /// 带动 JSON 变化、清理随该轮执行）。③真要写的活（PNG
+    /// 编码、写盘、清理、stamp 落盘）挪到 czfWriteQueue 后台
+    /// 串行队列，调用方线程只做列表构建、图标缓存快读与比对。
+    /// stamp 表存 App Group 根目录 CZFWidgetSnapshotStamps.json
+    /// （仅宿主读写，小组件不读，快照数据结构不变）；stamp 只
+    /// 在后台写成功后才记，写失败的项下轮照旧重写；源文件取
+    /// 不到 stamp 的项（图标只在内存里等）不跳过、每轮照写，
+    /// 与旧版行为一致。④图标落盘尺寸（审计第 4 条宿主侧）：
+    /// 源图最长边超过 180px 的先等比缩到 180px 再编码——小
+    /// 组件格子图标按 czfGridMetrics 口径最大约 45pt（@3x＝
+    /// 135px），180px 留足余量，显示清晰度/尺寸/排列不变；
+    /// ≤180px 的源图仍走原样 pngData() 编码，字节与旧版一致。
     static func sync(apps: [LCAppModel]) {
         guard let groupURL = appGroupURL() else { return }
         let pinnedKeySet = Set(LCUtils.appGroupUserDefault.stringArray(forKey: "CZFPinnedPanelApps") ?? [])
@@ -67,8 +93,12 @@ enum CZFWidgetSnapshot {
             if app.appInfo.isHidden && !pinnedKeySet.contains(key) { continue }
             ordered.append(app)
         }
+        let iconsDir = groupURL.appendingPathComponent(iconsDirName, isDirectory: true)
+        czfLoadStampsIfNeeded(groupURL: groupURL)
         var entries: [Entry] = []
         var liveIconNames = Set<String>()
+        // 本轮真要落盘的图标（编码+写盘在后台队列做）。
+        var pendingIcons: [(name: String, image: UIImage, stamp: String?)] = []
         for app in ordered {
             let key = CZFPinnedAppsStore.pinKey(for: app)
             guard let relativeBundlePath = app.appInfo.relativeBundlePath else { continue }
@@ -77,31 +107,224 @@ enum CZFWidgetSnapshot {
             //（容器文件夹名就是 dataUUID，见 CZFAppGridView 复制深链）。
             let folderName = app.uiSelectedContainer?.folderName ?? app.appInfo.dataUUID ?? ""
             var iconFileName = ""
-            // 只读磁盘缓存（快路径），不生成图标：生成是后台活，
-            // 同步调用方（onAppear/固定切换）在主线程，不堵界面。
-            if let icon = CZFAppIconLoader.cachedIconOnly(for: app.appInfo, darkModeIcon: false),
-               let png = icon.pngData() {
+            // czfWidgetIconHeal: 只读磁盘缓存（快路径）；缓存偶发未命中时
+            // 保住 App Group 里上一轮的好图标，绝不把好图删成字母占位；
+            // 同时后台生成补齐，生成完再同步一次（防重入见 czfHealMissingIcon）。
+            if let icon = CZFAppIconLoader.cachedIconOnly(for: app.appInfo, darkModeIcon: false) {
                 iconFileName = "\(key).png"
                 liveIconNames.insert(iconFileName)
-                let iconsDir = groupURL.appendingPathComponent(iconsDirName, isDirectory: true)
-                try? FileManager.default.createDirectory(at: iconsDir, withIntermediateDirectories: true)
-                try? png.write(to: iconsDir.appendingPathComponent(iconFileName), options: .atomic)
+                // v173：源 stamp 没变且目标文件还在 → 跳过编码写盘。
+                let stamp = czfIconSourceStamp(for: app.appInfo)
+                let target = iconsDir.appendingPathComponent(iconFileName)
+                let unchanged = stamp != nil
+                    && FileManager.default.fileExists(atPath: target.path)
+                    && czfRecordedStamp(for: iconFileName) == stamp
+                if !unchanged {
+                    pendingIcons.append((name: iconFileName, image: icon, stamp: stamp))
+                }
+            } else if FileManager.default.fileExists(atPath: iconsDir.appendingPathComponent("\(key).png").path) {
+                // czfWidgetIconHeal: 本轮缓存没命中、上一轮好图标还在盘上——
+                // 继续引用它并计入 live 集，清理逻辑不会删；后台补生成。
+                iconFileName = "\(key).png"
+                liveIconNames.insert(iconFileName)
+                czfHealMissingIcon(app: app, apps: apps)
+            } else {
+                czfHealMissingIcon(app: app, apps: apps)
             }
             entries.append(Entry(key: key, displayName: displayName, relativeBundlePath: relativeBundlePath, folderName: folderName, iconFileName: iconFileName))
         }
         let url = groupURL.appendingPathComponent(fileName)
-        if let data = try? JSONEncoder().encode(entries) {
-            try? data.write(to: url, options: .atomic)
+        let jsonData = try? JSONEncoder().encode(entries)
+        let existingJSON = try? Data(contentsOf: url)
+        let jsonChanged = jsonData != nil && jsonData != existingJSON
+        guard jsonChanged || !pendingIcons.isEmpty else {
+            // 整份没变：JSON 不重写、图标不重编、时间线不空刷。
+            return
         }
-        // 清掉不在本轮列表里的残留图标（只删本目录下 .png，且不在本轮 live 集里）。
-        let iconsDir = groupURL.appendingPathComponent(iconsDirName, isDirectory: true)
-        if let leftovers = try? FileManager.default.contentsOfDirectory(at: iconsDir, includingPropertiesForKeys: nil) {
-            for file in leftovers where file.pathExtension.lowercased() == "png" && !liveIconNames.contains(file.lastPathComponent) {
-                try? FileManager.default.removeItem(at: file)
+        let iconsToWrite = pendingIcons
+        let liveNames = liveIconNames
+        czfWriteQueue.async {
+            let fm = FileManager.default
+            var wroteAny = false
+            if !iconsToWrite.isEmpty {
+                try? fm.createDirectory(at: iconsDir, withIntermediateDirectories: true)
+                var newStamps: [String: String] = [:]
+                for item in iconsToWrite {
+                    let sized = CZFWidgetSnapshot.czfWidgetSizedIcon(item.image)
+                    guard let png = sized.pngData() else { continue }
+                    do {
+                        try png.write(to: iconsDir.appendingPathComponent(item.name), options: .atomic)
+                        wroteAny = true
+                        if let stamp = item.stamp {
+                            newStamps[item.name] = stamp
+                        }
+                    } catch {
+                        // 写失败不记 stamp：下轮同步照旧重写这一项。
+                    }
+                }
+                if !newStamps.isEmpty {
+                    CZFWidgetSnapshot.czfRecordStamps(newStamps, liveNames: liveNames, groupURL: groupURL)
+                }
+            }
+            if jsonChanged, let data = jsonData {
+                do {
+                    try data.write(to: url, options: .atomic)
+                    wroteAny = true
+                } catch {
+                }
+            }
+            // 清掉不在本轮列表里的残留图标（只删本目录下 .png，且不在本轮 live 集里）。
+            if let leftovers = try? fm.contentsOfDirectory(at: iconsDir, includingPropertiesForKeys: nil) {
+                for file in leftovers where file.pathExtension.lowercased() == "png" && !liveNames.contains(file.lastPathComponent) {
+                    do {
+                        try fm.removeItem(at: file)
+                        wroteAny = true
+                    } catch {
+                    }
+                }
+            }
+            if wroteAny {
+                // 部署目标 iOS 15，WidgetCenter（iOS 14+）恒可用，无需 #available。
+                WidgetCenter.shared.reloadAllTimelines()
             }
         }
-        // 部署目标 iOS 15，WidgetCenter（iOS 14+）恒可用，无需 #available。
-        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // czfWidgetIconHeal: 缓存未命中时后台生成图标，生成完重同步一次；
+    // 防重入，一轮只补一个，下一轮同步再补下一个。
+    private static var czfHealing = false
+    private static func czfHealMissingIcon(app: LCAppModel, apps: [LCAppModel]) {
+        guard !czfHealing else { return }
+        czfHealing = true
+        CZFAppIconLoader.loadIconAsync(for: app.appInfo, darkModeIcon: false) { _ in
+            czfHealing = false
+            sync(apps: apps)
+        }
+    }
+
+    // MARK: - v173 同步优化内部（stamp 判变 + 后台写盘 + 图标尺寸）
+
+    /// stamp 表文件名（App Group 根目录，仅宿主读写）。
+    static let stampsFileName = "CZFWidgetSnapshotStamps.json"
+    /// 图标落盘的最长边像素上限（小组件显示尺寸口径，见 sync 头注④）。
+    static let iconMaxPixelSide: CGFloat = 144 // czfWidgetPNGDef: 144px 落盘，归档轻不退占位（原 v173 的 180 收紧）
+
+    /// 后台写盘串行队列：编码/写盘/清理/stamp 落盘都在这里，
+    /// 多轮同步按入队序执行，后一轮的落盘结果盖过前一轮。
+    private static let czfWriteQueue = DispatchQueue(label: "czf.widgetSnapshot.write")
+    private static let czfStateLock = NSLock()
+    private static var czfStampsLoaded = false
+    private static var czfIconStamps: [String: String] = [:]
+
+    /// 进程内首次同步时把盘上的 stamp 表读进内存（之后只读内存、
+    /// 由写盘队列在写成功后回写）。
+    private static func czfLoadStampsIfNeeded(groupURL: URL) {
+        czfStateLock.lock()
+        defer { czfStateLock.unlock() }
+        guard !czfStampsLoaded else { return }
+        czfStampsLoaded = true
+        let url = groupURL.appendingPathComponent(stampsFileName)
+        if let data = try? Data(contentsOf: url),
+           let dict = try? JSONDecoder().decode([String: String].self, from: data) {
+            czfIconStamps = dict
+        }
+    }
+
+    private static func czfRecordedStamp(for iconFileName: String) -> String? {
+        czfStateLock.lock()
+        defer { czfStateLock.unlock() }
+        return czfIconStamps[iconFileName]
+    }
+
+    /// 记下本轮写成功的 stamp（顺手把已不在 live 集里的旧条目
+    /// 剪掉，表不膨胀），并落盘。只在 czfWriteQueue 上调用。
+    private static func czfRecordStamps(_ newStamps: [String: String], liveNames: Set<String>, groupURL: URL) {
+        czfStateLock.lock()
+        for (name, stamp) in newStamps {
+            czfIconStamps[name] = stamp
+        }
+        czfIconStamps = czfIconStamps.filter { liveNames.contains($0.key) }
+        let snapshot = czfIconStamps
+        czfStateLock.unlock()
+        if let data = try? JSONEncoder().encode(snapshot) {
+            try? data.write(to: groupURL.appendingPathComponent(stampsFileName), options: .atomic)
+        }
+    }
+
+    /// 图标源文件的 stamp：路径+修改时间+大小+落盘尺寸规格。
+    /// 源文件的取法与 CZFAppIconLoader.cachedIconOnly 的读序逐一
+    /// 对应（sync 恒用浅色口径）：自定义图标（宿主数据区新位置
+    /// 优先、包内旧位置兜底，与 LCAppInfo.czfCustomIcon 同序）→
+    /// 内置 SideStore 的缓存目录 → 包内 LCAppIconLight.png。
+    /// 源文件不存在（图标只在内存缓存里）时返 nil＝不判变、照写。
+    private static func czfIconSourceStamp(for appInfo: LCAppInfo) -> String? {
+        let fm = FileManager.default
+        var sourcePath: String?
+        if appInfo.czfCustomIcon() != nil {
+            guard let bundlePath = appInfo.bundlePath() else { return nil }
+            let parent = (bundlePath as NSString).deletingLastPathComponent
+            if (parent as NSString).lastPathComponent == "Applications" {
+                let root = (parent as NSString).deletingLastPathComponent
+                let fileName = (bundlePath as NSString).lastPathComponent + ".png"
+                let storage = ((root as NSString).appendingPathComponent("CZFCustomIcons") as NSString).appendingPathComponent(fileName)
+                if fm.fileExists(atPath: storage) {
+                    sourcePath = storage
+                }
+            }
+            if sourcePath == nil {
+                let legacy = (bundlePath as NSString).appendingPathComponent("CZFCustomIcon.png")
+                if fm.fileExists(atPath: legacy) {
+                    sourcePath = legacy
+                }
+            }
+        } else if appInfo is BuiltInSideStoreAppInfo {
+            let path = LCPath.docPath
+                .appendingPathComponent("SideStore/Library/Caches", isDirectory: true)
+                .appendingPathComponent("BuiltInSideStoreIconCache", isDirectory: true)
+                .appendingPathComponent("LCAppIconLight.png").path
+            if fm.fileExists(atPath: path) {
+                sourcePath = path
+            }
+        } else {
+            guard let bundlePath = appInfo.bundlePath() else { return nil }
+            let path = (bundlePath as NSString).appendingPathComponent("LCAppIconLight.png")
+            if fm.fileExists(atPath: path) {
+                sourcePath = path
+            }
+        }
+        guard let path = sourcePath,
+              let attrs = try? fm.attributesOfItem(atPath: path),
+              let mtime = attrs[.modificationDate] as? Date,
+              let size = attrs[.size] as? NSNumber else {
+            return nil
+        }
+        return "\(path)|\(mtime.timeIntervalSince1970)|\(size.int64Value)|s\(Int(iconMaxPixelSide))"
+    }
+
+    /// 落盘前把图标缩到小组件显示尺寸：最长边超过上限才等比
+    /// 缩小（scale=1 渲染，落盘像素＝目标像素）；没超过的原图
+    /// 返回，pngData() 字节与旧版一致。
+    private static func czfWidgetSizedIcon(_ icon: UIImage) -> UIImage {
+        let pixelWidth: CGFloat
+        let pixelHeight: CGFloat
+        if let cg = icon.cgImage {
+            pixelWidth = CGFloat(cg.width)
+            pixelHeight = CGFloat(cg.height)
+        } else {
+            pixelWidth = icon.size.width * icon.scale
+            pixelHeight = icon.size.height * icon.scale
+        }
+        let longest = max(pixelWidth, pixelHeight)
+        guard longest > iconMaxPixelSide, longest > 0 else { return icon }
+        let ratio = iconMaxPixelSide / longest
+        let target = CGSize(width: (pixelWidth * ratio).rounded(), height: (pixelHeight * ratio).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        return renderer.image { _ in
+            icon.draw(in: CGRect(origin: .zero, size: target))
+        }
     }
 
     /// 3.8.732（F-3）：签名快到期快照文件名（App Group 根目录下）。

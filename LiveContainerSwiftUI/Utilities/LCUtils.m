@@ -10,7 +10,7 @@
 #import "../../LiveContainer/LCSharedUtils.h"
 #import "LCAppInfo.h"
 #import "../MultitaskSupport/DecoratedAppSceneViewController.h"
-#import "../../ZSign/zsigner.h"
+#import "../codesign/CodeSigner.h"
 #import "LiveContainerSwiftUI-Swift.h"
 
 // make SFSafariView happy and open data: URLs
@@ -93,26 +93,6 @@
 #pragma mark Code signing
 
 
-+ (void)loadStoreFrameworksWithError2:(NSError **)error {
-    // too lazy to use dispatch_once
-    static BOOL loaded = NO;
-    if (loaded) return;
-
-    void* handle = dlopen("@executable_path/Frameworks/ZSign.dylib", RTLD_GLOBAL);
-    const char* dlerr = dlerror();
-    if (!handle || (uint64_t)handle > 0xf00000000000) {
-        if (dlerr) {
-            *error = [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:1 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Failed to load ZSign: %s", dlerr]}];
-        } else {
-            *error = [NSError errorWithDomain:NSBundle.mainBundle.bundleIdentifier code:1 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Failed to load ZSign: An unknown error occurred."]}];
-        }
-        NSLog(@"[LC] %s", dlerr);
-        return;
-    }
-    
-    loaded = YES;
-}
-
 + (NSURL *)storeBundlePath {
     if ([self store] == SideStore) {
         return [LCSharedUtils.appGroupPath URLByAppendingPathComponent:@"Apps/com.SideStore.SideStore/App.app"];
@@ -129,39 +109,12 @@
     }
 }
 
-+ (NSProgress *)signAppBundleWithZSign:(NSURL *)path completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
-    NSError *error;
-
-    // use zsign as our signer~
-    // Load libraries from Documents, yeah
-    [self loadStoreFrameworksWithError2:&error];
-
-    if (error) {
-        completionHandler(NO, error);
-        return nil;
-    }
-
-    NSLog(@"[LC] starting signing...");
-    
-    NSProgress* ans = [NSClassFromString(@"ZSigner") signWithAppPath:[path path] bundleId:NSBundle.mainBundle.bundleIdentifier cert:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
-    
-    return ans;
++ (NSProgress *)signAppBundleWithURL:(NSURL *)url completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
+    return [SecuritySigner signWithAppURL:url key:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
 }
 
-+ (NSProgress *)signFilesWithZSignWithURLs:(NSArray<NSURL*>*)urls completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
-    NSError *error;
-    [self loadStoreFrameworksWithError2:&error];
-    if (error) {
-        completionHandler(NO, error);
-        return nil;
-    }
-    NSMutableArray *paths = [NSMutableArray arrayWithCapacity:[urls count]];
-    for (NSURL *url in urls) {
-        [paths addObject:url.path];
-    }
-    
-    return [NSClassFromString(@"ZSigner") signMachOPathArr:paths bundleId:NSBundle.mainBundle.bundleIdentifier cert:self.certificateData
-                                                      pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
++ (NSProgress *)signFilesWithURLs:(NSArray<NSURL *> *)urls completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
+    return [SecuritySigner signWithFileURLs:urls key:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
 }
 
 // P3：证书内容 SHA256 + 密码拼成的缓存键（hex）。
@@ -195,12 +148,7 @@
                 return cached;
             }
         }
-        NSError *error;
-        [self loadStoreFrameworksWithError2:&error];
-        if (error) {
-            return nil;
-        }
-        NSString* ans = [NSClassFromString(@"ZSigner") getTeamIdWithCert:keyData pass:password];
+        NSString* ans = [LCCertWrapper certificateWithPKCS12Data:keyData password:password error:nil].organizationalUnit;
         if (ans) {
             @synchronized(teamIdCache) {
                 teamIdCache[cacheKey] = ans;
@@ -208,24 +156,23 @@
         }
         return ans;
     }
-    NSError *error;
-    [self loadStoreFrameworksWithError2:&error];
-    if (error) {
-        return nil;
-    }
-    NSString* ans = [NSClassFromString(@"ZSigner") getTeamIdWithCert:keyData pass:password];
-    return ans;
+    return [LCCertWrapper certificateWithPKCS12Data:keyData password:password error:nil].organizationalUnit;
 }
 
-+ (int)validateCertificateWithCompletionHandler:(void(^)(int status, NSDate *expirationDate, NSString *organizationalUnitName, NSString *error))completionHandler {
-    NSError *error;
-    NSData *certData = [LCUtils certificateData];
-    if (error) {
-        return -6;
-    }
-    [self loadStoreFrameworksWithError2:&error];
-    int ans = [NSClassFromString(@"ZSigner") checkCert:certData pass:[LCSharedUtils certificatePassword] completionHandler:completionHandler];
-    return ans;
++ (void)validateCertificateWithCompletionHandler:(void (^)(int status, NSDate *expirationDate, NSString *organizationalUnitName, NSString *error))completionHandler {
+    NSData *data = self.certificateData;
+    NSString *password = LCSharedUtils.certificatePassword;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *error;
+        LCCertWrapper *certificate = [LCCertWrapper certificateWithPKCS12Data:data password:password error:&error];
+        BOOL valid = certificate && [certificate checkValidityWithError:&error];
+        int status = valid ? 0 : (error.code == errSecCertificateRevoked ? 1 : 2);
+        NSDate *expirationDate = certificate.notValidAfter;
+        NSString *teamId = certificate.organizationalUnit;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completionHandler(status, expirationDate, teamId, status == 2 ? error.localizedDescription : nil);
+        });
+    });
 }
 
 #pragma mark JIT
@@ -323,16 +270,17 @@
     
     // Sign the test app bundle
 
-    [LCUtils signFilesWithZSignWithURLs:@[[NSURL fileURLWithPath:tmpLibPath]]
+    [LCUtils signFilesWithURLs:@[[NSURL fileURLWithPath:tmpLibPath]]
                   completionHandler:^(BOOL success, NSError *_Nullable error) {
         signSuccess = success;
         signError = error;
         dispatch_semaphore_signal(sema);
     }];
 
-    // 3.8.500（L19）：等 ZSigner 回调不能无限等——zsign.mm 的
+    // 3.8.500（L19）：等签名回调不能无限等——旧 ZSigner 的
     // dispatch_group_wait 是 DISPATCH_TIME_FOREVER，单个文件签名
     // 卡住时回调永远不来，这里跟着永远等、诊断页转圈永远不停
+    // （v169 换上游 Security.framework 签名器后兜底保留）。
     // （后台线程，不冻主界面，但测试永远没结果）。5 分钟超时
     // 按失败走（与 Swift 侧签名超时同款）；迟来的回调只 signal
     // 一个没人等的信号量，无害。
@@ -475,8 +423,9 @@
     }
     
     NSData* newEntitlementData = [NSPropertyListSerialization dataWithPropertyList:dict format:NSPropertyListXMLFormat_v1_0 options:0 error:error];
-    [LCUtils loadStoreFrameworksWithError2:error];
-    BOOL adhocSignSuccess = [NSClassFromString(@"ZSigner") adhocSignMachOAtPath:execFromPath.path bundleId:infoDict[@"CFBundleIdentifier"] entitlementData:newEntitlementData];
+    if (!newEntitlementData) return nil;
+
+    BOOL adhocSignSuccess = [SecuritySigner adhocSignMachOAtPath:execFromPath bundleId:infoDict[@"CFBundleIdentifier"] entitlementData:newEntitlementData];
     if (!adhocSignSuccess) {
         *error = [NSError errorWithDomain:@"archiveIPAWithBundleName" code:-1 userInfo:@{NSLocalizedDescriptionKey:@"Failed to adhoc sign main executable!"}];
         return nil;

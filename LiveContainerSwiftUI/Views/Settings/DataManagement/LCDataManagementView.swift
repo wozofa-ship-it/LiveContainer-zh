@@ -1203,7 +1203,7 @@ struct LCDataManagementView : View {
             } header: {
                 Text("设置备份")
             } footer: {
-                Text("把节点列表、每个 App 的 VPN 标记、窗口位置、手势灵敏度等 CZF 设置，连同 App 排序、固定区图标顺序与快捷行图标顺序、定时备份/定时清理设置、已添加源，一起打包成一个 JSON 文件（CZFSettingsBackup.json）。点「导出设置」直接存：本地文稿根目录一份，你在下面选的备份文件夹里自动也一份；改了 App 排序、每次备份 App 时那份都会自动刷新。换机或重装后导入即可恢复；App 排序与固定区顺序导入后直接生效，其余设置重启 LiveContainer 后生效。想多一层保护可用「导出设置（加密）」：同一份设置用你设的密码加密存成 CZFSettingsBackup-加密.json，「导入设置」选它时会先让你输密码；密码忘了谁也解不开。")
+                Text("把窗口位置、手势灵敏度等 CZF 设置，连同 App 排序、固定区图标顺序与快捷行图标顺序、定时备份/定时清理设置、已添加源，一起打包成一个 JSON 文件（CZFSettingsBackup.json）。点「导出设置」直接存：本地文稿根目录一份，你在下面选的备份文件夹里自动也一份；改了 App 排序、每次备份 App 时那份都会自动刷新。换机或重装后导入即可恢复；App 排序与固定区顺序导入后直接生效，其余设置重启 LiveContainer 后生效。想多一层保护可用「导出设置（加密）」：同一份设置用你设的密码加密存成 CZFSettingsBackup-加密.json，「导入设置」选它时会先让你输密码；密码忘了谁也解不开。")
             }
             .fileImporter(isPresented: $showSettingsImporter, allowedContentTypes: [UTType.json]) { result in
                 switch result {
@@ -2973,11 +2973,6 @@ struct LCDataManagementView : View {
     @discardableResult
     static func applySettingsDictionary(_ dict: [String: Any]) -> (count: Int, sortRestored: Bool) {
         var count = 0
-        // 3.8.900（L599-A #1/#2）：恢复前先记下宿主代理与轮换开关的现值——下面循环直写 CZF 键，值变了要补开关副作用（见循环后）；现值必须在写之前取。
-        let czfHostProxyBefore = CZFVPNManager.isHostProxyEnabled
-        let czfAutoRotateBefore = CZFVPNManager.isAutoRotateEnabled
-        // 3.8.900（L600-A #1）：恢复前先记下核心“上次开着”位——下面循环直写 CZF 键会把它也写回备份里的旧值（见循环后），现值必须在写之前取。
-        let czfCoreWasRunningBefore = UserDefaults.standard.object(forKey: "CZFVPNCoreWasRunning") as? Bool
         for (key, value) in dict {
             if Self.settingsBackupAppGroupKeys.contains(key) {
                 LCUtils.appGroupUserDefault.set(value, forKey: key)
@@ -2986,37 +2981,6 @@ struct LCDataManagementView : View {
                 UserDefaults.standard.set(value, forKey: key)
                 count += 1
             }
-        }
-        // 3.8.900（L600-A #1）：核心“上次开着”位是运行态、不是设置——备份写盘时核心在跑就记 true，亲手停核心后 stop() 已写回 false；恢复直写会把旧 true 写回来，下次进前台 prewarmIfNeeded（LCTabView onAppear/回前台，ignoringSuppression: true）见 true 就把刚亲手停的核心又起回来。恢复不碰它，留现值。
-        if let czfCoreWasRunningBefore {
-            UserDefaults.standard.set(czfCoreWasRunningBefore, forKey: "CZFVPNCoreWasRunning")
-        } else {
-            UserDefaults.standard.removeObject(forKey: "CZFVPNCoreWasRunning")
-        }
-        // 3.8.900（L599-A #1）：恢复把宿主代理开关翻了——备份含全部 CZF 前缀键（writeCZFSettingsBackup 按前缀扫），恢复按前缀直写 UserDefaults，Toggle 的 onChange（S:744-777）走不到：关了不排待停（核心无限空转）、开了不起核心（开关显示开、源下载却直连）。只在值真变了时补副作用，与现值相同是空操作；排停走主线程（读坞表 @Published），与 S 同款口径。
-        if let czfHostProxyRestored = dict["CZFVPNHostProxyEnabled"] as? Bool, czfHostProxyRestored != czfHostProxyBefore {
-            if czfHostProxyRestored {
-                CZFVPNManager.czfCoreStartQueue.async {
-                    CZFVPNManager.shared.ensureRunningForHost()
-                }
-            } else {
-                DispatchQueue.main.async {
-                    if #available(iOS 16.0, *),
-                       (MultitaskMode(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCMultitaskMode")) ?? .virtualWindow) == .virtualWindow {
-                        let stillHasFlagged = MultitaskDockManager.shared.apps.contains { app in
-                            guard let info = app.appInfo else { return false }
-                            return CZFVPNManager.isEnabled(for: info)
-                        }
-                        CZFVPNManager.shared.noteRunningAppsChanged(stillHasFlagged: stillHasFlagged)
-                    } else if #available(iOS 16.0, *) {
-                        CZFVPNManager.shared.noteRunningAppsChanged(stillHasFlagged: false)
-                    }
-                }
-            }
-        }
-        // 3.8.900（L599-A #2）：恢复把轮换开关翻成开——同款绕过：setAutoRotate(true) 才排巡检，恢复直写键不排，开关显示开、死节点却不轮换；翻成关时巡检入口守卫自愈（rotateCheck 验开关），只补开那路。
-        if let czfAutoRotateRestored = dict["CZFVPNAutoRotate"] as? Bool, czfAutoRotateRestored != czfAutoRotateBefore, czfAutoRotateRestored {
-            CZFVPNManager.setAutoRotate(true)
         }
         // 排序键写回来了：当场让排序管理器重读重排，列表立即
         // 按恢复的顺序走，不用等重启（以前只改了 defaults，
@@ -3034,15 +2998,6 @@ struct LCDataManagementView : View {
         // 打开即按新顺序走，无需另调。
         if dict["CZFPinnedPanelApps"] != nil {
             DispatchQueue.main.async { CZFPinnedAppsStore.shared.reload() }
-        }
-        // 优5（3.8.277）：节点列表/活动下标写回来了：核心在跑
-        // 时经现成入口重启切过去（applyActiveNodeChange 只在
-        // 活动链接真变了时重启；测速窗口内推迟到收尾跟随），
-        // 不需重启 App；核心停着下次启动现读。起核心是同步
-        // 阻塞的 CGoInvoke，放 detached 跑，不冻调用线程
-        //（导入在主线程、恢复在后台任务里都一样）。
-        if dict["CZFVPNNodeLinks"] != nil || dict["CZFVPNNodeLink"] != nil || dict["CZFVPNActiveNodeIndex"] != nil {
-            Task.detached(priority: .userInitiated) { CZFVPNManager.shared.applyRestoredNodeSettings() }
         }
         return (count, sortRestored)
     }
@@ -7948,10 +7903,12 @@ struct LCDataManagementView : View {
         for urlString in stored {
             guard let sourceURL = URL(string: urlString) else { continue }
             do {
-                // 3.8.547（L184）：源表会变，走 freshData 绕开 URLCache 取新鲜数据——
+                // 3.8.547（L184）：源表会变，走无缓存抓取绕开 URLCache 取新鲜数据——
                 // 同 L181-1（源页/图标/订阅）机理；恢复缺 App 时拉到缓存旧字节，
                 // downloadURL 还是旧版的，缺 App 就装上旧版（L79/L80 同款害处）。
-                let (data, response) = try await CZFVPNManager.freshData(from: sourceURL)
+                var czfSourceRequest = URLRequest(url: sourceURL)
+                czfSourceRequest.cachePolicy = .reloadIgnoringLocalCacheData
+                let (data, response) = try await URLSession.shared.data(for: czfSourceRequest)
                 // 404 等错误页也可能落盘成“源表”再解析；先验状态，
                 // 非 2xx 直接跳过这个源，别把错误页当源表解析。
                 guard let httpResponse = response as? HTTPURLResponse,

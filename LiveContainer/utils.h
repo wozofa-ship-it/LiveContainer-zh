@@ -11,8 +11,15 @@ int csops_audittoken(pid_t pid, unsigned int ops, void * useraddr, size_t usersi
 #define CS_DEBUGGED 0x10000000
 int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 void os_unfair_recursive_lock_lock_with_options(void* lock, uint32_t options);
+// Xcode 27.3 SDK 起 os/recursive_lock.h 已带正式声明（参数为
+// os_unfair_recursive_lock_t），自带 void* 版声明与之冲突；
+// 有 SDK 头就用 SDK 的，没有才自带声明（CI Xcode 26.2 兼容）。
+#if __has_include(<os/recursive_lock.h>)
+#include <os/recursive_lock.h>
+#else
 void os_unfair_recursive_lock_unlock(void* lock);
 bool os_unfair_recursive_lock_trylock(void* lock);
+#endif
 bool os_unfair_recursive_lock_tryunlock4objc(void* lock);
 
 struct dyld_all_image_infos *_alt_dyld_get_all_image_infos(void);

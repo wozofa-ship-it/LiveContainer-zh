@@ -121,7 +121,6 @@ struct LCAppSettingsView: View {
     @State private var czfCustomIconPickerShow = false
     @State private var czfCustomIconTick = 0
     /// 单 App VPN 指定节点改动后自增，逼设置页重读一遍节点行。
-    @State private var vpnNodeTick = 0
 
     /// 每 App 保活开关：白名单文件不存在 = 全保，开关显示开；
     /// 文件存在 = 只有名单里的 App 保活。改完需重开该 App 生效
@@ -253,51 +252,6 @@ struct LCAppSettingsView: View {
         }
     }
 
-    /// 单 App VPN 的节点行：跟随全局或给这个 App 单独指定一个
-    /// 节点（延迟敏感的 App 指到最快的那个）。核心只有一个，
-    /// 打开这个 App 时若核心正跑在别的节点上会按它的节点重启。
-    private var vpnNodeRow: some View {
-        let links = CZFVPNManager.shared.nodeLinks
-        let current = CZFVPNManager.nodeOverride(for: model.appInfo)
-        let _ = vpnNodeTick
-        return Menu {
-            Button {
-                CZFVPNManager.setNodeOverride(nil, for: model.appInfo)
-                vpnNodeTick += 1
-            } label: {
-                if current == nil {
-                    Label("跟随全局", systemImage: "checkmark")
-                } else {
-                    Text("跟随全局")
-                }
-            }
-            ForEach(links, id: \.self) { link in
-                Button {
-                    CZFVPNManager.setNodeOverride(link, for: model.appInfo)
-                    vpnNodeTick += 1
-                } label: {
-                    let d = CZFVPNManager.nodeDisplay(for: link)
-                    if current == link {
-                        Label(d.detail.isEmpty ? d.name : "\(d.name)（\(d.detail)）", systemImage: "checkmark")
-                    } else {
-                        Text(d.detail.isEmpty ? d.name : "\(d.name)（\(d.detail)）")
-                    }
-                }
-            }
-        } label: {
-            HStack {
-                LCSettingsIcon(systemName: "server.rack", color: LCThemeColor.accent)
-                Text("使用节点")
-                Spacer()
-                Text(current.map { CZFVPNManager.nodeDisplay(for: $0).name } ?? "跟随全局")
-                    .foregroundStyle(.gray)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2)
-                    .foregroundStyle(.gray)
-            }
-        }
-    }
-
     private func saveSchedMinSettings() {
         let bid = schedMinBundleId
         guard !bid.isEmpty else { return }
@@ -334,7 +288,7 @@ struct LCAppSettingsView: View {
         }
         .navigationTitle(appInfo.displayName())
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { loadSchedMinSettings(); loadKeepAliveSetting(); vpnNodeTick += 1 }
+        .onAppear { loadSchedMinSettings(); loadKeepAliveSetting() }
         // #17：从后台切回前台时重读一次（别处改了同一批键后本页不再显示旧值）
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             loadSchedMinSettings()
@@ -971,50 +925,6 @@ struct LCAppSettingsView: View {
 
     // O-14：由 LCAppSettingsView.body 拆出，只拆表达式不改逻辑、不改显示顺序。
     @ViewBuilder private var czfAppSettingsVPN: some View {
-            Section {
-                Toggle(isOn: Binding(
-                    get: { CZFVPNManager.isEnabled(for: model.appInfo) },
-                    set: { CZFVPNManager.setEnabled($0, for: model.appInfo) }
-                )) {
-                    HStack {
-                        LCSettingsIcon(systemName: "shield.fill", color: .green)
-                        Text("VPN 打开（内置节点）")
-                    }
-                }
-                if CZFVPNManager.isEnabled(for: model.appInfo) {
-                    vpnNodeRow
-                    // 功能③第三阶段：这个 App 的分流规则（跟随
-                    // 全局或用自己的一套）。状态文案靠 vpnNodeTick
-                    // 在回到本页时重读（onAppear 里自增，与节点行
-                    // 同一个刷新口径）。
-                    NavigationLink {
-                        CZFVPNAppRouteRulesView(appInfo: model.appInfo)
-                    } label: {
-                        HStack {
-                            LCSettingsIcon(systemName: "arrow.triangle.branch", color: LCThemeColor.accent)
-                            Text("分流规则")
-                            Spacer()
-                            Text(CZFVPNManager.routeRulesUseOwn(for: model.appInfo) ? "用自己的一套" : "跟随全局")
-                                .foregroundStyle(.gray)
-                        }
-                    }
-                }
-                if let stats = CZFVPNManager.proxyStatsText(for: model.appInfo) {
-                    Text(stats)
-                        .font(.caption)
-                        .foregroundStyle(.gray)
-                    if CZFVPNManager.proxySelfTestFailed(for: model.appInfo) {
-                        Text("自检 0：代理钩子没装上，流量没走节点，重开 App 再看。")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                }
-            } header: {
-                Text("单App VPN")
-            } footer: {
-                Text("开启后这个 App 的流量走内置节点出网（节点链接在「模块 → VPN」里填）。没有专属模块目录时会自动建一个名为 CZFVPN 的目录。改完需重开该 App 生效。")
-            }
-
             Section {
                 Toggle(isOn: Binding(
                     get: { keepAliveOn },

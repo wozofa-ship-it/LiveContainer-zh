@@ -5,20 +5,18 @@
 //  第十五版新增：日志导出汇集（借鉴 TreeNB 排障体验第二项）。
 //  只读汇集仓内已经落盘的日志，拼成一个文本文件走系统分享，
 //  方便用户出问题时把日志发出来定位，不用口头描述。
-//  不新造任何日志写入：VPN 双核日志与 CZF-HitTest 诊断日志
-//  的写入、轮转逻辑一概不碰，本文件只读它们的尾部。
+//  不新造任何日志写入：CZF-HitTest 诊断日志的写入、轮转
+//  逻辑一概不碰，本文件只读它们的尾部。
 //
 //  汇集范围（均为已落盘文件）：
-//  - VPN 核心日志：CZFVPNManager.coreLogTail（sing-box.log +
-//    Xray error.log，其内部已逐行脱敏）
-//  - 核心轮转旧日志：sing-box.log.1 / error.log.1 的尾部
 //  - 多任务/启动诊断：Documents/CZF-HitTest.log 的尾部
 //    （含 [CZF-Launch] guest 启动诊断行）
 //  - 最近启动失败记录：第十六版 CZFLaunchFailureLog 的持久
 //    记录（经典模式没起来过的 App，最多 5 条，逐行同款脱敏）
-//  这几类逐行过 CZFVPNManager.sanitizeCoreLogLine 同款脱敏
-//  （链接 userinfo、query、password/token/uuid 等凭证、
-//  Authorization、IPv4 均抹除）；域名与源地址不在该规则的
+//  这几类逐行过 sanitizeLogLine 脱敏（原 CZFVPNManager 的
+//  sanitizeCoreLogLine，3.8.871 删 VPN 时原样迁入本文件）：
+//  链接 userinfo、query、password/token/uuid 等凭证、
+//  Authorization、IPv4 均抹除；域名与源地址不在该规则的
 //  脱敏范围内，靠入口处的一句话明示提醒用户只发给信任的人。
 //
 
@@ -59,22 +57,11 @@ enum LCLogExporter {
         out.append("系统版本：iOS \(UIDevice.current.systemVersion)")
         out.append("说明：以下为 App 内已落盘日志的尾部汇集，已按 App 内既有规则脱敏（链接密码、token、IP 等已抹除）；域名、源地址等仍可能出现，请只发给信任的人。")
         out.append("")
-        out.append("====== VPN 核心日志（sing-box / Xray error）======")
-        out.append(CZFVPNManager.coreLogTail(maxLinesPerFile: 300))
-        out.append("")
-        out.append(contentsOf: rotatedSection(
-            title: "sing-box 旧日志（轮转 .1）",
-            url: URL(fileURLWithPath: CZFVPNManager.singBoxLogURL.path + ".1")))
-        out.append("")
-        out.append(contentsOf: rotatedSection(
-            title: "Xray error 旧日志（轮转 .1）",
-            url: URL(fileURLWithPath: CZFVPNManager.xrayErrorLogURL.path + ".1")))
-        out.append("")
         out.append("====== 多任务 / 启动诊断日志（CZF-HitTest.log，尾部）======")
         let hitTestURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CZF-HitTest.log")
         if let lines = tailLines(hitTestURL, maxBytes: 256 * 1024, maxLines: 400) {
-            out.append(contentsOf: lines.map { CZFVPNManager.sanitizeCoreLogLine($0) })
+            out.append(contentsOf: lines.map { sanitizeLogLine($0) })
         } else {
             out.append("（无日志文件）")
         }
@@ -82,18 +69,18 @@ enum LCLogExporter {
         out.append("====== 最近启动失败记录（经典模式）======")
         out.append(contentsOf: CZFLaunchFailureLog.exportText()
             .components(separatedBy: "\n")
-            .map { CZFVPNManager.sanitizeCoreLogLine($0) })
+            .map { sanitizeLogLine($0) })
         return out.joined(separator: "\n")
     }
 
-    private static func rotatedSection(title: String, url: URL) -> [String] {
-        var out = ["====== \(title) ======"]
-        if let lines = tailLines(url, maxBytes: 128 * 1024, maxLines: 300) {
-            out.append(contentsOf: lines.map { CZFVPNManager.sanitizeCoreLogLine($0) })
-        } else {
-            out.append("（无日志文件）")
-        }
-        return out
+    private static func sanitizeLogLine(_ line: String) -> String {
+        var s = line
+        s = s.replacingOccurrences(of: "://[^/\\s@]+@", with: "://***@", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\?[^\\s]*", with: "?***", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?i)\\b(password|passwd|pwd|obfs[-_]?password|secret|token|api[-_]?key|private[-_]?key|uuid|key)\\s*[:=]\\s*[^\\s,;\"']+", with: "$1=***", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?i)(authorization:\\s*)\\S+", with: "$1***", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?\\b", with: "***", options: .regularExpression)
+        return s
     }
 
     /// 只读文件尾部 maxBytes 字节，取最后 maxLines 行；文件不存在/

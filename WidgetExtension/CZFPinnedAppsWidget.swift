@@ -47,18 +47,22 @@
 //  ①系统默认（kind CZFPinnedAppsWidget，即 v165 本体，老用
 //  户已添加的组件不受影响）；②液态玻璃（kind
 //  CZFPinnedAppsGlassWidget，containerBackground 走材质底）；
-//  ③透明（kind CZFPinnedAppsClearWidget，壁纸裁图法：用户在
-//  主 App「设置 › 界面 › 小组件透明背景」传空桌面截图并选好
-//  尺寸/位置，主 App 按机型几何裁出对应图存进 App Group，
-//  本变体以该图为 containerBackground；没配好时组件内显示
-//  一行引导文案，不白屏、不出系统占位字）。
+//  ③透明（kind CZFPinnedAppsClearWidget；v166–v175 为壁纸
+//  裁图法，v176 起改系统级无底，见下段）。
 //  三变体共用同一 CZFWidgetProvider 与同一网格视图（材质只
 //  是视图的一个参数 + 背景构造不同），快照与深链口径不变。
-//  裁片文件名约定（与主 App 侧 CZFWidgetClearBackground 逐
-//  字一致，两边各一份、改名须同步）：
-//  CZFWidgetClearBG-{small|medium|large}-{light|dark}.png，
-//  放在 App Group 根目录；当前外观取不到对应图时退另一外观
-//  的图（用户只传了一张时两外观共用）。
+//
+//  v176（用户 2026-12-06 亲点，移植 Daymark 1.1.5 的做法）：
+//  透明变体改「系统级无底」——扩展进程里的
+//  CZFWidgetClearBackdrop 在系统来取组件描述符时，把本 kind
+//  的 CHSWidgetDescriptor 改成 transparent，系统根本不给它
+//  画默认底卡，图标直接浮在真壁纸上。不再需要截图/选壁纸
+//  图/校准位置，换壁纸、挪位置、深浅色都不受影响。裁图法
+//  整套随本版删除（主 App 侧 CZFWidgetClearBackground、
+//  设置页与入口、小组件侧裁片读取与未配置引导态）；钩子
+//  自检不过时本变体退回普通底卡（背景 Color.clear，与系统
+//  默认变体的合成结果一致），不白屏。原理与边界见
+//  v176-work/daymark-transparent-study.md。
 
 import SwiftUI
 import WidgetKit
@@ -71,7 +75,9 @@ enum CZFWidgetMaterial {
     case system
     /// 液态玻璃：材质底（磨砂半透，透出程度以系统合成为准）。
     case glass
-    /// 透明（裁图）：以 App Group 里的壁纸裁片为背景。
+    /// 透明（v176 起系统级无底）：背景 Color.clear，靠
+    /// CZFWidgetClearBackdrop 把描述符标成 transparent、
+    /// 系统不画底卡。
     case clear
 }
 
@@ -99,7 +105,9 @@ struct CZFWidgetTimelineEntry: TimelineEntry {
 
 struct CZFWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> CZFWidgetTimelineEntry {
-        CZFWidgetTimelineEntry(date: Date(), apps: [])
+        // czfWidgetPlaceholderReal: 占位也读真快照，重启/归档未赶上时
+        // 先摆真图标，不摆空面/字母格。
+        loadEntry()
     }
 
     func getSnapshot(in context: Context, completion: @escaping (CZFWidgetTimelineEntry) -> Void) {
@@ -110,7 +118,9 @@ struct CZFWidgetProvider: TimelineProvider {
         let entry = loadEntry()
         // 快照由主 App 固定/进 App 页时写盘并调 WidgetCenter 刷新；
         // 这里再给 30 分钟兜底轮询，兜住主 App 侧刷新没触发的情况。
-        let next = Date().addingTimeInterval(30 * 60)
+        // czfWidgetRetrySoon: 空/缺图时 5 分钟自愈重试，齐全才 30 分钟。
+        let incomplete = entry.apps.isEmpty || entry.apps.prefix(64).contains { $0.icon == nil }
+        let next = Date().addingTimeInterval(incomplete ? 5 * 60 : 30 * 60)
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
 
@@ -127,7 +137,17 @@ struct CZFWidgetProvider: TimelineProvider {
         let apps = decoded.map { item -> CZFWidgetApp in
             var image: UIImage?
             if !item.iconFileName.isEmpty {
-                image = UIImage(contentsOfFile: iconsDir.appendingPathComponent(item.iconFileName).path)
+                // czfWidgetThumb: 读入即缩略到 144px，归档帧轻不退占位。
+                if let raw = UIImage(contentsOfFile: iconsDir.appendingPathComponent(item.iconFileName).path) {
+                    let maxPx: CGFloat = 144
+                    if raw.size.width > maxPx || raw.size.height > maxPx {
+                        let sc = maxPx / max(raw.size.width, raw.size.height)
+                        let target = CGSize(width: raw.size.width * sc, height: raw.size.height * sc)
+                        image = UIGraphicsImageRenderer(size: target).image { _ in
+                            raw.draw(in: CGRect(origin: .zero, size: target))
+                        }
+                    } else { image = raw }
+                }
             }
             return CZFWidgetApp(entry: item, icon: image, launchURL: Self.launchURL(for: item))
         }
@@ -156,7 +176,6 @@ struct CZFPinnedAppsWidgetView: View {
     /// v166：材质变体（默认 .system 与 v165 行为逐字一致）。
     var material: CZFWidgetMaterial = .system
     @Environment(\.widgetFamily) var family
-    @Environment(\.colorScheme) var colorScheme
 
     // v164 定版规格（用户 2026-12-05 19:31–19:32 亲定）：小号
     // 3 列×3 行＝9 个、中号 7 列×3 行＝21 个、大号 7 列×6 行＝42 个
@@ -167,11 +186,27 @@ struct CZFPinnedAppsWidgetView: View {
     // 块）。格面只放图标：参照用户给的启动器组件形态（纯图标
     // 网格），且 7 列/3×3 带名字物理上排不下；名字进无障碍标签，
     // 点按仍经各自深链启动。
-    private var czfColumns: Int { family == .systemSmall ? 3 : 7 }
+    //
+    // v178 加密（用户 2026-12-06 20:45「桌面图标太少了」）：
+    // 按 harness178 探针实测内容区（小 137.9×137.9、中
+    // 339.2×137.9、大 339.2×355.2，iPhone Pro Max 档）重算
+    // 行列——小 4 列×4 行＝16（+78%）、中 9 列×4 行＝36
+    // （+71%）、大 8 列×8 行＝64（+52%）。硬约束：图标不小于
+    // 32pt（小/中恰为 32.0、大 37.5）；小/中的间隙下限随之收
+    // 到 3.3pt（内容区被行列数吃满后的实算间隙，见
+    // czfGridMetrics 的 minGap 口径），大号仍 5.5pt。快照侧
+    // 本就全量写已装 App、无 cap，格数只由本规格决定。
+    private var czfColumns: Int {
+        switch family {
+        case .systemSmall: return 4
+        case .systemMedium: return 9
+        default: return 8
+        }
+    }
     private var czfRows: Int {
         switch family {
-        case .systemSmall, .systemMedium: return 3
-        default: return 6
+        case .systemSmall, .systemMedium: return 4
+        default: return 8
         }
     }
     private var czfCap: Int { czfColumns * czfRows }
@@ -197,7 +232,12 @@ struct CZFPinnedAppsWidgetView: View {
     {
         let cols = czfColumns
         let rows = max(1, min(czfRows, (appCount + cols - 1) / cols))
-        let minGap: CGFloat = 7
+        // v178：间隙下限按家族分档——小/中内容区被加密行列吃
+        // 紧，下限 3.3pt 才能保住图标 32pt 的硬线（实测内容区
+        // 下小/中图标恰 32.0、实算间隙 3.3–6.4）；大号内容区
+        // 宽裕，下限 5.5pt，图标 37.5、间隙 5.6/7.9。自适应
+        // 公式不变：先按此下限算最大图标径，剩余仍均匀摊回。
+        let minGap: CGFloat = family == .systemLarge ? 5.5 : 3.3
         let byWidth = (contentSize.width - CGFloat(cols - 1) * minGap) / CGFloat(cols)
         let byHeight = (contentSize.height - CGFloat(rows - 1) * minGap) / CGFloat(rows)
         let icon = (min(byWidth, byHeight) * 2).rounded(.down) / 2
@@ -226,83 +266,25 @@ struct CZFPinnedAppsWidgetView: View {
         }
     }
 
-    /// v166 背景构造：系统默认＝Color.clear（v165 现状）；
+    /// 背景构造：系统默认＝Color.clear（v165 现状）；
     /// 液态玻璃＝材质填充（快照合成时呈磨砂半透）；透明＝
-    /// App Group 裁片图拉满整帧（裁片即按本组件帧裁的，宽高
-    /// 比与帧一致、直接 resizable 拉伸即像素对位）；透明变体
-    /// 没配到裁片时退 Color.clear（系统卡托住引导文案）。
+    /// Color.clear（v176：无底由描述符 transparent 标记在
+    /// 系统侧成立，视图侧不需要再给任何图；钩子没生效时
+    /// 系统垫默认底卡，与系统默认变体同观感）。
     @ViewBuilder
     private var czfBackground: some View {
         switch material {
-        case .system:
+        case .system, .clear:
             Color.clear
         case .glass:
             Rectangle()
                 .fill(.ultraThinMaterial)
-        case .clear:
-            if let image = czfClearImage {
-                Image(uiImage: image)
-                    .resizable()
-            } else {
-                Color.clear
-            }
         }
-    }
-
-    /// 透明变体的裁片（按本组件尺寸 + 当前外观从 App Group
-    /// 读；当前外观没图退另一外观——用户只传一张时共用）。
-    /// 文件名约定见文件头 v166 注。
-    private var czfClearImage: UIImage? {
-        guard material == .clear,
-              let groupURL = LCSharedUtils.appGroupPath() else { return nil }
-        let fam: String
-        switch family {
-        case .systemSmall: fam = "small"
-        case .systemMedium: fam = "medium"
-        default: fam = "large"
-        }
-        let first = colorScheme == .dark ? "dark" : "light"
-        let second = colorScheme == .dark ? "light" : "dark"
-        for mode in [first, second] {
-            let url = groupURL.appendingPathComponent("CZFWidgetClearBG-\(fam)-\(mode).png")
-            if let raw = UIImage(contentsOfFile: url.path), let cg = raw.cgImage {
-                // 裁片点尺寸必须与画布同量级：裁片按像素存、
-                // contentsOfFile 读回 scale≈1，点尺寸是画布
-                // 的数倍时系统合成背景快照失败、组件永久停
-                // 在占位（harness166 实测：点宽 6.4 倍画布必
-                // 挂、3 倍正常）。按 family 名义宽把 scale 归
-                // 一，使点宽≈画布宽，任何来源的裁片都安全。
-                let targetW: CGFloat = fam == "small" ? 176 : 378
-                let scale = max(raw.scale, CGFloat(cg.width) / targetW)
-                return UIImage(cgImage: cg, scale: scale, orientation: .up)
-            }
-        }
-        return nil
     }
 
     @ViewBuilder
     private var czfContent: some View {
-        if material == .clear && czfClearImage == nil {
-            // 透明变体未配置（没裁片）：一行引导，不白屏、
-            // 不出系统占位字。网格/空态都让位给引导——背景都
-            // 还没成立，先把用户领去配置页。
-            VStack(spacing: 6) {
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                Text("透明背景还没设置")
-                    .font(.footnote.bold())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text("到 LiveContainer「设置 › 界面 › 小组件透明背景」传一张空桌面截图，这里就会变透明")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(4)
-                    .minimumScaleFactor(0.8)
-            }
-            .padding(10)
-        } else if entry.apps.isEmpty {
+        if entry.apps.isEmpty {
             Text("在 LiveContainer 内安装 App 后，这里显示一键启动")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -449,21 +431,34 @@ struct CZFPinnedAppsGlassWidget: Widget {
     }
 }
 
-/// 透明变体（v166 新增）：背景走 App Group 里的壁纸裁图
-/// （见 CZFWidgetClearBackground）；未配置时组件内显示
-/// 引导文案，不白屏。
+/// 透明变体（v166 新增；v176 改系统级无底）：描述符改写
+/// 钩子（CZFWidgetClearBackdrop）让系统不给本 kind 画底
+/// 卡，背景 Color.clear 即可，不用任何设置。
 struct CZFPinnedAppsClearWidget: Widget {
     var body: some WidgetConfiguration {
         czfPinnedAppsConfiguration(
             kind: "CZFPinnedAppsClearWidget",
             material: .clear,
             displayName: "固定 App · 透明",
-            summary: "透明背景（先在设置里传空桌面截图）· 一点即在 LiveContainer 内启动已安装的 App")
+            summary: "真透明背景（不用设置）· 一点即在 LiveContainer 内启动已安装的 App")
     }
 }
 
 @main
 struct CZFPinnedAppsWidgetBundle: WidgetBundle {
+    init() {
+        // v176：装透明变体的描述符改写钩子（.m 的 +load 也
+        // 会装，这里显式再调一次保时序；函数内有重复安装
+        // 守卫）。与 Daymark 的 WidgetBundle init 同款接法。
+        // v177：按 Daymark 官方接入文档门控——只有侧载构建
+        // 配置定义了 TRANSPARENT_WIDGET_SIDELOAD（扩展 target
+        // 的 Active Compilation Conditions）才调；.m 整体由
+        // 同名预处理宏门控，未定义时符号不存在、不能直调。
+        #if TRANSPARENT_WIDGET_SIDELOAD
+        CZFInstallWidgetClearBackdrop()
+        #endif
+    }
+
     var body: some Widget {
         CZFPinnedAppsWidget()
         CZFPinnedAppsGlassWidget()

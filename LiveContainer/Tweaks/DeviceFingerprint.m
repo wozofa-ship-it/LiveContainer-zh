@@ -129,11 +129,8 @@ static NSTimeZone *getDefaultTimeZone_hook(Class self, SEL _cmd) {
 // background 三种 session 配置都挂上 connectionProxyDictionary。
 // 没填 = 不走代理，原样放行。代理不可用时客端联网会断，
 // 这是填错代理的代价，不是 hook 的 bug。
-// 注意与 CZFProxy（单 App VPN 插件）的关系：两者都改写同一份
-// connectionProxyDictionary，CZFProxy 是插件、后加载，它的
-// hook 在外层、最后盖章，所以同一 App 上单 App VPN 与本代理
-// 同时开时，VPN 隧道（127.0.0.1）赢、本代理不生效；要用本
-// 代理就别给这个 App 开单 App VPN。两者各司其职，不互相改。
+// （3.8.871 起单 App VPN 插件 CZFProxy 已整套删除，本代理是
+// 仓内唯一改写 connectionProxyDictionary 的地方。）
 static NSString *spoofedProxyHostStr = nil;
 static NSInteger spoofedProxyPortNum = 0;
 

@@ -10,7 +10,9 @@
 
 @implementation LCStatusBarManager
 - (void)handleTapAction:(UIAction *)action {
-    if(self.nativeWindowViewController) {
+    // czfStatusBarTapFallback: 原生窗已关/场景未就绪时不吞点按，
+    // 落回系统回顶；虚拟窗同理（handled 为 NO 已落 super）。
+    if(self.nativeWindowViewController && self.nativeWindowViewController.presenter.scene) {
         [self.nativeWindowViewController handleStatusBarTapAction:action];
         return;
     }

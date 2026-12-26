@@ -133,6 +133,7 @@ struct MultitaskAppWindow: View {
     @State var errorMessage: String? = nil
     @State private var hasScheduledAutoClose = false
     @State private var didRequestManualClose = false
+    @State private var czfNativeMaximized = true
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @Environment(\.openWindow) var openWindow
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
@@ -170,6 +171,13 @@ struct MultitaskAppWindow: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .ignoresSafeArea(.all, edges: .all)
+            .overlay(alignment: .top) {
+                // 原生窗口顶栏（像截图）：标题 + 最小化/最大化还原/关闭。
+                // 虚拟窗走 Decorated 标题栏三钮，不叠这一条。
+                if multitaskMode == .nativeWindow {
+                    czfNativeWindowBar(appInfo: appInfo)
+                }
+            }
             .navigationTitle(Text("\(appInfo.displayName) - \(String(pid))"))
             .onReceive(pub) { out in
                 if let scene1 = sceneDelegate.window?.windowScene, let scene2 = out.object as? UIWindowScene, scene1 == scene2 {
@@ -244,6 +252,59 @@ struct MultitaskAppWindow: View {
         }
     }
     
+    @ViewBuilder
+    private func czfNativeWindowBar(appInfo: MultitaskAppInfo) -> some View {
+        HStack(spacing: 2) {
+            Text(appInfo.displayName).font(.headline).lineLimit(1)
+            Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Spacer()
+            czfNativeBarButton("minus.circle", "最小化") {
+                // 最小化：回主窗口，客场景留活；App 列表点它走 openExisting 回来。
+                openWindow(id: "Main")
+            }
+            czfNativeBarButton(czfNativeMaximized ? "arrow.down.right.and.arrow.up.left.circle" : "arrow.up.left.and.arrow.down.right.circle",
+                               czfNativeMaximized ? "还原窗口" : "最大化") {
+                czfNativeMaximized.toggle()
+                czfRequestNativeGeometry(maximized: czfNativeMaximized)
+            }
+            czfNativeBarButton("xmark.circle", "关闭窗口") {
+                show = false // updateUIViewController 里 terminate 客进程
+                MultitaskDockManager.shared.removeRunningApp(appInfo.dataUUID)
+                requestSceneDestruction(isManual: true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 44)
+        .background(.ultraThinMaterial)
+    }
+
+    private func czfNativeBarButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+    }
+
+    private func czfRequestNativeGeometry(maximized: Bool) {
+        // 原生窗尺寸归系统管（iPad 可调、iPhone 全屏）：发几何请求，
+        // 系统批不批以真机为准，不假装已缩放。
+        guard let scene = sceneDelegate.window?.windowScene else { return }
+        let screen = scene.screen.bounds.size
+        let size = maximized ? screen : CGSize(width: screen.width * 0.72, height: screen.height * 0.72)
+        if #available(iOS 16.0, *) {
+            let restrictions = scene.sizeRestrictions
+            restrictions?.minimumSize = size
+            restrictions?.maximumSize = size
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                restrictions?.minimumSize = CGSize(width: 320, height: 320)
+                restrictions?.maximumSize = screen
+            }
+        }
+    }
+
     private func requestSceneDestruction(isManual: Bool = false) {
         if isManual {
             didRequestManualClose = true

@@ -21,9 +21,8 @@ void LocationSpoofHookInit(double latitude, double longitude);
 void LocationSpoofSetHeading(bool enabled, double degrees);
 
 // D9：NSURLSession 代理字典键名（DeviceFingerprint.m 的 czfApplyProxy
-// 与 CZFProxy.m 的 CZFProxyDict 共用）：kCFNetworkProxies* 常量要链
-// CFNetwork 框架，仓内没链，用字面量宏不新增链接依赖。键名是
-// Apple 定义的固定字符串，两边共用同一份，改一处即同步。
+// 用）：kCFNetworkProxies* 常量要链 CFNetwork 框架，仓内没链，用
+// 字面量宏不新增链接依赖。键名是 Apple 定义的固定字符串。
 #define CZF_PROXY_KEY_HTTP_ENABLE @"HTTPEnable"
 #define CZF_PROXY_KEY_HTTP_PROXY @"HTTPProxy"
 #define CZF_PROXY_KEY_HTTP_PORT @"HTTPPort"

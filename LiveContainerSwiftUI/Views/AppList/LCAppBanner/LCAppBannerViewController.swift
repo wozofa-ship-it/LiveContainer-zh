@@ -603,25 +603,6 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             Task { @MainActor in await model.setLocked(newLockState: !appInfo.isLocked) }
         })
 
-        // 单 App VPN（用户定）：长按直接调用，不用进设置页翻。
-        // 没开过 → 打标记并立刻打开这个 App（插件在启动签名时
-        // 自动部署、核心自动起）；已开 → 摘标记（残留插件下次
-        // 启动时自动清掉，与设置页开关同一套逻辑）
-        let vpnEnabled = CZFVPNManager.isEnabled(for: appInfo)
-        sectionChildren.append(UIAction(
-            title: vpnEnabled ? "关闭 VPN 打开" : "用 VPN 打开",
-            image: UIImage(systemName: "globe")
-        ) { [weak self] _ in
-            if vpnEnabled {
-                CZFVPNManager.setEnabled(false, for: appInfo)
-            } else {
-                CZFVPNManager.setEnabled(true, for: appInfo)
-                Task { [weak self] in
-                    await self?.runApp()
-                }
-            }
-        })
-
         // Tweak/Module Picker（多选：点一下勾上/再点取消，
         // 可同时选多个模块文件夹，启动时逐个加载；「无」清空）
         let selectedFolders = LCAppModel.czfSplitTweakFolders(model.uiTweakFolder)

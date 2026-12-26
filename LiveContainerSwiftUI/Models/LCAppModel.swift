@@ -1309,65 +1309,6 @@ class LCAppModel: ObservableObject, Hashable {
                 DispatchQueue.main.sync { isAppRunning = false }
             }
         }
-        // 单 App VPN 快开（小火箭式）：核心启动与签名并行——
-        // 两者无依赖（签名动插件文件、核心只碰 libXray），串
-        // 行等是白白加起来的秒数。核心启动是同步阻塞的
-        // CGoInvoke，放 detached 后台线程跑，不冻主线程；
-        // 游客仍等核心就绪才起（免得头几秒走直连），只是
-        // 不再串行等签名。签名失败时下面 catch 即排待停
-        //（等同预热完就停）；核心起失败也不拦启动（游客侧
-        // fail-open 兜底，直连）。appInfo 先提成本地常量：
-        // detached 闭包是 escaping，不能隐式抓 self 的属性。
-        let vpnAppInfo = appInfo
-        // 3.8.900（L591-A #1）：进启动前核心在跑没跑快照在先——catch 只在本次启动真起了核心时才排待停；亲手起/预热恢复的无归属核心与进启动前已在跑的核心，失败启动与它无关，排了就会在档位后被两道只认标 VPN App 的复核误停。快照必须在 Task.detached 创建之前（detached 任务入口即调度，放它之后就可能读到本次启动刚起的核心）。
-        let czfCoreWasRunningAtEntry = CZFVPNManager.shared.isRunning
-        // 3.8.900（L598-A #1）：归属快照与上行同批取、放在 Task.detached 创建之前——本次启动自己的 ensureRunning 会认领归属，失败时现读就分不清手动核心还是归属核心。
-        let czfCoreOwnerAtEntry = CZFVPNManager.shared.czfCoreHasOwner
-        // 3.8.900（L600-A #2）：同款快照——进启动前有没有已排好的待停：本次启动的 ensureRunning 会取消它，失败时现读分不清“本来就有”还是“本来就没有”；必须与上面两枚快照同批取、放在 Task.detached 创建之前。
-        let czfCoreHadPendingStopAtEntry = CZFVPNManager.shared.czfCoreHasPendingStop
-        // 3.8.900（L583-A2）：经典模式不启动核心——核心是进程内库，经典交接（launchToGuestAppWithClassicMode 成功即 raise(SIGKILL) 杀宿主）后核心即死，客进程（LCBootstrap invokeAppMain）从不建核，注入的插件只探活；在这里起核 + 探通 5 秒全是白演，跟随全局的 App 走直连漏真实 IP、钉死/严格的 App 全程断网。经典路跳过起核与探通（下面的 waitUntilNodeReady 跟 vpnCoreTask 走，自动跳过）；多任务路不动。
-        let vpnCoreTask: Task<Void, Never>? = (multitask && CZFVPNManager.isEnabled(for: vpnAppInfo))
-            ? Task.detached(priority: .userInitiated) { CZFVPNManager.shared.ensureRunning(for: vpnAppInfo) }
-            : nil
-        // 3.8.900（L591-A #1/#2，L598-A #1，L600-A #2）：启动失败的共用收尾——取消本次启动挂起的 deferred 补跑；本次启动真起了核心（vpnCoreTask 非 nil 且进启动前没在跑）、或进启动前已在跑的核心有归属（czfCoreOwnerAtEntry）、或进启动前已有已排好的待停被本次启动取消（czfCoreHadPendingStopAtEntry）时，才按“无标 VPN 的 App 在跑”排一次待停（czfForceSchedule：核心可能还在起，isRunning 守卫挪到到点时判）。两调用都在 MainActor.run 里（cancelDeferredEnsure 直读 bundleIdentifier()，离主线程读是 L72/L75 同款竞态）。
-        let czfScheduleStopOnLaunchFailure: () async -> Void = {
-            await MainActor.run {
-                CZFVPNManager.shared.cancelDeferredEnsure(for: vpnAppInfo)
-                if vpnCoreTask != nil && (!czfCoreWasRunningAtEntry || czfCoreOwnerAtEntry || czfCoreHadPendingStopAtEntry) {
-                    CZFVPNManager.shared.noteRunningAppsChanged(stillHasFlagged: false, czfForceSchedule: true)
-                }
-            }
-        }
-        // 3.8.900（L591-A #2）：launch 段抛错走同一收尾——两个 withCheckedThrowingContinuation 都经它转一次：pid 报错 / pid 为 nil / 30 秒超时时先排待停再原样抛错。直接在原地包 do/catch 要把两个 continuation 各重缩进几十行，改走助手只换调用点一行；成功路一字不动。M:1957 的 Bool continuation 是启动门 acquire 的等待者，不归 launch 段管，不走这里。
-        func czfCheckedLaunchContinuation(_ body: (CheckedContinuation<Void, Error>) -> Void) async throws {
-            do {
-                try await withCheckedThrowingContinuation(body)
-            } catch {
-                await czfScheduleStopOnLaunchFailure()
-                throw error
-            }
-        }
-        // 3.8.900（L590-A1）：签名失败时核心白起且永不停——
-        // vpnCoreTask 在 signApp 之前就 detached 起核（M:1188），
-        // signApp 抛错（证书缺失 M:1614 / 签名失败 M:1560 /
-        // 5 分钟超时）时窗口根本没建出来（bringExisting 在
-        // M:1081 已返 false，launch 段在后面），不会有关窗
-        // 事件排自动停；ensureRunning 入口（V:1308）还取消了
-        // 旧待停；上面“闲置后自动停”的注释是错的——自动停全
-        // 靠关窗事件，没有闲置巡检（cancelDeferredEnsure 文档
-        // V:1395 同款自认）。抛错即清：测速窗口内挂起的补跑
-        // 取消，再按“无标 VPN 的 App 在跑”排一次待停——排队
-        // 不看当前 isRunning（czfForceSchedule）：签名失败那
-        // 刻核心可能还在起，isRunning 在起成功后才置 true；
-        // 到点 checkPendingStop 的 isRunning 守卫与停前复核
-        // 兜底（核心没起来是空操作，真有别的标 VPN 的 App
-        // 在跑就不停）。两调用都在 MainActor.run 里：
-        // cancelDeferredEnsure 直读 bundleIdentifier()（_info），
-        // 离主线程读是 L72/L75 同款竞态。这里不等 vpnCoreTask：
-        // start() 是无界阻塞 CGoInvoke，等它会把报错弹窗拖住；
-        // detached 任务在入口即调度、signApp 走完 patch+签插件
-        // 要数秒，ensureRunning 入口（取消待停/挂补跑）早已跑完。
-        // 3.8.900（L591-A #1，L598-A #1，L600-A #2）：上面排队只在本次启动真起了核心、或进启动前已在跑的核心有归属、或进启动前已有已排好的待停被本次启动取消时——亲手起/预热恢复的无归属核心、且入口没有已排待停时仍不在此列（见三枚入口快照），失败启动与它无关。
         // 第一百零五版：经典启动签名留痕——signApp 前后各取一次
         // 签名指纹快照（czfSignFingerprint，只读观察），变了 =
         // 本次真发生了重签/重打补丁；连同签名耗时写进失败记录
@@ -1379,7 +1320,6 @@ class LCAppModel: ObservableObject, Hashable {
         do {
             try await signApp(force: false)
         } catch {
-            await czfScheduleStopOnLaunchFailure()
             throw error
         }
         if !multitask {
@@ -1387,19 +1327,6 @@ class LCAppModel: ObservableObject, Hashable {
             let czfSignMs = Int(Date().timeIntervalSince(czfSignStart) * 1000)
             CZFLaunchFailureLog.recordSignTrace(resigned: czfResigned, durationMs: czfSignMs)
         }
-        await vpnCoreTask?.value
-        // P1（3.8.279）：探节点与开窗并行——277 是“探通再放行”，
-        // 探的 0.2–0.5 秒（坏节点数秒）全堵在开窗前。改核心起来
-        // 立刻开窗，探节点放后台并行跑；探通什么都不做，探不通
-        // 后台切节点（切节点逻辑现成）。代价：坏节点时头 1 秒左
-        // 右可能走 fail-open 直连（用户 2026-11-05 点头）。
-        // 没标 VPN 的 App（vpnCoreTask 为 nil）不探。
-        if vpnCoreTask != nil {
-            Task.detached(priority: .userInitiated) {
-                _ = await CZFVPNManager.shared.waitUntilNodeReady(for: vpnAppInfo, timeout: 5)
-            }
-        }
-
         // 3.8.545（L75）：isJITNeeded 读 _info（LCAppInfo.m:634）；is32bit 是 init 后不变的 bool ivar，顺手同跳取。
         var jitNeeded = await MainActor.run { appInfo.isJITNeeded || appInfo.is32bit }
         if let forceJIT {
@@ -1523,7 +1450,7 @@ class LCAppModel: ObservableObject, Hashable {
         var czfDidLaunch = true
         if jitNeeded {
             if multitask, #available(iOS 17.4, *) {
-                try await czfCheckedLaunchContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     // 3.8.496（L12）：启动窗在客端初始化完成前被关掉时 pid
                     // 回调永不触发——terminate 在未运行时是空操作，不走
                     // delegate；pidCallbacks 只在 onAppInitialize 里取走
@@ -1600,7 +1527,7 @@ class LCAppModel: ObservableObject, Hashable {
             // runApp 永远挂起、isAppRunning 与启动锁一直占着，
             // App 再也点不开，只能重启 LiveContainer。照 JIT 分支
             // 同款包一层 continuation + CZFOnceBox + 30 秒超时。
-            try await czfCheckedLaunchContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 let czfPidBox = CZFOnceBox()
                 let czfPidTimeout = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 30_000_000_000)
@@ -1815,19 +1742,6 @@ class LCAppModel: ObservableObject, Hashable {
             }}
         }
 
-        // 单 App VPN（验证版）：开着 VPN 又没选 CZFVPN 目录的，
-        // 把它加进模块文件夹列表，重定向插件才有地方部署
-        // 3.8.545（L75）：signApp 走 runApp/forceResign 的裸 Task 执行器；tweakFolder 读/写 _info（LCAppInfo.m:218），isEnabled 那路经 L75-2 的 helper 已回主线程取 bundleId；读-改-写合进同一跳，中间插不进别的写。
-        if CZFVPNManager.isEnabled(for: appInfo) {
-            await MainActor.run {
-                var folders = Self.czfSplitTweakFolders(appInfo.tweakFolder)
-                if !folders.contains("CZFVPN") {
-                    folders.append("CZFVPN")
-                    appInfo.tweakFolder = Self.czfJoinTweakFolders(folders)
-                }
-            }
-        }
-
         // 证书缺失时不再静默放行：没证书就签不了任何插件，
         // signTweaks 顶层 guard 会直接 return，游客照常启动、
         // 插件用旧签名加载必弹 Failed to load tweaks——
@@ -1884,18 +1798,6 @@ class LCAppModel: ObservableObject, Hashable {
                 if !fm.fileExists(atPath: tweakFolderUrl.path),
                    fm.fileExists(atPath: privateUrl.path) {
                     try? fm.moveItem(at: privateUrl, to: tweakFolderUrl)
-                }
-            }
-            // 单 App VPN（验证版）：签名之前按标记同步重定向插件。
-            // 刚换上的新插件单独补一签（照手势插件的部署法）：批量
-            // 签名带指纹缓存，新文件有被误判"已验过"跳过的先例
-            // （真机出过签名无效被拒载），单独签没有缓存判断、必签。
-            if tweakFolder == "CZFVPN", CZFVPNManager.syncProxyTweak(for: appInfo, tweakFolderUrl: tweakFolderUrl) {
-                let proxyUrl = tweakFolderUrl.appendingPathComponent("CZFProxy.dylib")
-                try? await LCUtils.signSingleTweakFile(proxyUrl)
-                if !checkCodeSignature((proxyUrl.path as NSString).utf8String) {
-                    // 第一签验不过就再签一次（下面的批量签名还会再兜底）
-                    try? await LCUtils.signSingleTweakFile(proxyUrl)
                 }
             }
             try await LCUtils.signTweaks(tweakFolderUrl: tweakFolderUrl, force: force) { p in

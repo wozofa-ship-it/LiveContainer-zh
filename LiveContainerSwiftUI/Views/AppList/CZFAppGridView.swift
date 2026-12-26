@@ -108,7 +108,6 @@ struct CZFAppGridActions {
     // 下面四项由 CZFAppGridView 就地实现（删除确认框、VPN 开关、
     // 创建 App Clip、保存图标），列表页传 actions 时不用填。
     var onDeleteRequest: (LCAppModel) -> Void = { _ in }
-    var onToggleVPN: (LCAppModel) -> Void = { _ in }
     var onCreateAppClip: (LCAppModel) async -> Void = { _ in }
     var onSaveIcon: (LCAppModel) async -> Void = { _ in }
     // 3.8.682（F1）：备份这个 App——列表页接线（置 batchSelectedIDs
@@ -265,7 +264,6 @@ struct CZFAppGridView: View {
                 czfGridDeleteTarget = app
                 czfGridDeleteConfirm = true
             },
-            onToggleVPN: { app in czfToggleVPN(for: app) },
             onCreateAppClip: { app in await czfCreateAppClip(for: app) },
             onSaveIcon: { app in await czfSaveIcon(for: app) },
             onBackupRequest: actions.onBackupRequest,
@@ -277,17 +275,6 @@ struct CZFAppGridView: View {
             // 3.8.734（F-1）：查看备份——同款转发，漏了格子菜单点了就静默无事。
             onViewBackups: actions.onViewBackups
         )
-    }
-
-    // 单 App VPN 开关（banner makeContextMenu 同款语义）：没开过
-    // 就打标记并立刻启动这个 App；已开就摘标记。
-    private func czfToggleVPN(for app: LCAppModel) {
-        if CZFVPNManager.isEnabled(for: app.appInfo) {
-            CZFVPNManager.setEnabled(false, for: app.appInfo)
-        } else {
-            CZFVPNManager.setEnabled(true, for: app.appInfo)
-            actions.onLaunch(app)
-        }
     }
 
     // 保存图标（banner saveIcon 同款，只改呈现出口）：风格先问
@@ -1207,13 +1194,6 @@ struct CZFAppGridCell: View {
         czfIgnoreUpdateMenuItems
         // 3.8.704（F3）：更新这个 App（见 czfUpdateMenuItem），仅有更新时出现。
         czfUpdateMenuItem
-        // 单 App VPN（banner 同款文案与开关语义）。
-        Button(
-            CZFVPNManager.isEnabled(for: app.appInfo) ? "关闭 VPN 打开" : "用 VPN 打开",
-            systemImage: "globe"
-        ) {
-            actions.onToggleVPN(app)
-        }
         // 插件文件夹多选（banner 同款：“无”清空，点一下勾/取消）。
         Menu("lc.appSettings.tweakFolder".loc, systemImage: "wrench.and.screwdriver") {
             Button("lc.common.none".loc) {

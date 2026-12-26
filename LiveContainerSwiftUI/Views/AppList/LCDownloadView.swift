@@ -476,14 +476,8 @@ public final class DownloadHelper : ObservableObject {
         // 3.8.666（B-1）：会话与 delegate 先建好（delegate 的完成回调
         // 只认 self.continuation，不再捕获 withUnsafeContinuation 的 c，
         // 见下面 completeCallback），再看有没有在途任务要接管。
-        let bgConfig = CZFVPNManager.hostDownloadConfiguration(identifier: czfIdentifier)
+        let bgConfig = URLSessionConfiguration.background(withIdentifier: czfIdentifier)
         let session = URLSession(configuration: bgConfig, delegate: DownloadDelegate(progressCallback: { progress, downloaded, total in
-                // 2026-11-24（发热 H-2 宿主代理闲置上限）：下载还在走字节
-                // 就是宿主在用核心，刷新闲置计时——长下载超过自动停档位
-                // 也不被到点停核打断。回调代理关时也会来，直连下载由
-                // noteHostActivity 内部验开关拦下，不记；只是一次 Date 写，
-                // 不发 UI 更新。
-                CZFVPNManager.shared.noteHostActivity()
                 Task{ await MainActor.run {
                     // 3.8.664（F2）：滑动窗口样本——每次回调都记（不过
                     // 节流门，保证窗口准），只留近 2 秒内的；速度与
@@ -700,11 +694,6 @@ public final class DownloadHelper : ObservableObject {
                 // pause() 只置了标志；新任务建好按标志立即挂起，不让
                 // 重试悄悄跑起来（paused 在 download() 入口才复位）。
                 if paused { downloadTask?.suspend() }
-                // 2026-11-24（发热 H-2 宿主代理闲置上限）：下载会话建好、
-                // 任务开始跑就是一次宿主活动（首字节未到也算一次）；
-                // 进行中由上面进度回调续记，停在 0 字节的下载也至少
-                // 得一个档位的宽限，不会被待停在起步一分钟内打断。
-                CZFVPNManager.shared.noteHostActivity()
             }
         // 会话用完释放：以前每次下载（重试、预取都会叠加）都新
         // 建一个后台会话且从不 invalidate，只增不减地挂在系统

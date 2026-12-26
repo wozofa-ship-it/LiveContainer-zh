@@ -77,9 +77,26 @@ static const char kCZFAppearanceDrivenKey;
 @property(nonatomic) UIVisualEffectView *czfSharedBarBackground;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToStripConstraint;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToBarConstraint;
+// 窗口三钮（最小化/最大化还原/关闭）：标题栏藏起（最大化+快捷栏收起）时
+// 顶栏三钮随栏消失，客 App 内无路最小化/还原/关闭；浮动胶囊只在藏栏时
+// 出现，动作与顶栏三钮同源（minimize/maximize/closeWindow）。
+@property(nonatomic) UIView *czfFloatingWindowControls;
 @end
 
 @implementation DecoratedAppSceneViewController
+// czfStatusBarAdaptive: 状态栏字色随深浅外观，切换外观即刷新，
+// 不再深底黑字/浅底白字看不清。
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+        ? UIStatusBarStyleLightContent : UIStatusBarStyleDarkContent;
+}
+- (BOOL)prefersStatusBarHidden { return NO; }
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        [self setNeedsStatusBarAppearanceUpdate];
+    }
+}
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[UIStackView alloc] initWithFrame:self.view.frame];
@@ -148,6 +165,7 @@ static const char kCZFAppearanceDrivenKey;
     // 深浅色模式都跟着系统走。只改 tintColor：图标、动作、按钮
     // 尺寸与点击区域一律不动。
     minimizeButton.tintColor = [UIColor secondaryLabelColor];
+    minimizeButton.accessibilityLabel = @"最小化";
     
     NSString *maximizeImageName = _isMaximized ? @"arrow.down.right.and.arrow.up.left.circle" : @"arrow.up.left.and.arrow.down.right.circle";
     UIImage *maximizeImage = [UIImage systemImageNamed:maximizeImageName];
@@ -155,12 +173,14 @@ static const char kCZFAppearanceDrivenKey;
     maximizeImage = [maximizeImage imageWithConfiguration:maximizeConfig];
     self.maximizeButton = [[UIBarButtonItem alloc] initWithImage:maximizeImage style:UIBarButtonItemStylePlain target:self action:@selector(maximizeWindow)];
     self.maximizeButton.tintColor = [UIColor secondaryLabelColor];
+    self.maximizeButton.accessibilityLabel = _isMaximized ? @"还原窗口" : @"最大化";
     
     UIImage *closeImage = [UIImage systemImageNamed:@"xmark.circle"];
     UIImageConfiguration *closeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
     closeImage = [closeImage imageWithConfiguration:closeConfig];
     UIBarButtonItem *closeButton = [[UIBarButtonItem alloc] initWithImage:closeImage style:UIBarButtonItemStylePlain target:self action:@selector(closeWindow)];
     closeButton.tintColor = [UIColor secondaryLabelColor];
+    closeButton.accessibilityLabel = @"关闭窗口";
 
     // 3.8.792（用户 2026-12-02 判「还是有点色差」）：iOS 26+ 给
     // 导航栏右端一组按钮套了一块共用玻璃胶囊，那是独立于标题栏
@@ -502,6 +522,49 @@ static const char kCZFAppearanceDrivenKey;
     self.resizeHandle.alpha = _isMaximized ? 0.0 : 1.0;
     [self.resizeHandle addGestureRecognizer:resizeGesture];
     [self.view addSubview:self.resizeHandle];
+
+    // 浮动窗口三钮胶囊（藏栏时才显，见 updateVerticalConstraints）：
+    // 像截图顶栏右端 minus / expand / xmark，玻璃底、44pt 命中区。
+    {
+        UIVisualEffectView *pill = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+        pill.layer.cornerRadius = 22;
+        pill.layer.masksToBounds = YES;
+        pill.hidden = YES;
+        pill.translatesAutoresizingMaskIntoConstraints = NO;
+        UIStackView *row = [[UIStackView alloc] init];
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.spacing = 2;
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        NSArray<NSArray *> *defs = @[
+            @[@"minus.circle", @"最小化", NSStringFromSelector(@selector(minimizeWindow))],
+            @[@"arrow.down.right.and.arrow.up.left.circle", @"还原窗口", NSStringFromSelector(@selector(maximizeWindow))],
+            @[@"xmark.circle", @"关闭窗口", NSStringFromSelector(@selector(closeWindow))],
+        ];
+        for (NSArray *def in defs) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+            UIImage *img = [[UIImage systemImageNamed:def[0]] imageWithConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]];
+            [b setImage:img forState:UIControlStateNormal];
+            b.tintColor = [UIColor secondaryLabelColor];
+            b.accessibilityLabel = def[1];
+            [b addTarget:self action:NSSelectorFromString(def[2]) forControlEvents:UIControlEventTouchUpInside];
+            [b.widthAnchor constraintEqualToConstant:44].active = YES;
+            [b.heightAnchor constraintEqualToConstant:44].active = YES;
+            [row addArrangedSubview:b];
+        }
+        [pill.contentView addSubview:row];
+        [NSLayoutConstraint activateConstraints:@[
+            [row.leadingAnchor constraintEqualToAnchor:pill.contentView.leadingAnchor constant:4],
+            [row.trailingAnchor constraintEqualToAnchor:pill.contentView.trailingAnchor constant:-4],
+            [row.topAnchor constraintEqualToAnchor:pill.contentView.topAnchor],
+            [row.bottomAnchor constraintEqualToAnchor:pill.contentView.bottomAnchor],
+        ]];
+        [self.view addSubview:pill];
+        [NSLayoutConstraint activateConstraints:@[
+            [pill.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:6],
+            [pill.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-10],
+        ]];
+        self.czfFloatingWindowControls = pill;
+    }
 
     // 点按置顶（用户定 2026-10-25）：几个小窗口叠在一起时，点哪个
     // 窗口露出的边角就把哪个顶到最上、不被压住。原来 touchesBegan
@@ -1466,6 +1529,9 @@ static const char kCZFAppearanceDrivenKey;
         CGFloat barOnlyHeight = hideWindowBar ? 0 : 44;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;
+        self.czfFloatingWindowControls.hidden = !hideWindowBar;
+        self.czfFloatingWindowControls.alpha = hideWindowBar ? 1 : 0;
+        if (hideWindowBar) { [self.view bringSubviewToFront:self.czfFloatingWindowControls]; }
         
         // Update safe area insets
         if(self.isMaximized) {

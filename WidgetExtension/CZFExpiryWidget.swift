@@ -33,7 +33,7 @@ struct CZFExpiryWidgetTimelineEntry: TimelineEntry {
 
 struct CZFExpiryWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> CZFExpiryWidgetTimelineEntry {
-        CZFExpiryWidgetTimelineEntry(date: Date(), items: [])
+        loadEntry() // czfExpiryPlaceholderReal
     }
 
     func getSnapshot(in context: Context, completion: @escaping (CZFExpiryWidgetTimelineEntry) -> Void) {

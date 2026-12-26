@@ -1082,9 +1082,9 @@ struct LCTweaksView: View {
     // 自动出现、清空回只剩内置件时再藏；藏的瞬间正停在共享段
     // 就把选中段落回本机，不留空白页。
     private enum TweakTab: Hashable {
-        case local, shared, vpn
+        case local, shared
     }
-    @State private var selectedTab: TweakTab = .vpn
+    @State private var selectedTab: TweakTab = .local
     @State private var czfShowSharedTab: Bool = LCTweaksView.czfSharedHasUserContent()
 
     // 共享区是否有「用户内容」：按列表的可见口径扫共享根——
@@ -1135,6 +1135,61 @@ struct LCTweaksView: View {
     // SharedModel（LCTabView:16 同款），环境里有，不会崩。
     @EnvironmentObject private var sharedModel: SharedModel
 
+    // v174：根文件夹视图抽成一份——分段条在/不在两形态共
+    // 用同一份，别抄两遍漂移。
+    private var czfRootFolderView: some View {
+        // 第一百一十三版：共享段被藏时即使 selectedTab
+        // 还停在 .shared（重判落回本机前的瞬态），内容
+        // 也按本机根渲染，绝不出现空白页。
+        LCTweakFolderView(baseUrl: (selectedTab == .shared && czfShowSharedTab) ? LCPath.lcGroupTweakPath : LCPath.tweakPath, isRoot: true, onRootItemsChanged: {
+            czfRefreshSharedTabVisibility()
+        })
+            .id(selectedTab)
+    }
+
+    // v174：分段条本体（v104 起挂顶部安全区插层，理由见
+    // body 上方原注释）——本版起只在共享段真出现时才被挂
+    // 载，只剩本机一段时不挂、列表直出。条本体一字未动。
+    private var czfSegmentBar: some View {
+        // 3.8.413：标题放这层，三个分段都有——原来只在
+        // LCTweakFolderView 里设，切到 VPN 分段时
+        // CZFVPNSettingsView 没设标题，导航栏空了、
+        // 分段顶到屏顶、Form 满屏敞开（用户 11-11 截图）。
+        // 文件夹页自己的标题（子文件夹名）更深，会盖掉这层，
+        // 根目录与 VPN 都显示“模块”。
+        Picker("", selection: $selectedTab) {
+            Text("本机").tag(TweakTab.local)
+            // 第一百一十三版：共享段按共享区内容动态显隐
+            // （见 czfShowSharedTab）；藏时分段器只剩两段。
+            if czfShowSharedTab {
+                Text("共享").tag(TweakTab.shared)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+        // 第一百一十六版：纵向内边距 8→4（Spacing.xs）：
+        // 白带 48→40，分段条与搜索框、与首卡的空档各近
+        // 4pt（同构实测 8→4、7→3）。VPN 段落点不回退：
+        // 插层变矮后 Form 的 adjustedContentInset 同步变
+        // 小、首帧偏移仍恒等其负值（同构实测 −163→−155、
+        // 两时刻不动），无任何滚动干预（v111 红线）。
+        // 第一百二十一版：下边距曾 4→10 想补空档——
+        // 第一百二十三版更正：那 6pt 加在白色条带内部、
+        // 与卡片同色，真机上看不见（用户 2026-12-02
+        // 14:56 截图实测：条带底 161.0pt、首格约 160pt，
+        // 底色空档为 0；v121 复刻页无 TabView 外壳、搜
+        // 索框落位不同，量出的 9pt 是复刻假象）。本版
+        // 下边距回到 xs=4（条带贴紧控件、条顶不变、带
+        // 高回到 40），空档改由列表侧的内容顶边距给
+        // 出（见 LCTweakFolderView 的 czfTopContentMargin
+        // 注释）；VPN 进页偏移仍恒等其负值（真结构同
+        // 构实测，v111 落点不回退）。
+        .padding(.top, LCTheme.Spacing.xs)
+        .padding(.bottom, LCTheme.Spacing.xs)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemBackground))
+    }
+
     var body: some View {
         NavigationView {
             // 第一百零四版：分段控件从 VStack 流内挪到内容顶部
@@ -1149,58 +1204,23 @@ struct LCTweaksView: View {
             // 一次给准，进入即最终位置、不再跳。控件本体与
             // 内边距一字未动，底色条照旧（白色 systemBackground，
             // 与原条带实测一致），滚动时内容从条带下方过、不透出。
+            // v174：分段条改条件挂载——只剩本机一段时整条撤掉、
+            // 列表直出（用户 2026-12-06 点名「直接显示模块就行
+            // 了」）；共享段有用户内容时（v113 口径）分段条回
+            // 来、两根可切，不困住已转共享的文件夹。列表顶部
+            // 空档由 LCTweakFolderView 的 czfTopContentMargin
+            // 给出、与本条无关，撤条不塌间距。分段条本体与根
+            // 文件夹视图抽在 body 上方（czfSegmentBar /
+            // czfRootFolderView），两形态共用同一份、不抄两遍。
             Group {
-                if selectedTab == .vpn {
-                    CZFVPNSettingsView()
+                if czfShowSharedTab {
+                    czfRootFolderView
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            czfSegmentBar
+                        }
                 } else {
-                    // 第一百一十三版：共享段被藏时即使 selectedTab
-                    // 还停在 .shared（重判落回本机前的瞬态），内容
-                    // 也按本机根渲染，绝不出现空白页。
-                    LCTweakFolderView(baseUrl: (selectedTab == .shared && czfShowSharedTab) ? LCPath.lcGroupTweakPath : LCPath.tweakPath, isRoot: true, onRootItemsChanged: {
-                        czfRefreshSharedTabVisibility()
-                    })
-                        .id(selectedTab)
+                    czfRootFolderView
                 }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                // 3.8.413：标题放这层，三个分段都有——原来只在
-                // LCTweakFolderView 里设，切到 VPN 分段时
-                // CZFVPNSettingsView 没设标题，导航栏空了、
-                // 分段顶到屏顶、Form 满屏敞开（用户 11-11 截图）。
-                // 文件夹页自己的标题（子文件夹名）更深，会盖掉这层，
-                // 根目录与 VPN 都显示“模块”。
-                Picker("", selection: $selectedTab) {
-                    Text("本机").tag(TweakTab.local)
-                    // 第一百一十三版：共享段按共享区内容动态显隐
-                    // （见 czfShowSharedTab）；藏时分段器只剩两段。
-                    if czfShowSharedTab {
-                        Text("共享").tag(TweakTab.shared)
-                    }
-                    Text("VPN").tag(TweakTab.vpn)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                // 第一百一十六版：纵向内边距 8→4（Spacing.xs）：
-                // 白带 48→40，分段条与搜索框、与首卡的空档各近
-                // 4pt（同构实测 8→4、7→3）。VPN 段落点不回退：
-                // 插层变矮后 Form 的 adjustedContentInset 同步变
-                // 小、首帧偏移仍恒等其负值（同构实测 −163→−155、
-                // 两时刻不动），无任何滚动干预（v111 红线）。
-                // 第一百二十一版：下边距曾 4→10 想补空档——
-                // 第一百二十三版更正：那 6pt 加在白色条带内部、
-                // 与卡片同色，真机上看不见（用户 2026-12-02
-                // 14:56 截图实测：条带底 161.0pt、首格约 160pt，
-                // 底色空档为 0；v121 复刻页无 TabView 外壳、搜
-                // 索框落位不同，量出的 9pt 是复刻假象）。本版
-                // 下边距回到 xs=4（条带贴紧控件、条顶不变、带
-                // 高回到 40），空档改由列表侧的内容顶边距给
-                // 出（见 LCTweakFolderView 的 czfTopContentMargin
-                // 注释）；VPN 进页偏移仍恒等其负值（真结构同
-                // 构实测，v111 落点不回退）。
-                .padding(.top, LCTheme.Spacing.xs)
-                .padding(.bottom, LCTheme.Spacing.xs)
-                .frame(maxWidth: .infinity)
-                .background(Color(.systemBackground))
             }
             .navigationTitle("lc.tabView.tweaks".loc)
             // 第一百零七版：补标题显示模式 .inline——本页是四个
@@ -1225,12 +1245,6 @@ struct LCTweaksView: View {
         // 现、搬空了即藏。页内删/导入走文件夹视图的回调即时判。
         .onAppear {
             czfRefreshSharedTabVisibility()
-        }
-        // R-1：App 页盾牌菜单“前往 VPN 设置”切过来时，若当前
-        // 在本机/共享分段，监听 SharedModel 的触发计数，切到
-        // VPN 分段（默认已是 .vpn，见上面声明）。
-        .onChange(of: sharedModel.czfTweakVPNRequest) { _ in
-            selectedTab = .vpn
         }
 
     }

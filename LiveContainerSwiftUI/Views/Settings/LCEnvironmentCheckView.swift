@@ -332,21 +332,6 @@ struct LCEnvironmentCheckView: View {
                 action: .backToSettings))
         }
 
-        // VPN 组件文件（新只读探针：双核静态链入主二进制无散
-        // 文件可探；散装组件只有出网代理 CZFProxy.dylib，
-        // CZFVPNManager 1227/1247 行同款读法）
-        if Bundle.main.url(forResource: "CZFProxy", withExtension: "dylib") != nil {
-            list.append(Item(
-                key: "vpnCore", name: "VPN 组件文件", status: .ok,
-                conclusion: "Xray / sing-box 双核已内置在安装包里，代理组件文件也在"))
-        } else {
-            list.append(Item(
-                key: "vpnCore", name: "VPN 组件文件", status: .bad,
-                conclusion: "代理组件文件缺失，安装包不完整",
-                guidance: "重新下载完整的安装包再装一次。",
-                action: .fixGuide))
-        }
-
         // 最近启动失败（第十六版 CZFLaunchFailureLog 现成只读）
         let failureRecords = CZFLaunchFailureLog.allRecords()
         if failureRecords.isEmpty {

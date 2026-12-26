@@ -173,10 +173,14 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         lhs.downloadHelper === rhs.downloadHelper
     }
     @State var didAppear = false
+    // v170：底栏自动隐藏（Z 点单、用户 2026-12-06 定行为）。
+    // v174：显隐态与判定已收敛到 LCTabView（标签栏共同层级）——
+    // 870 把显隐只挂本页，切到不表态的页签时旧「藏」值外泄、
+    // 底栏回不来，用户真机被困（切设置页无底栏、无手势可呼
+    // 出）。本页只留呼出手势，命中后发 CZFDockRevealRequest
+    // 通知，由 LCTabView 统一呼出与计时。
     // ipa choosing stuff
     @State var choosingIPA = false
-    // APK choosing stuff (3.8.632)：“+”菜单第三项——选 .apk 走 czfHandleApk。
-    @State var choosingAPK = false
     // 本地 IPA 文件夹已移到源页（3.8.454）：保存/恢复见
     // CZFLocalIpaFolderStore；安装时取权（3.8.428 安装#3）
     // 仍调它。App 页不再有文件夹按钮/内嵌区/sheet。
@@ -323,46 +327,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         let checkedDate = Date(timeIntervalSince1970: czfLastSourceAutoRefresh)
         return "可更新名单是\(Self.czfRelativeFormatter.localizedString(for: checkedDate, relativeTo: Date()))检查的"
     }
-    // 3.8.651（F2）：仅无备份筛选——打开后列表只显示备份表里明确
-    // 是“无备份”的 App；与两现有开关同款 @State（不持久化）。
-    @State private var czfNoBackupOnly = false
-    // 3.8.662（F1）：仅快过期筛选——打开后列表只显示签名 7 天内
-    // 到期（含已过期）的 App；判据复用 CZFAppExpiryCache（与按
-    // 到期日排序同一份表，网格红字同款“<= 7”口径）；读不到
-    // mobileprovision 的不进表、不显示。与三现有开关同款 @State
-    //（不持久化），iOS 15 可用。
-    @State private var czfExpiringOnly = false
-    // 3.8.714（F-3）：仅分身筛选——打开后列表只显示装了多个实例
-    //（同 Bundle ID 出现两次及以上）的 App；与四现有开关同款
-    // @State（不持久化），iOS 15 可用。
-    @State private var czfDuplicateOnly = false
-    // 3.8.726（F-2）：仅锁定筛选——打开后列表只显示已锁定的 App；
-    // 判据 appInfo.isLocked（网格锁定按钮同款读法）；与五现有开关
-    // 同款 @State（不持久化），iOS 15 可用。
-    @State private var czfLockedOnly = false
-    // 3.8.732（F-1）：仅从未启动过筛选——打开后列表只显示
-    // lastLaunched 为 nil（从未启动过）的 App；判据与按启动
-    // 时间排序同款（LCAppSortManager:515-524，nil 沉底）；
-    // 与六现有开关同款 @State（不持久化），iOS 15 可用。
-    @State private var czfNeverLaunchedOnly = false
-    // 3.8.734（F-2）：仅共享筛选——打开后列表只显示共享 App；判据
-    // app.uiIsShared（与 appInfo.isShared 同步，LCAppModel:790）；
-    // 与七现有开关同款 @State（不持久化），iOS 15 可用。
-    @State private var czfSharedOnly = false
-    // 3.8.714（F-3）：装了多个实例的 Bundle ID 集——仅分身筛选的判据；
-    // 可见区与隐藏区两处过滤共用同一份（分身常一个在明区一个在隐藏区）。
-    // 3.8.732（B-1）：计数键走归一 Bundle ID（czfNormalizedBundleID，
-    // 去 10 位队尾段）：个人 ID 签名把 Bundle ID 改写成
-    // `原ID.团队ID`，两队签的同款分身精确比对永远不等、筛不出来；
-    // 空 ID 仍不计。
-    private var czfDuplicatedBundleIDs: Set<String> {
-        var counts: [String: Int] = [:]
-        for app in sharedModel.apps + sharedModel.hiddenApps {
-            guard let bid = app.appInfo.bundleIdentifier(), !bid.isEmpty else { continue }
-            counts[czfNormalizedBundleID(bid), default: 0] += 1
-        }
-        return Set(counts.filter { $0.value > 1 }.keys)
-    }
     // 3.8.643（F1）：坞内运行中窗口数——“关闭坞内全部窗口”按钮的
     // 显隐口径（0 即藏）；只计坞表条目，不计 isUsing 回落的原生窗——
     // closeAllWindows 只遍历 dockManager.apps，不进坞表的原生窗
@@ -382,23 +346,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
     // isLiveProcess = true，与签名队伍/plist 全无关。进程启动后
     // 不变，View 重建重读也恒为同一值。
     private let czfIsGuestScene = LCUtils.czfIsLiveProcess()
-    // 3.8.281：顶部 VPN 开关用的核心运行状态（CZFVPNManager 不是
-    // ObservableObject，本地 @State 存一份，进页/点按后从
-    // shared.isRunning 刷新，与设置页同款读法）。
-    @State private var vpnCoreRunning = false
-    // 3.8.282：顶部盾牌长按菜单用的测速状态（只读测速，
-    // 核心在跑时可能被拒，见 toolbarPingNodes 的 rejected 处理）
-    @State private var vpnPinging = false
-    @State private var vpnPingResults: [Int: CZFVPNManager.CZFNodePingResult] = [:]
-    // L58-2：内存测速结果属于哪个节点列表的快照（VPN 页 L43-2
-    // 同款）——结果按下标记存，设置页增删/重排节点后下标就过期；
-    // 下面 czfRestorePingResultsFromCache / switchToFastestNode
-    // 按快照校验，toolbarPingNodes 按内容换算下标。
-    @State private var vpnPingResultNodes: [String] = []
-    // 内存测速结果的测量时间（恢复时取缓存里新鲜条目最旧的时间，
-    // 现测时取当时）：切最快只认 24h 内的内存数，超了现场重测。
-    @State private var vpnPingResultsFetchedAt: Date?
-    @State private var vpnPingMessage: String?
     // F1（3.8.635）：签名剩余天数——bundlePath → daysLeft，
     // 后台读盘后进这里，列表/网格两路渲染都读它。
     @State private var czfExpiryDays: [String: Int] = [:]
@@ -590,331 +537,36 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                     }
                 }
                 backupStatusByID = table
-                // 3.8.651（F2）：表填好后开关还开着就重跑一次过滤——
-                // 否则备份做完行不会自动从筛选里消失（进页瞬间表
-                // 是空的，筛选那时按空表跑过一次）。
-                if czfNoBackupOnly {
-                    czfRefreshFilteredApps()
-                }
             }
         }
     }
 
-    // 3.8.282：顶部盾牌的开关（点按与长按菜单共用同一套调用；
-    // 状态从 shared.isRunning 读，点按后刷新，不靠猜）
-    private func toggleVPNCore() {
-        // 3.8.900（L574-2）：起/停的决定读 manager 现值，别读本页镜像
-        // vpnCoreRunning——镜像只在进页/回前台时刷新，子窗口里开
-        // 关标 VPN 的 App 会在页内把核心起停、镜像收不到通知：
-        // 钉死 App 的核心正跑着时镜像仍是“未启动”，点“启动核心”
-        // 会走 start() 把核心抢回全局节点、养号 App 悄悄换 IP；
-        // 反向过期时点“停止核心”只是空操作。现值读法与 L58-3
-        // （删/清理/排序按 manager 现值）同款；镜像对上时行为
-        // 一字不动，决定完照常写回镜像。
-        let czfCoreRunningNow = CZFVPNManager.shared.isRunning
-        // 3.8.900（L595-A #1）：文案与现值分叉时不执行——按钮文案读本页镜像 vpnCoreRunning，决定读 manager 现值；镜像只在进页/回前台刷新，页内停留时自动停/别处起停会让它过期；分叉时点按会按与文案相反的动作执行（“停止核心”走 start() 把停掉的核心又起回来；“启动核心”走 stop() 把点按前进来的钉死 App 的核心停掉，L587-A1 守卫只认点按后开的 App，拦不住）。分叉时本次不执行任何起停，只把镜像刷成现值，用户再点一次即按新文案执行；noteManualCoreToggle 的副作用（清预热抑制/epoch+1/清测速快照）也只在真实执行时才记。
-        guard vpnCoreRunning == czfCoreRunningNow else {
-            vpnCoreRunning = czfCoreRunningNow
-            return
-        }
-        CZFVPNManager.shared.noteManualCoreToggle(started: !czfCoreRunningNow)
-        // 3.8.900（L577-1）：起/停核心是同步阻塞的 CGoInvoke（转换 + 起核，几秒，见 L567-1），主线程直调会把界面冻住；放 manager 的串行队列跑（点按顺序不变），做完回主线程刷新状态、起失败再弹原因（VPN-6 同款，只改到后台跑）。noteManualCoreToggle 仍同步记（见设置页同款）。
-        CZFVPNManager.czfCoreStartQueue.async {
-            var czfStartError: String?
-            if czfCoreRunningNow {
-                CZFVPNManager.shared.czfStopFromQueuedToggle() // 3.8.900（L587-A1）：排队停核执行时再验一次，点按后刚开起来的 VPN App 不被悄悄断网（见 V）。
-            } else {
-                // 3.8.582（VPN-6）：起失败以前只把开关留在关态、不显示
-                // 原因，用户无从查（lastError 只有 VPN 设置页读）。失败
-                // 时把原因弹出来，走已有的 errorShow/errorInfo 通用报错
-                // 框（L121 移到 background 叶子，sheet 盖不住）。
-                if !CZFVPNManager.shared.czfStartFromQueuedToggle() { // 3.8.900（L593-A #1）：排队起核执行时再验一次，点按后刚开起来的钉死 App 不被抢回全局节点（见 V）。
-                    czfStartError = CZFVPNManager.shared.lastError ?? "核心启动失败"
-                }
-            }
-            DispatchQueue.main.async {
-                if let czfStartError = czfStartError {
-                    errorInfo = czfStartError
-                    errorShow = true
-                }
-                vpnCoreRunning = CZFVPNManager.shared.isRunning
-            }
-        }
-    }
-
-    // 3.8.282：长按菜单里节点行的字：当前节点打 ✓，测过延迟的
-    // 挂毫秒数（失败挂“失败”），一眼看出哪个在用、哪个最快
-    private func vpnNodeMenuLabel(idx: Int, link: String) -> String {
-        let name = CZFVPNManager.nodeDisplay(for: link).name
-        var suffix = ""
-        if let r = vpnPingResults[idx] {
-            suffix = r.success ? " · \(r.delay)ms" : " · 失败"
-        }
-        let mark = idx == CZFVPNManager.shared.activeNodeIndex ? "✓ " : ""
-        return mark + name + suffix
-    }
-
-    // R-3：盾牌菜单的毫秒数从共用缓存恢复（VPN 页测完的
-    // 结果也能显示）；只在内存表空着且没在测时恢复，不覆写
-    // 刚测的。下标按节点链接内容对回，重排/增删不错位。
-    // 只恢复新鲜的（<24h）：>24h 的旧数在 VPN 页显示“·旧”，
-    // App 页没有旧标记——照单全收会把几天前的延迟当新鲜显示，
-    // “切到最快”也会按旧数切节点。旧数不恢复，显示“未测速”，
-    // 切最快时走现场重测（与 R-3 之前一致）。
-    private func czfRestorePingResultsFromCache() {
-        // L58-2：内存结果的下标属于旧列表时（设置页增删/重排后
-        // 回到本页），先清掉——下面 restore 按内容从缓存重建，
-        // 行上不再显示错行的延迟，“切到最快”也不按错下标走
-        // （VPN 页 L43-2 同款）。
-        if !vpnPingResults.isEmpty, vpnPingResultNodes != CZFVPNManager.shared.nodeLinks {
-            vpnPingResults = [:]
-            vpnPingResultNodes = []
-            vpnPingResultsFetchedAt = nil
-        }
-        guard vpnPingResults.isEmpty, !vpnPinging else { return }
-        let restored = CZFVPNManager.restorePingResults(nodes: CZFVPNManager.shared.nodeLinks)
-        let fresh = restored.results.filter { !restored.stale.contains($0.key) }
-        guard !fresh.isEmpty else { return }
-        vpnPingResults = fresh
-        vpnPingResultNodes = CZFVPNManager.shared.nodeLinks
-        vpnPingResultsFetchedAt = restored.oldestTime.map { Date(timeIntervalSince1970: $0) }
-    }
-
-    // 3.8.282：长按菜单的测延迟——直接调 manager 的只读测速
-    //（不像设置页那样先停核心）：核心在跑时可能整批被拒，
-    // completion 的 rejected 为真时如实提示，不谎报延迟
-    private func toolbarPingNodes(afterPing: (([CZFVPNManager.CZFNodePingResult], [String]) -> Void)? = nil) {
-        guard !vpnPinging else { return }
-        let links = CZFVPNManager.shared.nodeLinks
-        // 3.8.900（L601-A#1）：起跑时快照活动下标（设置页 startVPNPing 同款）——completion 的自动切最快不认窗口内亲手换的节点，测速中途在盾牌菜单点的节点会被自动切盖掉；仅当下标未变才自动切。
-        let czfPingStartActiveIndex = CZFVPNManager.shared.activeNodeIndex
-        guard !links.isEmpty else {
-            vpnPingMessage = "还没加节点"
-            return
-        }
-        // 2026-11-24（发热 H-6）：60 秒内不重复全量测，刚测过
-        // 就直接回，核心不停车、不重测；看上次结果。
-        // 放停核心之前——节流拦下时核心不能停，停了就没人重启它。
-        if CZFVPNManager.shared.czfFullPingThrottled() {
-            vpnPingMessage = "刚测过，60 秒后再测"
-            return
-        }
-        // 3.8.305：跟设置页 startVPNPing 同规则——核心在跑先停、
-        // 测完重启原来那条；没在跑直接测、测完不启动。停核心在
-        // 测速标志立起来之前做，免得测速窗口内起停被 deferred
-        // 逻辑插队。原来不先停核心，核心在跑时整批被生命周期锁
-        // 拒、只能弹“先停核心再测”让用户手动停；现在自动走完。
-        let pingStoppedCore = CZFVPNManager.shared.stopCoreForPing()
-        vpnPinging = true
-        CZFVPNManager.shared.pingAllNodes { results, rejected in
-            self.vpnPinging = false
-            // 3.8.900（L573-2）：列表中途被换过时结果下标已不对号——设置页
-            // startVPNPing 的 L43 同款，App 页漏了：测速要十几秒，期间去 VPN
-            // 页删/排节点再回来，completion 照旧下标覆写 vpnPingResults，
-            // 盾牌菜单（vpnNodeMenuLabel/vpnCurrentNodeLabel 不验快照，
-            // 与坞面板 L134-2 的守卫不同）会把别节点的延迟挂到错行上，
-            // “最快”还会报一个已删节点的名字；直到下次进页 restore 才清。
-            // 换过就不覆写内存、不落盘、不报最快（落盘本就按链接内容存，
-            // 但与设置页 L43 一致整批跳过）；停过的核心照常重启、
-            // afterPing 回调按内容换算，本就安全，一字不动。
-            let listUnchanged = CZFVPNManager.shared.nodeLinks == links
-            var bestIndex: Int? = nil
-            if rejected {
-                // 3.8.303：被拒那批全是失败，不是节点真不通——不覆写
-                // 旧结果（manager 的规矩：pingAllNodes/pingSingleNode
-                // 注释“界面不覆写旧结果”；设置页 startVPNPing
-                // 被拒时也是不覆写、不落盘）。原来无条件先存结果，
-                // 核心在跑时一测就把整表写成失败，菜单全挂“失败”，
-                // 跟设置页的毫秒数对不上。旧结果留着，菜单继续显示
-                // 上次真测的毫秒数；没测过就不挂后缀。先停核心后
-                // 正常不应再被拒，这支留作兜底。
-                self.vpnPingMessage = "核心在跑，测延迟被占用——先停核心再测"
-            } else if listUnchanged {
-                var stored: [Int: CZFVPNManager.CZFNodePingResult] = [:]
-                for (idx, r) in results.enumerated() { stored[idx] = r }
-                self.vpnPingResults = stored
-                // L58-2：结果按下标记存，快照记下它属于哪个列表，
-                // 下面自愈/切最快按快照校验（VPN 页 L43-2 同款）。
-                self.vpnPingResultNodes = links
-                self.vpnPingResultsFetchedAt = Date()
-                // R-3：结果写共用缓存（与 VPN 页同一份
-                // CZFVPNPingCache），VPN 页测完切到 App 页，
-                // 盾牌菜单不再显示"未测延迟"。
-                CZFVPNManager.savePingResults(stored, nodes: links)
-                if let best = results.enumerated().filter({ $0.element.success }).min(by: { $0.element.delay < $1.element.delay }) {
-                    bestIndex = best.offset
-                    let name = CZFVPNManager.nodeDisplay(for: links[best.offset]).name
-                    self.vpnPingMessage = "最快：\(name)（\(best.element.delay)ms），共测了 \(results.count) 个节点"
-                } else {
-                    self.vpnPingMessage = "全部节点测延迟失败"
-                }
-            }
-            // 停过的核心测完重启原来那条（没停过就不启动）；
-            // 放 afterPing 之前，回调里切节点时核心已在跑。
-            if pingStoppedCore {
-                CZFVPNManager.shared.restartCoreAfterPing()
-            }
-            // 3.8.306：测完自动切到最快节点——核心已重启（在跑），
-            // 再切节点时 applyActiveNodeChange 会重启新节点。
-            // 已是最快就不切（省一次重启）。switchToFastestNode
-            // 调这里时回调还会再切一次同节点，是空操作。
-            // L58-2：best 是测速起跑时快照 links 里的下标——测速
-            // 期间去设置页增删/重排节点后，照旧下标切会切到错的
-            // 节点；按链接内容换算成当前列表下标，找不到了
-            // （已删）就不切，只报最快那条。
-            if let best = bestIndex, best < links.count,
-               let liveIdx = CZFVPNManager.shared.nodeLinks.firstIndex(of: links[best]),
-               CZFVPNManager.shared.activeNodeIndex == czfPingStartActiveIndex,
-               liveIdx != CZFVPNManager.shared.activeNodeIndex {
-                CZFVPNManager.shared.setActiveNode(at: liveIdx)
-                let name = CZFVPNManager.nodeDisplay(for: CZFVPNManager.shared.nodeLinks[liveIdx]).name
-                self.vpnPingMessage = "已切到最快节点：\(name)（\(results[best].delay)ms）"
-            }
-            afterPing?(results, links)
-        }
-    }
-
-    // 3.8.282：切到最快——有本轮测速结果直接切，没有就先测
-    // 再切；测速被拒或全失败时不乱切（提示已在测速里给了）。
-    // 索引先判界：测完后去设置页删过节点的话，旧下标可能
-    // 越界（setActiveNode 自带守卫，但下标取名字会崩）
-    private func switchToFastestNode() {
-        let links = CZFVPNManager.shared.nodeLinks
-        // L58-2：内存结果的下标属于旧列表时（设置页增删/重排后
-        // 没回过本页、自愈没跑到），先清掉再现场重测——只判
-        // best.key < links.count 不够，列表变了下标仍在界内、
-        // 指的却是另一个节点。
-        if !vpnPingResults.isEmpty, vpnPingResultNodes != links {
-            vpnPingResults = [:]
-            vpnPingResultNodes = []
-            vpnPingResultsFetchedAt = nil
-        }
-        // 内存结果也会过期：LiveContainer 连续活过 24h 不重启时，
-        // 恢复/测得的旧数仍在内存里，按旧数切会切到次优节点。
-        // 有测量时间且在 24h 内才走内存快路，否则现场重测。
-        let memoryFresh = vpnPingResultsFetchedAt.map { Date().timeIntervalSince($0) <= CZFVPNManager.pingCacheStaleAfter } ?? false
-        if memoryFresh, let best = vpnPingResults.filter({ $0.value.success && $0.key < links.count }).min(by: { $0.value.delay < $1.value.delay }) {
-            CZFVPNManager.shared.setActiveNode(at: best.key)
-            let name = CZFVPNManager.nodeDisplay(for: links[best.key]).name
-            vpnPingMessage = "已切到最快节点：\(name)（\(best.value.delay)ms）"
-            return
-        }
-        // L58-2：回调的下标属于本次测速的快照 pingLinks，照旧
-        // 下标切会切错节点（toolbarPingNodes 里同款）；按链接
-        // 内容换算，找不到了就不切。
-        toolbarPingNodes { results, pingLinks in
-            guard let best = results.enumerated().filter({ $0.element.success }).min(by: { $0.element.delay < $1.element.delay }),
-                  best.offset < pingLinks.count,
-                  let liveIdx = CZFVPNManager.shared.nodeLinks.firstIndex(of: pingLinks[best.offset]) else { return }
-            CZFVPNManager.shared.setActiveNode(at: liveIdx)
-            let name = CZFVPNManager.nodeDisplay(for: CZFVPNManager.shared.nodeLinks[liveIdx]).name
-            self.vpnPingMessage = "已切到最快节点：\(name)（\(best.element.delay)ms）"
-        }
-    }
-
-    // 3.8.285：283 构建 331 红字——LCAppListView.swift:540:25
-    // "the compiler is unable to type-check this expression in
-    // reasonable time"。body 本来就巨大，283 把盾牌的 Button +
-    // contextMenu 换成嵌套 Menu（里面还有子菜单 + ForEach），
-    // 整个 body 一个表达式 type-check 超时。修法照编译器说的
-    // 拆开：盾牌菜单与节点子菜单各抽成独立子表达式，body 的
-    // ToolbarItem 里只留一行调用；菜单内容、点按长按语义一字不动。
-    @ViewBuilder
-    private var vpnNodeSubmenu: some View {
-        Menu("选择节点") {
-            if CZFVPNManager.shared.nodeLinks.isEmpty {
-                Button("暂无节点") {}
-                    .disabled(true)
-            } else {
-                ForEach(Array(CZFVPNManager.shared.nodeLinks.enumerated()), id: \.offset) { idx, link in
-                    Button {
-                        CZFVPNManager.shared.setActiveNode(at: idx)
-                    } label: {
-                        Text(vpnNodeMenuLabel(idx: idx, link: link))
-                    }
-                }
-            }
-        }
-    }
-
-    // 3.8.306：盾牌菜单顶上直接显示当前节点名和延迟——原来要
-    // 点进“选择节点”子菜单、再看每行的毫秒数才知道在用哪个。
-    // 没测过显示“未测速”，没节点显示“暂无节点”。
-    private var vpnCurrentNodeLabel: String {
-        let links = CZFVPNManager.shared.nodeLinks
-        guard !links.isEmpty else { return "暂无节点" }
-        let idx = CZFVPNManager.shared.activeNodeIndex
-        guard idx < links.count else { return "暂无节点" }
-        let name = CZFVPNManager.nodeDisplay(for: links[idx]).name
-        if let r = vpnPingResults[idx] {
-            return r.success ? "当前节点：\(name) · \(r.delay)ms" : "当前节点：\(name) · 失败"
-        }
-        return "当前节点：\(name) · 未测延迟"
-    }
-
-    @ViewBuilder
-    private var vpnShieldMenu: some View {
-        Menu {
-            Button(vpnCurrentNodeLabel) {}
-                .disabled(true)
-            Button(vpnCoreRunning ? "停止核心" : "启动核心") {
-                toggleVPNCore()
-            }
-            .disabled(vpnPinging)
-            Button(vpnPinging ? "测延迟中…" : "测延迟") {
-                toolbarPingNodes()
-            }
-            .disabled(vpnPinging || CZFVPNManager.shared.nodeLinks.isEmpty)
-            vpnNodeSubmenu
-            Button("切到最快") {
-                switchToFastestNode()
-            }
-            .disabled(CZFVPNManager.shared.nodeLinks.isEmpty)
-            Button("前往 VPN 设置") {
-                sharedModel.selectedTab = .tweaks
-                sharedModel.czfTweakVPNRequest += 1
-            }
-        } label: {
-            Label("VPN", systemImage: vpnCoreRunning ? "shield.fill" : "shield")
-        }
-        .foregroundStyle(vpnCoreRunning ? .green : .secondary)
-    }
     // 3.8.643：运行工具组抽成子 builder——@ToolbarContentBuilder 的
     // buildBlock 最多 10 个分量，主顶栏原来已满 10 个，F1/F3 再加
     // 两个就报 extra arguments at positions #11, #12（3.8.643 首推
     // 唯一红字，LCAppListView.swift:718）。三个开关/按钮（仅运行中/
     // 仅可更新/关闭坞内全部窗口）挪到这里，主 builder 里只占一个分量，
     // 内容一字不动；builder 这一层一个 if 都不留（3.8.334 同款）。
-    // 3.8.728（B-1）：七个筛选开关的可见态——开着的图标染
-    // accent 色、关着的 .secondary（高亮，二选一取高亮；仅无
-    // 备份/仅快过期/仅分身/仅锁定/仅从未启动过的静态图标不动，不做 fill/
-    // plain 两态；仅运行中/仅可更新的 fill 两态原样保留，
-    // tint 是额外的一层态）。先例：vpnShieldMenu 的绿/
-    // .secondary 两态、行内面板的 accent checkmark。
+    // 3.8.728（B-1）：筛选开关的可见态——开着的图标染
+    // accent 色、关着的 .secondary（仅运行中/仅可更新的 fill 两态
+    // 原样保留，tint 是额外的一层态）。先例：行内面板的
+    // accent checkmark。3.8.872：其余六个筛选开关已整组删除。
     @ToolbarContentBuilder
     private var czfRunningToolsA: some ToolbarContent {
-        // 3.8.728（B-1）：显示全部——八个筛选开关（仅运行中/
-        // 仅可更新/仅无备份/仅快过期/仅分身/仅锁定/仅从未启动过/
-        // 仅共享）各是独立 Bool，点一下只翻自己，之前没有一键回全部的入口
+        // 3.8.728（B-1）：显示全部——筛选开关（仅运行中/
+        // 仅可更新）各是独立 Bool，点一下只翻自己，之前没有一键回全部的入口
         //（用户 2026-11-27 亲报“又是bug”：筛了分身就回不去）。
-        // 只在任一筛选开着时出现；点一下八个全清，.onChange
+        // 只在任一筛选开着时出现；点一下全清，.onChange
         // 各自重跑过滤（与逐个关掉同款）；不碰筛选判据本身。
-        // 3.8.734（F-2）：本组加“仅共享”前曾是 10 个 ToolbarItem、正好
-        // 顶到 buildBlock 10 分量上限；本轮已拆成前后两组
-        //（czfRunningToolsA/B），主 builder 只占两个分量。
+        // 3.8.872：其余六个筛选（仅无备份/仅快过期/仅分身/仅锁定/
+        // 仅从未启动过/仅共享）已整组删除，本按钮只清仅运行中/仅可更新。
         ToolbarItem(placement: .topBarTrailing) {
-            if topToolsExpanded, !czfIsGuestScene, czfRunningOnly || czfUpdatableOnly || czfNoBackupOnly || czfExpiringOnly || czfDuplicateOnly || czfLockedOnly || czfNeverLaunchedOnly || czfSharedOnly {
+            if topToolsExpanded, !czfIsGuestScene, czfRunningOnly || czfUpdatableOnly {
                 Button {
                     // P0 hitTest 诊断（3.8.678）：只记项名，不改行为。
                     czfLogMenuItemTap("显示全部")
                     czfRunningOnly = false
                     czfUpdatableOnly = false
-                    czfNoBackupOnly = false
-                    czfExpiringOnly = false
-                    czfDuplicateOnly = false
-                    czfLockedOnly = false
-                    czfNeverLaunchedOnly = false
-                    czfSharedOnly = false
                 } label: {
                     Label("显示全部", systemImage: "list.bullet")
                 }
@@ -966,22 +618,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             }
         }
 
-        // 3.8.651（F2）：仅无备份开关——与“仅可更新”开关并列；
-        // 图标复用行下无备份小字的 externaldrive.badge.questionmark
-        //（backupStatusCaption 同款）；纯数据过滤，iOS 15 也可用，
-        // 不需 16+ 门控。
-        ToolbarItem(placement: .topBarTrailing) {
-            if topToolsExpanded, !czfIsGuestScene {
-                Button {
-                    // P0 hitTest 诊断（3.8.678）：只记项名，不改行为。
-                    czfLogMenuItemTap("仅无备份")
-                    czfNoBackupOnly.toggle()
-                } label: {
-                    Label("仅无备份", systemImage: "externaldrive.badge.questionmark")
-                        .foregroundStyle(czfNoBackupOnly ? LCThemeColor.accent : .secondary)
-                }
-            }
-        }
     }
 
     // 3.8.734（F-2）：运行工具主 builder——前后两组各占一个分量，
@@ -992,94 +628,11 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         czfRunningToolsB
     }
 
-    // 3.8.734（F-2）：运行工具后半组——从 czfRunningTools 里纯结构挪出，
-    // 6 项（仅快过期/仅分身/仅锁定/仅从未启动过/仅共享/关闭坞内全部窗口），
-    // 内容一字不动，不改任一现有项行为。
+    // 3.8.734（F-2）：运行工具后半组——从 czfRunningTools 里纯结构挪出。
+    // 3.8.872：后半组原有五个筛选开关（仅快过期/仅分身/仅锁定/
+    // 仅从未启动过/仅共享）已整组删除，现只剩关闭坞内全部窗口一项。
     @ToolbarContentBuilder
     private var czfRunningToolsB: some ToolbarContent {
-        // 3.8.662（F1）：仅快过期开关——与“仅无备份”开关并列；
-        // 显隐口径同款（topToolsExpanded, !czfIsGuestScene），
-        // 不需 #available；图标与“仅无备份”同款静态（不做
-        // fill/plain 两态）。
-        ToolbarItem(placement: .topBarTrailing) {
-            if topToolsExpanded, !czfIsGuestScene {
-                Button {
-                    // P0 hitTest 诊断（3.8.678）：只记项名，不改行为。
-                    czfLogMenuItemTap("仅快过期")
-                    czfExpiringOnly.toggle()
-                } label: {
-                    Label("仅快过期", systemImage: "clock.badge.exclamationmark")
-                        .foregroundStyle(czfExpiringOnly ? LCThemeColor.accent : .secondary)
-                }
-            }
-        }
-
-        // 3.8.714（F-3）：仅分身开关——与“仅快过期”开关并列；
-        // 显隐口径同款（topToolsExpanded, !czfIsGuestScene），
-        // 不需 #available；图标 doc.on.doc（与现有五图标不重）。
-        ToolbarItem(placement: .topBarTrailing) {
-            if topToolsExpanded, !czfIsGuestScene {
-                Button {
-                    // P0 hitTest 诊断（3.8.678）：只记项名，不改行为。
-                    czfLogMenuItemTap("仅分身")
-                    czfDuplicateOnly.toggle()
-                } label: {
-                    Label("仅分身", systemImage: "doc.on.doc")
-                        .foregroundStyle(czfDuplicateOnly ? LCThemeColor.accent : .secondary)
-                }
-            }
-        }
-
-        // 3.8.726（F-2）：仅锁定开关——与“仅分身”开关并列；
-        // 显隐口径同款（topToolsExpanded, !czfIsGuestScene），
-        // 不需 #available；图标 lock（与现有六图标不重）。
-        ToolbarItem(placement: .topBarTrailing) {
-            if topToolsExpanded, !czfIsGuestScene {
-                Button {
-                    // P0 hitTest 诊断（3.8.678）：只记项名，不改行为。
-                    czfLogMenuItemTap("仅锁定")
-                    czfLockedOnly.toggle()
-                } label: {
-                    Label("仅锁定", systemImage: "lock")
-                        .foregroundStyle(czfLockedOnly ? LCThemeColor.accent : .secondary)
-                }
-            }
-        }
-
-        // 3.8.732（F-1）：仅从未启动过开关——与“仅锁定”开关并列；
-        // 显隐口径同款（topToolsExpanded, !czfIsGuestScene），
-        // 不需 #available；图标 play.slash（与现有七图标不重）。
-        // 3.8.734（F-2）：本项原是 czfRunningTools 第 10 个 ToolbarItem、
-        // 正好顶到 buildBlock 10 分量上限；本轮已拆成前后两组，它在后半组里。
-        ToolbarItem(placement: .topBarTrailing) {
-            if topToolsExpanded, !czfIsGuestScene {
-                Button {
-                    // P0 hitTest 诊断（3.8.678）：只记项名，不改行为。
-                    czfLogMenuItemTap("仅从未启动过")
-                    czfNeverLaunchedOnly.toggle()
-                } label: {
-                    Label("仅从未启动过", systemImage: "play.slash")
-                        .foregroundStyle(czfNeverLaunchedOnly ? LCThemeColor.accent : .secondary)
-                }
-            }
-        }
-
-        // 3.8.734（F-2）：仅共享开关——与“仅锁定”开关并列；
-        // 显隐口径同款（topToolsExpanded, !czfIsGuestScene），
-        // 不需 #available；图标 person.2（与现有图标不重）。
-        ToolbarItem(placement: .topBarTrailing) {
-            if topToolsExpanded, !czfIsGuestScene {
-                Button {
-                    // P0 hitTest 诊断（3.8.678）：只记项名，不改行为。
-                    czfLogMenuItemTap("仅共享")
-                    czfSharedOnly.toggle()
-                } label: {
-                    Label("仅共享", systemImage: "person.2")
-                        .foregroundStyle(czfSharedOnly ? LCThemeColor.accent : .secondary)
-                }
-            }
-        }
-
         // 3.8.643（F1）：一键关闭坞内全部窗口——“仅运行中”开关旁；
         // 无坞内运行窗口时隐藏。文案收窄为“关闭坞内全部窗口”：
         // closeAllWindows 只遍历 dockManager.apps，原生窗口模式
@@ -1178,9 +731,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                         Button("lc.appList.installFromUrl".loc, systemImage: "link.badge.plus", action: {
                             Task{ await startInstallFromUrl() }
                         })
-                        Button("lc.appList.installFromApk".loc, systemImage: "square.and.arrow.down", action: {
-                            choosingAPK = true
-                        })
                     } label: {
                         // App #21：文案走 .loc（没配翻译时回落原文）。
                         Label("add".loc, systemImage: "plus")
@@ -1251,20 +801,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                 }
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            // 3.8.283：长按菜单不显示（用户 282 真机报）：
-            // ToolbarItem 里的 Button + contextMenu 长按不
-            // 出菜单（工具栏手势抢占）。改 Menu + primaryAction：
-            // 点按走 primaryAction 开关核心，长按出菜单——
-            // 这才是工具栏上点按+长按的标准写法，菜单内容不变。
-            // 3.8.285：嵌套 Menu 写在 body 里让编译器 type-check
-            // 超时（构建 331 红字），菜单抽到上面 vpnShieldMenu，
-            // 这里只留一行调用。
-            if topToolsExpanded, !czfIsGuestScene {
-                vpnShieldMenu
-            }
-        }
-
         // 新4（3.8.277）：多选模式入口。开时行首挂勾选圈、
         // 整行点按即勾选；关时清空勾选。
         ToolbarItem(placement: .topBarTrailing) {
@@ -1281,18 +817,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         // 3.8.643：三个运行工具进子 builder（见下面 czfRunningTools
         // 注释）——主 builder 里只占一个分量。
         czfRunningTools
-
-        // 3.8.337：用户 14:17 顶栏全藏只留展开箭头——链接也收进
-        // 折叠里，默认不显示，点箭头才出来。
-        ToolbarItem(placement: .topBarTrailing) {
-            if topToolsExpanded, !czfIsGuestScene {
-                Button("lc.appList.openLink".loc, systemImage: "link", action: {
-                    // P0 hitTest 诊断（3.8.678）：只记项名，不改行为。
-                    czfLogMenuItemTap("打开链接")
-                    Task { await onOpenWebViewTapped() }
-                })
-            }
-        }
 
         // 3.8.337：同上，排序菜单也收进折叠里。
         ToolbarItem(placement: .topBarTrailing) {
@@ -1500,24 +1024,8 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                 .padding(.vertical, 8)
                 Divider()
             }
-            Button {
-                czfNoBackupOnly.toggle()
-            } label: {
-                HStack {
-                    Label("仅无备份", systemImage: "externaldrive.badge.questionmark")
-                    Spacer()
-                    if czfNoBackupOnly {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(LCThemeColor.accent)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            Divider()
-            // 3.8.718（F-2）：一键备份全部无备份的 App——“仅无备份”
-            // 行之后同款行；只在无备份数 > 0 时出现。选中写进
+            // 3.8.718（F-2）：一键备份全部无备份的 App——筛选行区
+            // 之后同款行；只在无备份数 > 0 时出现。选中写进
             // batchSelectedIDs 后弹现成批量备份范围单，复用
             // batchBackup(loginOnly:)（人脸门、busy 标志与回执全
             // 在那路；单项备份 backupApp 同款写法）。不碰设置页
@@ -1537,106 +1045,15 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                 .padding(.vertical, 8)
                 Divider()
             }
-            // 3.8.662（F1）：仅快过期——“仅无备份”行之后同款行。
-            Button {
-                czfExpiringOnly.toggle()
-            } label: {
-                HStack {
-                    Label("仅快过期", systemImage: "clock.badge.exclamationmark")
-                    Spacer()
-                    if czfExpiringOnly {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(LCThemeColor.accent)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            Divider()
-            // 3.8.714（F-3）：仅分身——“仅快过期”行之后同款行。
-            Button {
-                czfDuplicateOnly.toggle()
-            } label: {
-                HStack {
-                    Label("仅分身", systemImage: "doc.on.doc")
-                    Spacer()
-                    if czfDuplicateOnly {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(LCThemeColor.accent)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            Divider()
-            // 3.8.726（F-2）：仅锁定——“仅分身”行之后同款行。
-            Button {
-                czfLockedOnly.toggle()
-            } label: {
-                HStack {
-                    Label("仅锁定", systemImage: "lock")
-                    Spacer()
-                    if czfLockedOnly {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(LCThemeColor.accent)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            Divider()
-            // 3.8.732（F-1）：仅从未启动过——“仅锁定”行之后同款行。
-            Button {
-                czfNeverLaunchedOnly.toggle()
-            } label: {
-                HStack {
-                    Label("仅从未启动过", systemImage: "play.slash")
-                    Spacer()
-                    if czfNeverLaunchedOnly {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(LCThemeColor.accent)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            Divider()
-            // 3.8.734（F-2）：仅共享——“仅从未启动过”行之后同款行。
-            Button {
-                czfSharedOnly.toggle()
-            } label: {
-                HStack {
-                    Label("仅共享", systemImage: "person.2")
-                    Spacer()
-                    if czfSharedOnly {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(LCThemeColor.accent)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            Divider()
             // 3.8.730（B-2）：一键回全部——客场景顶栏被 gate 掉
             //（czfRunningTools 里 !czfIsGuestScene），面板里是唯一
-            // 入口；与顶栏“显示全部”同款（八个全清），只在任一筛
-            // 选开着时出现。
-            if czfRunningOnly || czfUpdatableOnly || czfNoBackupOnly || czfExpiringOnly || czfDuplicateOnly || czfLockedOnly || czfNeverLaunchedOnly || czfSharedOnly {
+            // 入口；与顶栏“显示全部”同款（全清），只在任一筛
+            // 选开着时出现。3.8.872：六个筛选已删，只清仅运行中/仅可更新。
+            if czfRunningOnly || czfUpdatableOnly {
                 Button {
                     czfLogMenuItemTap("显示全部")
                     czfRunningOnly = false
                     czfUpdatableOnly = false
-                    czfNoBackupOnly = false
-                    czfExpiringOnly = false
-                    czfDuplicateOnly = false
-                    czfLockedOnly = false
-                    czfNeverLaunchedOnly = false
-                    czfSharedOnly = false
                 } label: {
                     HStack {
                         Label("显示全部", systemImage: "list.bullet")
@@ -1679,15 +1096,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             Divider()
-            Button {
-                Task { await onOpenWebViewTapped() }
-            } label: {
-                Label("lc.appList.openLink".loc, systemImage: "link")
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            Divider()
             if czfDockRunningCount > 0 {
                 Button {
                     czfShowCloseAllConfirm = true
@@ -1700,8 +1108,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                 .padding(.vertical, 8)
                 Divider()
             }
-            czfSecondaryToolsVPNSection
-            Divider()
             czfSecondaryToolsSortSection
             Divider()
             Button {
@@ -1729,8 +1135,9 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
     }
 
     // P0 回归（3.8.665）：安装行的行内版——与顶栏“+”菜单同款
-    // 三行（IPA / URL / APK），动作一字同款（choosingIPA /
-    // startInstallFromUrl / choosingAPK）；不弹系统菜单。
+    // 两行（IPA / URL），动作一字同款（choosingIPA /
+    // startInstallFromUrl）；不弹系统菜单。
+    // 3.8.872：APK 行已随“通过 APK 文件安装”整组删除。
     // 单独成段，面板主 VStack 不多占 buildBlock 分量。
     @ViewBuilder
     private var czfSecondaryToolsInstallSection: some View {
@@ -1747,83 +1154,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             Task { await startInstallFromUrl() }
         } label: {
             Label("lc.appList.installFromUrl".loc, systemImage: "link.badge.plus")
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        Divider()
-        Button {
-            choosingAPK = true
-        } label: {
-            Label("lc.appList.installFromApk".loc, systemImage: "square.and.arrow.down")
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-    }
-
-    // 盾牌菜单的行内版：同一文案、同一函数（toggleVPNCore /
-    // toolbarPingNodes / switchToFastestNode / setActiveNode），
-    // 节点子菜单改行内 DisclosureGroup，不弹系统菜单。
-    @ViewBuilder
-    private var czfSecondaryToolsVPNSection: some View {
-        Text(vpnCurrentNodeLabel)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-        Divider()
-        Button(vpnCoreRunning ? "停止核心" : "启动核心") {
-            toggleVPNCore()
-        }
-        .disabled(vpnPinging)
-        .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        Divider()
-        Button(vpnPinging ? "测延迟中…" : "测延迟") {
-            toolbarPingNodes()
-        }
-        .disabled(vpnPinging || CZFVPNManager.shared.nodeLinks.isEmpty)
-        .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        Divider()
-        DisclosureGroup {
-            if CZFVPNManager.shared.nodeLinks.isEmpty {
-                Text("暂无节点")
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-            } else {
-                ForEach(Array(CZFVPNManager.shared.nodeLinks.enumerated()), id: \.offset) { idx, link in
-                    Button {
-                        CZFVPNManager.shared.setActiveNode(at: idx)
-                    } label: {
-                        Text(vpnNodeMenuLabel(idx: idx, link: link))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                }
-            }
-        } label: {
-            Label("选择节点", systemImage: "list.bullet")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        Divider()
-        Button("切到最快") {
-            switchToFastestNode()
-        }
-        .disabled(CZFVPNManager.shared.nodeLinks.isEmpty)
-        .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        Divider()
-        Button("前往 VPN 设置") {
-            sharedModel.selectedTab = .tweaks
-            sharedModel.czfTweakVPNRequest += 1
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 12)
@@ -1991,7 +1321,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
     // 3.8.651（UI 打磨）：列表空态文案——任一筛选开着且筛空时，
     // 别显示“去安装 App”的安装提示（App 都在，只是被筛掉了）。
     private var czfEmptyListTip: String {
-        if czfRunningOnly || czfUpdatableOnly || czfNoBackupOnly || czfExpiringOnly || czfDuplicateOnly || czfLockedOnly || czfNeverLaunchedOnly || czfSharedOnly {
+        if czfRunningOnly || czfUpdatableOnly {
             return "筛选条件下没有 App"
         }
         if sharedModel.multiLCStatus == 2 {
@@ -2030,52 +1360,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             let ids = czfUpdatableBundleIDSet
             apps = apps.filter { ids.contains(czfNormalizedBundleID($0.appInfo.bundleIdentifier() ?? "")) }
         }
-        // 3.8.651（F2）：仅无备份——只留备份表里明确等于“无备份”
-        // 的行；表是异步填的，进页瞬间表是空的，无表项的不筛
-        //（否则刚进页开筛选会把全部 App 列出来等于筛选失效）。
-        if czfNoBackupOnly {
-            apps = apps.filter { app in
-                guard let id = sharedAppSortManager.getUniqueIdentifier(for: app) else { return false }
-                return backupStatusByID[id] == "无备份"
-            }
-        }
-        // 3.8.662（F1）：仅快过期——只留签名 7 天内到期（含已过期）
-        // 的 App；判据复用 CZFAppExpiryCache（与按到期日排序同一份
-        // 表，网格红字同款“<= 7”口径）；读不到 mobileprovision 的
-        // 不进表、这里直接筛掉（与 byExpiry“未知沉底”同口径）。
-        if czfExpiringOnly {
-            apps = apps.filter { app in
-                guard let daysLeft = CZFAppExpiryCache.shared.daysLeft(for: app) else { return false }
-                return daysLeft <= 7
-            }
-        }
-        // 3.8.714（F-3）：仅分身——只留装了多个实例的 App；判据
-        // 见 czfDuplicatedBundleIDs（两处过滤共用同一份，集只
-        // 算一次、行内只查表）。3.8.732（B-1）：行内比对键同款
-        // 走归一 Bundle ID，与计数键一致。
-        if czfDuplicateOnly {
-            let dups = czfDuplicatedBundleIDs
-            apps = apps.filter { app in
-                guard let bid = app.appInfo.bundleIdentifier(), !bid.isEmpty else { return false }
-                return dups.contains(czfNormalizedBundleID(bid))
-            }
-        }
-        // 3.8.726（F-2）：仅锁定——只留已锁定的 App；判据
-        // appInfo.isLocked（网格锁定按钮同款读法）。
-        if czfLockedOnly {
-            apps = apps.filter { $0.appInfo.isLocked }
-        }
-        // 3.8.732（F-1）：仅从未启动过——只留 lastLaunched 为
-        // nil 的 App；启动时写 lastLaunched（LCAppModel:1633），
-        // 没启动过的恒为 nil。
-        if czfNeverLaunchedOnly {
-            apps = apps.filter { $0.appInfo.lastLaunched == nil }
-        }
-        // 3.8.734（F-2）：仅共享——只留共享 App；判据
-        // app.uiIsShared（与 appInfo.isShared 同步）。
-        if czfSharedOnly {
-            apps = apps.filter { $0.uiIsShared }
-        }
         if searchContext.debouncedQuery.isEmpty {
             czfFilteredAppsCache = apps
         } else {
@@ -2108,23 +1392,18 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
     // 才重读），结果回主线程进 @State。进页/回前台/列表变时调。
     private func czfRefreshSignatureExpiry() {
         // 3.8.647（B2）：代次 +1、取本次代次——旧任务后完成时
-        // 代次已过期，排期与写回都跳过：不盖掉新任务的天数，掉队
-        // App 的提醒也不会在重排里只删不加（上一轮刚排好的提醒
-        // 被静默删掉）；调用方都在主线程（onAppear/onChange/
-        // scenePhase/czfRefreshAppList 的 MainActor.run），代次
-        // 自增无竞态。
+        // 代次已过期，写回跳过：不盖掉新任务的天数；调用方都在
+        // 主线程（onAppear/onChange/scenePhase/czfRefreshAppList
+        // 的 MainActor.run），代次自增无竞态。
         czfExpiryRefreshEpoch += 1
         let czfEpoch = czfExpiryRefreshEpoch
         let entries = CZFSignatureExpiryReader.snapshotEntries(apps: sharedModel.apps, hiddenApps: sharedModel.hiddenApps)
         Task.detached(priority: .utility) {
             let loaded = CZFSignatureExpiryReader.loadAll(entries: entries)
-            // 3.8.639（F1）：到期提醒排期——每次刷新重排（重签后续期、
-            // 旧提醒在排期里按前缀清掉重排，不会误报旧日期）。
             var days: [String: Int] = [:]
             for item in loaded { days[item.bundlePath] = item.daysLeft }
             await MainActor.run {
                 guard czfEpoch == czfExpiryRefreshEpoch else { return }
-                CZFExpiryReminder.schedule(for: loaded)
                 czfExpiryDays = days
                 // 3.8.651（F1）：天数顺手喂给排序缓存——按到期日排序
                 // 不自己读盘，只读这份表；就绪后 onChange 回来重排。
@@ -2173,41 +1452,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         if czfUpdatableOnly {
             let ids = czfUpdatableBundleIDSet
             apps = apps.filter { ids.contains(czfNormalizedBundleID($0.appInfo.bundleIdentifier() ?? "")) }
-        }
-        // 3.8.651（F2）：隐藏区同加无备份条件——与可见区同一表、同一开关。
-        if czfNoBackupOnly {
-            apps = apps.filter { app in
-                guard let id = sharedAppSortManager.getUniqueIdentifier(for: app) else { return false }
-                return backupStatusByID[id] == "无备份"
-            }
-        }
-        // 3.8.662（F1）：隐藏区同加快过期条件——与可见区同一表、同一开关。
-        if czfExpiringOnly {
-            apps = apps.filter { app in
-                guard let daysLeft = CZFAppExpiryCache.shared.daysLeft(for: app) else { return false }
-                return daysLeft <= 7
-            }
-        }
-        // 3.8.714（F-3）：隐藏区同加分身条件——与可见区同一集、同一开关。
-        // 3.8.732（B-1）：行内比对键同款走归一 Bundle ID，与计数键一致。
-        if czfDuplicateOnly {
-            let dups = czfDuplicatedBundleIDs
-            apps = apps.filter { app in
-                guard let bid = app.appInfo.bundleIdentifier(), !bid.isEmpty else { return false }
-                return dups.contains(czfNormalizedBundleID(bid))
-            }
-        }
-        // 3.8.726（F-2）：隐藏区同加锁定条件——与可见区同一判据、同一开关。
-        if czfLockedOnly {
-            apps = apps.filter { $0.appInfo.isLocked }
-        }
-        // 3.8.732（F-1）：隐藏区同加从未启动过条件——与可见区同一判据、同一开关。
-        if czfNeverLaunchedOnly {
-            apps = apps.filter { $0.appInfo.lastLaunched == nil }
-        }
-        // 3.8.734（F-2）：隐藏区同加共享条件——与可见区同一判据、同一开关。
-        if czfSharedOnly {
-            apps = apps.filter { $0.uiIsShared }
         }
         if searchContext.debouncedQuery.isEmpty || !sharedModel.isHiddenAppUnlocked {
             return apps
@@ -2273,11 +1517,11 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                 }
                 backupStatusCaption(for: app)
             }
-        } else if searchContext.debouncedQuery.isEmpty && !czfRunningOnly && !czfUpdatableOnly && !czfNoBackupOnly && !czfExpiringOnly && !czfDuplicateOnly && !czfLockedOnly && !czfNeverLaunchedOnly && !czfSharedOnly {
+        } else if searchContext.debouncedQuery.isEmpty && !czfRunningOnly && !czfUpdatableOnly {
             // 优2：无搜索时行可长按拖动重排（搜索时显示是
             // 子集，拖了会丢位置，所以不挂拖拽）。
             // 3.8.653（B3）：筛选时显示同样是子集（仅运行中 /
-            // 仅可更新 / 仅无备份 / 仅快过期 / 仅分身 / 仅锁定 / 仅从未启动过），同款不挂拖拽——否则被筛掉
+            // 仅可更新），同款不挂拖拽——否则被筛掉
             // 的 App 在提交时按名字沉到自定义顺序尾巴。
             VStack(alignment: .leading, spacing: 2) {
                 LCAppBanner(appModel: app, delegate: self, expiryDaysLeft: czfExpiryDays[app.appInfo.bundlePath()])
@@ -2312,7 +1556,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
     // 3.8.653（B3）：筛选时同样不启用——显示同样是子集，同款理由。
     private func commitDragReorder(draggedID: String, targetApp: LCAppModel) {
         defer { dragReorderID = nil }
-        guard searchContext.debouncedQuery.isEmpty, !czfRunningOnly, !czfUpdatableOnly, !czfNoBackupOnly, !czfExpiringOnly, !czfDuplicateOnly, !czfLockedOnly, !czfNeverLaunchedOnly, !czfSharedOnly else { return }
+        guard searchContext.debouncedQuery.isEmpty, !czfRunningOnly, !czfUpdatableOnly else { return }
         let manager = sharedAppSortManager
         guard filteredApps.contains(where: { manager.getUniqueIdentifier(for: $0) == draggedID }) else { return }
         var visibleIDs = filteredApps.compactMap { manager.getUniqueIdentifier(for: $0) }
@@ -3094,7 +2338,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                 isSearching: !searchContext.debouncedQuery.isEmpty,
                 // 3.8.653（B3）：筛选态也传进去——筛选时显示同样是子集，
                 // 网格拖拽与搜索同款禁用（CZFAppGridView.czfFiltering）。
-                czfFiltering: czfRunningOnly || czfUpdatableOnly || czfNoBackupOnly || czfExpiringOnly || czfDuplicateOnly || czfLockedOnly || czfNeverLaunchedOnly || czfSharedOnly,
+                czfFiltering: czfRunningOnly || czfUpdatableOnly,
                 expiryDays: czfExpiryDays,
                 actions: CZFAppGridActions(
                     isBatchSelected: { app in self.isBatchSelected(app) },
@@ -3404,9 +2648,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 3.8.404：每次回到本页都扫分享收件箱（切回 App
             // 页时 onAppear 也触发，didAppear 守卫只拦 onAppear()）。
             czfClaimShareInbox()
-            // R-3：进页时从共用缓存恢复测速结果（VPN 页测完的
-            // 毫秒数也能在盾牌菜单里显示）；内存表空着才恢复。
-            czfRestorePingResultsFromCache()
             // 3.8.722（F-2）：进页读一次剪贴板，是 IPA 直链就出顶部横条。
             czfCheckClipboardForIpaLink()
             // 3.8.722（F-3）：进页同步小组件快照（新装/更新/改名后
@@ -3442,30 +2683,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         .onChange(of: czfUpdatableOnly) { _ in
             czfRefreshFilteredApps()
         }
-        // 3.8.651（F2）：开关翻动即重跑过滤（与仅可更新同款）。
-        .onChange(of: czfNoBackupOnly) { _ in
-            czfRefreshFilteredApps()
-        }
-        // 3.8.662（F1）：开关翻动即重跑过滤（与仅无备份同款）。
-        .onChange(of: czfExpiringOnly) { _ in
-            czfRefreshFilteredApps()
-        }
-        // 3.8.714（F-3）：开关翻动即重跑过滤（与仅快过期同款）。
-        .onChange(of: czfDuplicateOnly) { _ in
-            czfRefreshFilteredApps()
-        }
-        // 3.8.726（F-2）：开关翻动即重跑过滤（与仅分身同款）。
-        .onChange(of: czfLockedOnly) { _ in
-            czfRefreshFilteredApps()
-        }
-        // 3.8.732（F-1）：开关翻动即重跑过滤（与仅锁定同款）。
-        .onChange(of: czfNeverLaunchedOnly) { _ in
-            czfRefreshFilteredApps()
-        }
-        // 3.8.734（F-2）：开关翻动即重跑过滤（与仅从未启动过同款）。
-        .onChange(of: czfSharedOnly) { _ in
-            czfRefreshFilteredApps()
-        }
         // 3.8.658（B1）：可更新名单变了即重跑过滤——源页刷新完成
         // 写新名单时 App 页已在前台、onAppear 不再触发，sortedApps/
         // 搜索/开关又都没变，过滤缓存此前永远不重算，新出现可更
@@ -3473,16 +2690,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         // 时重算；关着时名单不影响列表，不必跑。
         .onChange(of: czfUpdatableBundleIDs) { _ in
             if czfUpdatableOnly {
-                czfRefreshFilteredApps()
-            }
-        }
-        // 3.8.662（F1）：到期天数晚到时重跑过滤——
-        // czfRefreshSignatureExpiry 后台读完才写回 czfExpiryDays，
-        // 进页瞬间开着筛选时表还是空的，过滤只按空表跑过一次
-        //（3.8.658 B1 的 czfUpdatableBundleIDs 同款）。只在开关
-        // 开着时重算；关着时天数不影响列表，不必跑。
-        .onChange(of: czfExpiryDays) { _ in
-            if czfExpiringOnly {
                 czfRefreshFilteredApps()
             }
         }
@@ -3500,16 +2707,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 前台时分享的场景，onAppear 不触发）。
             if newPhase == .active {
                 czfClaimShareInbox()
-                // R-4：切回前台也刷新盾牌核心状态（核心可能在
-                // VPN 页被起停或自动停，本地 @State 不自己猜；
-                // 测速中不翻，与 VPN 页 refreshVPNState 同款守卫——
-                // 测速期间核心是停着测的，翻了就错）。
-                if !vpnPinging {
-                    vpnCoreRunning = CZFVPNManager.shared.isRunning
-                    // R-3：回前台也从共用缓存恢复测速结果
-                    // （VPN 页测完切回来时盾牌菜单不再"未测延迟"）。
-                    czfRestorePingResultsFromCache()
-                }
                 // F1（3.8.635）：回前台也刷签名剩余天数（重签后回来即更新）。
                 czfRefreshSignatureExpiry()
                 // 3.8.722（F-2）：切回前台也读一次剪贴板（在别处复制
@@ -3821,17 +3018,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                     Text(installInfo)
                 }
         )
-        // 3.8.282：顶部盾牌长按菜单的测速 / 切节点结果提示
-        // 3.8.589（L121）：同款——也挪 background 叶子。
-        .background(
-            EmptyView()
-                .alert("测延迟", isPresented: Binding(get: { vpnPingMessage != nil }, set: { if !$0 { vpnPingMessage = nil } })) {
-                    Button("lc.common.ok".loc, action: {
-                    })
-                } message: {
-                    Text(vpnPingMessage ?? "")
-                }
-        )
         // 3.8.589（L121）：同款——也挪 background 叶子。
         .background(
             EmptyView()
@@ -3956,13 +3142,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             Task { await startInstallApp(fileUrls[0]) }
         }, onDismiss: {
             choosingIPA = false
-        })
-        // 3.8.632：“+”菜单第三项——选 .apk 直接走 czfHandleApk
-        //（App Group 暂存 + runApp 递 TwoYi），不另起安装管线。
-        .betterFileImporter(isPresented: $choosingAPK, types: [.apk], multiple: false, callback: { fileUrls in
-            Task { await czfHandleApk(fileUrls[0]) }
-        }, onDismiss: {
-            choosingAPK = false
         })
         // 文件夹选择器与文件夹 sheet 已随文件夹移到源页
         // （3.8.454），App 页不再挂 betterFolderImporter。
@@ -4189,12 +3368,29 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         }
     }
 
+    // v170：底栏呼出手势——左滑（横向位移 ≤ -60pt 且横向占优
+    // 1.6 倍以上）才算，只在 onEnded 判定，拖动全程不改任何
+    // 状态。v174：命中后只发呼出通知，开关/页签/计时判定全在
+    // LCTabView（底栏已显示时左滑续计时也在那边重排）。
+    private var czfDockRevealGesture: some Gesture {
+        DragGesture(minimumDistance: 30, coordinateSpace: .local)
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard dx < -60, abs(dx) > abs(dy) * 1.6 else { return }
+                NotificationCenter.default.post(name: Notification.Name("CZFDockRevealRequest"), object: nil)
+            }
+    }
+
     var body: some View {
         czfAppBodyB
+        // v174：底栏显隐修饰符已收敛到 LCTabView（四个页签根
+        // 统一挂同一结论），本页不再挂——870 只挂本页正是外泄
+        // 根源。本页只留呼出手势：simultaneousGesture 只观察
+        // 不拦截（fork 观察桥同款口径），滚动、长按菜单、行
+        // 内手势一律不抢。
+        .simultaneousGesture(czfDockRevealGesture)
         .onAppear() {
-            // 3.8.281：每次进 App 页都刷新一次 VPN 开关状态（核心可能
-            // 在别处被起停，本地 @State 不自己猜）。
-            vpnCoreRunning = CZFVPNManager.shared.isRunning
             // 每行备份状态：每次进页都重算（备份可能在数据管理
             // 页刚做完，回来行上要对上）。
             refreshBackupStatus()
@@ -4328,13 +3524,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         }
     }
     
-    func onOpenWebViewTapped() async {
-        guard let urlToOpen = await webViewUrlInput.open(), urlToOpen != "" else {
-            return
-        }
-        await openWebView(urlString: urlToOpen)
-        
-    }
     // delegate 重赋（JIT 启动根因修法）：冷启动扫描是后台异步的
     // （LiveContainerSwiftUIApp:40，Task.detached 扫完整个替换
     // model.apps）；onAppear() 只跑一次（didAppear 守卫），扫完
@@ -5463,10 +4652,12 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         }
         
         do {
-            // 3.8.548（L185）：plist 会变（新版上架），走 freshData 绕开 URLCache 取新鲜数据——
+            // 3.8.548（L185）：plist 会变（新版上架），走无缓存抓取绕开 URLCache 取新鲜数据——
             // 同 L181-1（源页/图标/订阅）机理；同一 plist URL 二次安装时 max-age 内拿缓存字节，
             // plist 里还是旧版 IPA 地址，装上旧版（L79/L80 同款害处）。
-            let (data, response) = try await CZFVPNManager.freshData(from: plistUrl)
+            var czfPlistRequest = URLRequest(url: plistUrl)
+            czfPlistRequest.cachePolicy = .reloadIgnoringLocalCacheData
+            let (data, response) = try await URLSession.shared.data(for: czfPlistRequest)
             // URLSession.data 只在传输错误时抛，HTTP 4xx/5xx 也会落盘
             // 成“plist”再解析；先验状态，非 2xx 按 DownloadDelegate
             // 同款文案抛错，别把 404 错误页报成“plist 解析失败”误导排查。
@@ -6813,19 +6004,8 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                     model.uiSelected32BitEmulator = ""
                 }
             }
-            // 3.8.568（L322-1）：删 App 也要取消它排进 deferredEnsureApps 的启动请求——L295-1 只修了关窗那路（K:591）；测速窗口内起 App 后删掉它，收尾补跑会把核心起在已删 App 的节点上，起后无人能停（V:1050-1061 注释自述）。删只走 removeApp 这一个漏斗（单删/批量/网格三路全经它），用传入 model 自身的 appInfo 取消，不查表；没排进的取消是空操作。
-            CZFVPNManager.shared.cancelDeferredEnsure(for: app.appInfo)
-            // 3.8.900（L585-A2）：删 App 也清它的三枚 VPN 键（开关/钉死/跟随）——不清除掉的钉死 override 会让已删 App 的节点永远判钉死，被动跟随再也不敢挪走核心。
-            CZFVPNManager.clearVPNSettings(for: app.appInfo)
             // 第六十七版：删 App 也清它存在宿主数据区的那张自定义图标（第六十二版迁存储后 .app 包外唯一的残留），不留孤儿图。
             app.appInfo.czfDeleteStoredCustomIconFile()
-            // 3.8.643（B1）：删 App 也清它的证书到期提醒——排期只按
-            // 当前列表里的 items 清前缀（CZFSignatureExpiry），已删
-            // App 的 bundlePath 不再出现在 items 里，不清的话三档
-            // 待发（3/1/0 天）会在到期前继续推已删的 App。
-            if let bundlePath = app.appInfo.bundlePath() {
-                CZFExpiryReminder.cancel(forBundlePath: bundlePath)
-            }
             // 删 App 后 AppInfo 缓存与 dock 残留条目一起清，否
             // 则删掉的 App 还会按旧 LCAppInfo 被解析、旧 dock
             // 条目还会被顶回前台（MultitaskDockManager 是
@@ -7183,13 +6363,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
     
     func handleURL(url : URL) {
         if url.isFileURL {
-            // TwoYi 安卓系统（3.8.628）：.apk 不进 IPA 安装——
-            // 未启用提示去开开关，已启用拷到 tmp 再递给 TwoYi
-            // guest 装（见 czfHandleApk）；其余文件行为一字不动。
-            if url.pathExtension.lowercased() == "apk" {
-                Task { await czfHandleApk(url) }
-                return
-            }
             Task { await installFromUrl(urlStr: url.absoluteString) }
             return
         }
@@ -7285,68 +6458,6 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         }
     }
 
-    // TwoYi 安卓系统（3.8.630）：.apk 交接。
-    // 未装 TwoYi → 提示去源页开开关，并切到源页让用户一眼
-    // 看到开关在哪；已装 → 把 .apk 递给 TwoYi guest 装。
-    // 必须先拷一份再递 URL：从“文件”/分享进来的 .apk 是
-    // security-scoped URL，guest 跑在另一个进程（LiveProcess
-    // 扩展），安全域传不过去。
-    // 拷到哪里是关键（3.8.628 的宿主 tmp 是错的）：宿主 tmp 在
-    // LiveContainer 自己的容器里，LiveProcess 扩展读不到——
-    // 扩展只共享 App Group 容器，宿主 tmp 不在组里；也没人给
-    // 这份文件写 LCLaunchExtensionFileBookmark（那把钥匙是
-    // installFromUrl 的共享键，APK 不能碰），且已在运行的窗
-    // 口那路（passURLSchemeToView → openURLScheme）根本不走
-    // 书签解析。改拷到 App Group 里的 LCApkStaging/：组容器
-    // 宿主与扩展共读，guest 收到 file URL 就能直接读，不用书签。
-    // 递送走 LCAppModel.runApp(urlStr:)（已开窗时
-    // bringExistingMultitaskWindowIfNeeded 写 launchAppUrlScheme
-    // + passURLSchemeToView 递给在跑的客；冷启动时经
-    // launchAppUrlScheme/LCLaunchExtensionLaunchURL 进客端
-    // open-URL；TwoYi 内有 NEO_GUEST_INSTALL 的安装入口且注册
-    // 了 .apk 文档类型）。真机上 TwoYi 是否真装上，由设备验定——
-    // 这里不假装已验。
-    // 残留：每次交接前清掉 1 小时前的旧分段（客读文件在交接后
-    // 数秒内，1 小时绰绰有余；两次快速连点也不会误删在途文件）。
-    private func czfHandleApk(_ url: URL) async {
-        let twoYi = await MainActor.run { CZFTwoYi.installedApp(in: sharedModel) }
-        guard let twoYi else {
-            await MainActor.run {
-                errorInfo = "lc.twoyi.apkNotEnabled".loc
-                errorShow = true
-                sharedModel.selectedTab = .sources
-            }
-            return
-        }
-        do {
-            let fm = FileManager.default
-            let didStartAccessing = url.startAccessingSecurityScopedResource()
-            defer {
-                if didStartAccessing {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-            let stagingDir = LCPath.lcGroupDocPath.appendingPathComponent("LCApkStaging")
-            try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
-            if let oldFiles = try? fm.contentsOfDirectory(at: stagingDir, includingPropertiesForKeys: [.contentModificationDateKey]) {
-                for stale in oldFiles where stale.lastPathComponent.hasPrefix("LCApk-") && stale.pathExtension.lowercased() == "apk" {
-                    let values = try? stale.resourceValues(forKeys: [.contentModificationDateKey])
-                    if let mtime = values?.contentModificationDate,
-                       Date().timeIntervalSince(mtime) > 3600 {
-                        try? fm.removeItem(at: stale)
-                    }
-                }
-            }
-            let destURL = stagingDir.appendingPathComponent("LCApk-\(UUID().uuidString).apk")
-            try fm.copyItem(at: url, to: destURL)
-            try await twoYi.runApp(urlStr: destURL.absoluteString)
-        } catch {
-            await MainActor.run {
-                errorInfo = LCUtils.czfFriendlyError(error)
-                errorShow = true
-            }
-        }
-    }
     
 }
 

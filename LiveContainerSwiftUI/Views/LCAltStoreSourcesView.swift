@@ -584,8 +584,10 @@ private extension AltStoreSourcesViewModel {
 
 enum AltStoreSourceLoader {
     static func load(from url: URL) async throws -> (AltStoreSource, Data) {
-        // 3.8.547（L181）：源 JSON 会变，走 freshData 绕开 URLCache 取新鲜数据。
-        let (data, response) = try await CZFVPNManager.freshData(from: url)
+        // 3.8.547（L181）：源 JSON 会变，走无缓存抓取绕开 URLCache 取新鲜数据。
+        var czfSourceRequest = URLRequest(url: url)
+        czfSourceRequest.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await URLSession.shared.data(for: czfSourceRequest)
         if let httpResponse = response as? HTTPURLResponse,
            !(200...299).contains(httpResponse.statusCode) {
             throw NSError(domain: "AltStoreSource", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode)"])
@@ -3344,8 +3346,6 @@ private struct LCSourcesRootView: View, Equatable {
                     sharedModel.apps.removeAll { $0 == model }
                     sharedModel.hiddenApps.removeAll { $0 == model }
                     sharedModel.arm32EmuApps.removeAll { $0 == model }
-                    CZFVPNManager.shared.cancelDeferredEnsure(for: model.appInfo)
-                    CZFVPNManager.clearVPNSettings(for: model.appInfo)
                     // 第六十七版：同列表页删 App 口径，清宿主数据区里这个 App 的自定义图标孤儿图。
                     model.appInfo.czfDeleteStoredCustomIconFile()
                     if #available(iOS 16.0, *) {
@@ -5528,7 +5528,9 @@ private final class CZFSourceIconCache {
                 // D4：先验 HTTP 状态，非 2xx（404 错误页等）直接返 nil，
                 // 不缓存坏数据（N2/N3 同款）。失败不缓存，成功才缓存。
                 // 3.8.547（L181）：图标会变（同地址换图），绕开 URLCache；磁盘 30 天 TTL 照旧先验。
-                guard let (data, response) = try? await CZFVPNManager.freshData(from: url),
+                var czfIconRequest = URLRequest(url: url)
+                czfIconRequest.cachePolicy = .reloadIgnoringLocalCacheData
+                guard let (data, response) = try? await URLSession.shared.data(for: czfIconRequest),
                       let httpResponse = response as? HTTPURLResponse,
                       (200...299).contains(httpResponse.statusCode),
                       let img = Self.decodedImage(from: data) else { return nil }

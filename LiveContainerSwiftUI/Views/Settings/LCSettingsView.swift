@@ -105,6 +105,9 @@ struct LCSettingsView: View {
     @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    // v170：底栏自动隐藏开关（App 页读同一键 CZFDockAutoHide，
+    // 默认开；关掉底栏恢复常驻）。
+    @AppStorage("CZFDockAutoHide") var czfDockAutoHide = true
     // 3.8.670（F-3）：仅 Wi-Fi 下载——默认关；CZFVPNManager
     // .hostDownloadConfiguration 读同一键（标准 UserDefaults），
     // 新起的下载会话不走蜂窝；开关状态随 App 重开保留。
@@ -120,10 +123,6 @@ struct LCSettingsView: View {
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) var deviceUDID: String = ""
     @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) var JITEnabler: JITEnablerType = .SideJITServer
-    // 3.8.658（F1）：到期提醒首档提前天数（默认 3 天）——设置页
-    // Picker 可调；CZFExpiryReminder.schedule 读同一键拼档位。
-    // 存 Int 天数，不存 Date（第十轮教训）。CZF 前缀，进设置备份。
-    @AppStorage("CZFExpiryRemindFirstDays") private var czfExpiryRemindFirstDays = 3
     
     @State var store : Store = .Unknown
     
@@ -793,15 +792,23 @@ struct LCSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            // v166：外观组末尾追加「小组件透明背景」入口
-            // （CZFWidgetClearBackgroundView：透明变体组件
-            // 的裁图设置）。只追加，不动现有各行。
-            NavigationLink {
-                CZFWidgetClearBackgroundView()
-            } label: {
-                HStack {
-                    LCSettingsIcon(systemName: "photo.on.rectangle.angled", color: .teal)
-                    Text("小组件透明背景")
+            // v166 曾在此追加「小组件透明背景」入口（裁图法
+            // 设置页）；v176 透明变体改系统级无底、不再需要
+            // 设置，入口与设置页已随裁图法整套删除。
+            // v170：底栏自动隐藏开关（Z 点单、用户 2026-12-06
+            // 11:11 定行为）：App 页底栏平时藏起，左滑滑出、
+            // 不动几秒自动收起；关掉恢复常驻。实现在
+            // LCAppListView（.toolbar 显隐 + 同时识别左滑手势），
+            // 读同一键 CZFDockAutoHide。只追加，不动现有各行。
+            Toggle(isOn: $czfDockAutoHide) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        LCSettingsIcon(systemName: "dock.rectangle", color: .blue)
+                        Text("底栏自动隐藏")
+                    }
+                    Text("App 页底栏平时藏起，左滑滑出、几秒不动自动收起；关掉恢复常驻")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
         } header: {
@@ -1004,35 +1011,6 @@ struct LCSettingsView: View {
                     .buttonStyle(.borderless)
                 }
             }
-            // 3.8.639（UI 打磨）：证书到期提醒说明行——首档 / 1 天 /
-            // 当天 09:00 各推一条；3.8.658（F1）：首档天数可调，
-            // 下面 Picker 改档位，文案跟当前档位走（首档=1 时
-            // 不重复写两遍 1 天）。改档位后当场不重排，下次进
-            // App 列表才按新档位排，行文案写明。
-            HStack {
-                LCSettingsIcon(systemName: "bell.badge", color: .orange)
-                Text("证书到期提醒")
-                Spacer()
-                Text(czfExpiryRemindFirstDays == 1 ? "到期前 1 天 / 当天 09:00" : "到期前 \(czfExpiryRemindFirstDays) 天 / 1 天 / 当天 09:00")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            // 3.8.658（F1）：首档提前天数 Picker——默认 3 天；
-            // Int 天数，不存 Date（第十轮教训）。
-            Picker(selection: $czfExpiryRemindFirstDays) {
-                ForEach(CZFExpiryReminder.firstDaysOptions, id: \.self) { days in
-                    Text("\(days) 天").tag(days)
-                }
-            } label: {
-                HStack {
-                    LCSettingsIcon(systemName: "calendar.badge.clock", color: .orange)
-                    Text("首档提前提醒")
-                }
-            }
-            .pickerStyle(.menu)
-            Text("改动后下次进入 App 列表时按新档位重排提醒")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
             .onAppear { refreshNotificationAuth() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                 refreshNotificationAuth()
@@ -1549,16 +1527,9 @@ struct LCSettingsView: View {
     func clearNotifications() {
         let notificationCenter = UNUserNotificationCenter.current()
         notificationCenter.removeAllDeliveredNotifications()
-        // 3.8.643（B3）：只清非到期提醒的待发——原来 removeAllPending
-        // 把 CZFExpiry- 三档到期提醒一并清掉，之后要等下次进 App 列表
-        // （czfRefreshSignatureExpiry 重排）才恢复，中间证书到期就
-        // 没提醒了。到期提醒按前缀保留，其余待发（批量安装完成通知等）
-        // 照常清除，行为不变。
-        notificationCenter.getPendingNotificationRequests { pending in
-            let ids = pending.map(\.identifier).filter { !$0.hasPrefix("CZFExpiry-") }
-            guard !ids.isEmpty else { return }
-            notificationCenter.removePendingNotificationRequests(withIdentifiers: ids)
-        }
+        // 3.8.872：到期提醒（CZFExpiryReminder）已整组删除，不再有
+        // 需要按前缀保留的待发通知，回到全清待发。
+        notificationCenter.removeAllPendingNotificationRequests()
         if #available(iOS 16.0, *) {
             notificationCenter.setBadgeCount(0)
         } else {
@@ -1703,7 +1674,10 @@ struct LCSettingsView: View {
             return
         }
 
-        guard let _ = LCUtils.getCertTeamId(withKeyData: certificateData, password: certificatePassword) else {
+        // v169 合并上游：证书 team ID 必须等于当前 team，否则拒收
+        // （与 SideStore 回调路同口径，见 onSideStoreCertificateCallback）。
+        guard let certTeamId = LCUtils.getCertTeamId(withKeyData: certificateData, password: certificatePassword),
+              certTeamId == LCSharedUtils.teamIdentifier() else {
             await MainActor.run {
                 errorInfo = "lc.settings.invalidCertError".loc
                 errorShow = true
@@ -1823,7 +1797,10 @@ struct LCSettingsView: View {
         // 与文件导入同款校验：证书坏了或密码不对就别存，否则静默存下、
         // 签名时才报错，用户根本不知道是导入这步坏的。钥匙串那路密
         // 码读不到时传的是 ""，错密码同样在这里拦住。
-        guard LCUtils.getCertTeamId(withKeyData: certificateData, password: password) != nil else {
+        // v169 合并上游：与文件导入同口径——证书 team ID 必须等于
+        // 当前 team，否则拒收（上游只在设置导入加了校验，本路一并统一）。
+        guard let certTeamId = LCUtils.getCertTeamId(withKeyData: certificateData, password: password),
+              certTeamId == LCSharedUtils.teamIdentifier() else {
             // 3.8.516（L40）：本回调两路调用方——商店导入的裸 Task
             //（离主线程）与证书 deep link 的 onChange（主线程），
             // @State 写统一回主线程再写，两路都对。本函数是同步
