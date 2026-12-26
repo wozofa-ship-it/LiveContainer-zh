@@ -352,25 +352,40 @@ struct CZFNavBarColorSchemePinModifier: ViewModifier {
     }
 }
 
-// czf881StatusDrawer: 状态栏抽屉——往下拉隐藏、往上滑动显示。
-// 滚动偏移减小=手指往下拉→发隐藏；偏移增大=往上滑→发显示。
-// 只发通知，显隐状态与抽屉动画由根 LCTabView 一处持有。
+// czf882StatusDrawer: 状态栏抽屉——往下拉隐藏、往上滑动显示、
+// 停下显示。881 病根：拿相邻两帧位移比 6pt 阈值，平滑滚动
+// 单帧位移只有约 2pt 且每帧清零基准，永远够不到阈值，真机
+// 拉多少都不触发（用户 2026-12-27 02:15 截图仍不行）。
+// 本版改锚点累计：从锚点累计位移满 24pt 才触发并重置锚点；
+// 滚动停下（phase idle）发显示。只发通知，显隐与抽屉动画
+// 由根 LCTabView 一处持有。
 @available(iOS 18.0, *)
 struct CZFStatusBarDrawerModifier: ViewModifier {
-    @State private var lastOffset: CGFloat? = nil
+    @State private var anchorOffset: CGFloat? = nil
     func body(content: Content) -> some View {
-        content.onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y
-        } action: { _, offset in
-            defer { lastOffset = offset }
-            guard let last = lastOffset else { return }
-            let delta = offset - last
-            if delta < -6 {
-                NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: true))
-            } else if delta > 6 {
-                NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: false))
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y
+            } action: { _, offset in
+                guard let anchor = anchorOffset else {
+                    anchorOffset = offset
+                    return
+                }
+                let delta = offset - anchor
+                if delta <= -24 {
+                    anchorOffset = offset
+                    NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: true))
+                } else if delta >= 24 {
+                    anchorOffset = offset
+                    NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: false))
+                }
             }
-        }
+            .onScrollPhaseChange { _, phase in
+                if phase == .idle {
+                    anchorOffset = nil
+                    NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: false))
+                }
+            }
     }
 }
 

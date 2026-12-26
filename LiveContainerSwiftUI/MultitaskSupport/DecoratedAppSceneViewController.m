@@ -53,6 +53,9 @@ static const char kCZFAppearanceDrivenKey;
 // czfDriveAppearance:reason: 处注释）；任一环被驱动消失
 // 后清回 NO。
 @property(nonatomic) BOOL czfAppearanceChainComplete;
+// czf882StatusDrawer: 客窗拖动方向累计量（881 每事件清零比
+// 6pt、平滑拖动单帧够不到、永不触发；本版累计满 24pt 触发）。
+@property(nonatomic) CGFloat czfDrawerDragAccum;
 // 3.8.586（GEST-4）：还原小窗尺寸净化（定义在 updateOriginalFrame 上方；返回 CGSize，须先声明，否则调用点按 id 推断编不过）。
 - (CGSize)czfSanitizedSmallSizeWithMaxFrame:(CGRect)maxFrame;
 // 3.8.794（第一百二十版）：客场景视图与内容容器的层级显式定序（定义在 setupDecoratedView 下方）。
@@ -1377,10 +1380,18 @@ static const char kCZFAppearanceDrivenKey;
 
     CGPoint point = [sender translationInView:self.view];
     [sender setTranslation:CGPointZero inView:self.view];
-    // czf881StatusDrawer: 客窗往下拉藏状态栏、往上滑显（抽屉）。
-    if (point.y > 6) {
+    // czf882StatusDrawer: 客窗往下拉藏状态栏、往上滑显、停下
+    // 显示（抽屉）。累计拖动量满 24pt 触发并清零（见属性注释）。
+    self.czfDrawerDragAccum += point.y;
+    if (self.czfDrawerDragAccum >= 24) {
+        self.czfDrawerDragAccum = 0;
         [[NSNotificationCenter defaultCenter] postNotificationName:@"CZFStatusBarDrawer" object:@YES];
-    } else if (point.y < -6) {
+    } else if (self.czfDrawerDragAccum <= -24) {
+        self.czfDrawerDragAccum = 0;
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"CZFStatusBarDrawer" object:@NO];
+    }
+    if (ended || sender.state == UIGestureRecognizerStateCancelled) {
+        self.czfDrawerDragAccum = 0;
         [[NSNotificationCenter defaultCenter] postNotificationName:@"CZFStatusBarDrawer" object:@NO];
     }
 
