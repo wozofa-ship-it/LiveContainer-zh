@@ -78,6 +78,12 @@ static const char kCZFAppearanceDrivenKey;
 // 顶↔栏底，切换在 updateVerticalConstraints），显隐与透明度
 // 与标题栏同步。
 @property(nonatomic) UIVisualEffectView *czfSharedBarBackground;
+// czf885BarUnify: 客窗顶栏灰条与客 App 底色统一——采样客
+// 内容顶边色，状态条+标题栏同涂一色，标题/三钮/状态字按
+// 明暗翻。采样不到（远程层快照空/透明）保留原玻璃。
+@property(nonatomic, strong) UIColor *czfBarUnifiedColor;
+@property(nonatomic, strong) NSTimer *czfBarColorTimer;
+@property(nonatomic, strong) UIView *czfBarBgTintView;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToStripConstraint;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToBarConstraint;
 // 窗口三钮（最小化/最大化还原/关闭）：标题栏藏起（最大化+快捷栏收起）时
@@ -90,9 +96,78 @@ static const char kCZFAppearanceDrivenKey;
 // czfStatusBarAdaptive: 状态栏字色随深浅外观，切换外观即刷新，
 // 不再深底黑字/浅底白字看不清。
 - (UIStatusBarStyle)preferredStatusBarStyle {
-    // czf881StatusWhite: 用户视频规格——状态栏透明融入壁纸、
-    // 时间/信号/电量白字，不再随深浅外观翻黑字。
+    // czf885BarUnify: 状态条已与客底色同色，字色按采样色
+    // 明暗走（浅底黑字/深底白字）；没采样到维持 881 白字。
+    if (self.czfBarUnifiedColor) {
+        CGFloat r=0,g=0,b=0,a=0;
+        [self.czfBarUnifiedColor getRed:&r green:&g blue:&b alpha:&a];
+        CGFloat lum = 0.299*r + 0.587*g + 0.114*b;
+        return lum > 0.6 ? UIStatusBarStyleDarkContent : UIStatusBarStyleLightContent;
+    }
     return UIStatusBarStyleLightContent;
+}
+// czf885BarUnify: 采样客视图顶边一行色。只渲染顶 6pt 窄条
+// （drawHierarchy 偏移），取横向多点中位色抗图标/文字污染；
+// 透明/全黑判采样失败不动原玻璃。1 秒一采、色变才落。
+- (void)czfSampleGuestTopColor {
+    UIView *guest = self.appSceneVC.view;
+    if (!guest || guest.bounds.size.width < 50 || self.view.hidden) return;
+    CGSize size = CGSizeMake(guest.bounds.size.width, 6);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [guest drawViewHierarchyInRect:CGRectMake(0, 0, guest.bounds.size.width, guest.bounds.size.height)
+                    afterScreenUpdates:NO];
+    }];
+    CGImageRef cg = img.CGImage;
+    if (!cg) return;
+    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+    if (w < 10 || h < 1) return;
+    CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(cg));
+    if (!data) return;
+    const UInt8 *px = CFDataGetBytePtr(data);
+    size_t bpp = CGImageGetBitsPerPixel(cg) / 8;
+    size_t bpr = CGImageGetBytesPerRow(cg);
+    if (bpp < 3) { CFRelease(data); return; }
+    double rs[9], gs[9], bs[9]; int n = 0;
+    for (int i = 0; i < 9; i++) {
+        size_t x = (size_t)((i + 0.5) * w / 9.0);
+        size_t y = h / 2;
+        const UInt8 *p = px + y * bpr + x * bpp;
+        double a = (bpp >= 4) ? p[3] / 255.0 : 1.0;
+        if (a < 0.5) continue;
+        rs[n] = p[0] / 255.0; gs[n] = p[1] / 255.0; bs[n] = p[2] / 255.0; n++;
+    }
+    CFRelease(data);
+    if (n < 5) return;
+    // 中位数（简单冒泡，9 个数）
+    for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) {
+        if (rs[j] < rs[i]) { double t = rs[i]; rs[i] = rs[j]; rs[j] = t; }
+        if (gs[j] < gs[i]) { double t = gs[i]; gs[i] = gs[j]; gs[j] = t; }
+        if (bs[j] < bs[i]) { double t = bs[i]; bs[i] = bs[j]; bs[j] = t; }
+    }
+    UIColor *color = [UIColor colorWithRed:rs[n/2] green:gs[n/2] blue:bs[n/2] alpha:1.0];
+    CGFloat orr=0, og=0, ob=0, oa=0;
+    [self.czfBarUnifiedColor getRed:&orr green:&og blue:&ob alpha:&oa];
+    if (self.czfBarUnifiedColor && fabs(orr-rs[n/2]) < 0.02 && fabs(og-gs[n/2]) < 0.02 && fabs(ob-bs[n/2]) < 0.02) return;
+    self.czfBarUnifiedColor = color;
+    // 条+栏同色：共用背景改实色（去模糊材质、染色层涂采样色），
+    // 顶锚回状态条顶，三层（状态区/顶栏/客底）一色。
+    self.czfSharedBarBackground.effect = nil;
+    self.czfBarBgTintView.backgroundColor = color;
+    self.czfBgTopToBarConstraint.active = NO;
+    self.czfBgTopToStripConstraint.active = YES;
+    CGFloat lum = 0.299*rs[n/2] + 0.587*gs[n/2] + 0.114*bs[n/2];
+    UIColor *fg = lum > 0.6 ? [UIColor colorWithWhite:0.15 alpha:1.0] : [UIColor whiteColor];
+    UINavigationBarAppearance *ap = [[UINavigationBarAppearance alloc] init];
+    [ap configureWithTransparentBackground];
+    ap.backgroundColor = UIColor.clearColor;
+    ap.titleTextAttributes = @{NSForegroundColorAttributeName: fg};
+    self.navigationBar.standardAppearance = ap;
+    self.navigationBar.scrollEdgeAppearance = ap;
+    self.navigationBar.tintColor = fg;
+    for (UIBarButtonItem *item in self.navigationItem.rightBarButtonItems) item.tintColor = fg;
+    for (UIBarButtonItem *item in self.navigationItem.leftBarButtonItems) item.tintColor = fg;
+    [self setNeedsStatusBarAppearanceUpdate];
 }
 - (BOOL)prefersStatusBarHidden { return NO; }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -222,6 +297,7 @@ static const char kCZFAppearanceDrivenKey;
 // 者发通知，直接闪退。dealloc 里拆掉（被观察的是单例 defaults，
 // 一定比观察者活得久）。
 - (void)dealloc {
+    [self.czfBarColorTimer invalidate]; // czf885BarUnify
     [NSUserDefaults.lcSharedDefaults removeObserver:self forKeyPath:@"LCMultitaskBottomWindowBar"];
     // 第一百五十六版（S-04）：显示链强引本 VC，拖动收尾必拆；
     // 这里兜底防泄漏（链在时 dealloc 本不会来，属双保险）。
@@ -446,6 +522,7 @@ static const char kCZFAppearanceDrivenKey;
             : [UIColor colorWithWhite:1.0 alpha:0.35];
     }];
     [czfBarBg.contentView addSubview:czfBarBgTint];
+    self.czfBarBgTintView = czfBarBgTint; // czf885BarUnify
     czfBarBg.userInteractionEnabled = NO;
     czfBarBg.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view insertSubview:czfBarBg atIndex:0];
@@ -603,6 +680,11 @@ static const char kCZFAppearanceDrivenKey;
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
 
     [defaults addObserver:self forKeyPath:@"LCMultitaskBottomWindowBar" options:NSKeyValueObservingOptionNew context:NULL];
+    // czf885BarUnify: 顶栏色跟客底走，1 秒采样一次（窄条渲染）。
+    __weak typeof(self) czfWeakSelf = self;
+    self.czfBarColorTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+        [czfWeakSelf czfSampleGuestTopColor];
+    }];
     [self updateOriginalFrame];
 }
 

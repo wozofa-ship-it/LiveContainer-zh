@@ -105,12 +105,15 @@ struct LCTabView: View {
     // 修饰符做可用性分流——iOS 16 以下底栏保持常驻（功能降
     // 级、原行为不变），iOS 16+ 才走显隐（870 构建修正，定义
     // 随判定一并搬到本层）。
-    // czf884VideoAlign: 系统标签栏不缩成小胶囊（视频底栏常驻
-    // 全宽玻璃栏）；iOS 26 以下无此行为、原样。
+    // czf885TabShrink: 用户令底栏收缩成一个按钮、看视频软件
+    // 怎么收缩照做——视频底栏是 iOS 26 系统标签栏，下滑时
+    // 系统把它收缩成只剩当前页签一个按钮、上滑展开。884 误
+    // 设 .never 禁了收缩，本版改 .onScrollDown 照系统走；
+    // iOS 26 以下无此行为、原样常驻。
     private struct CZFTabBarNeverMinimizeModifier: ViewModifier {
         func body(content: Content) -> some View {
             if #available(iOS 26.0, *) {
-                content.tabBarMinimizeBehavior(.never)
+                content.tabBarMinimizeBehavior(.onScrollDown)
             } else {
                 content
             }
