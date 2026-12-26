@@ -1391,8 +1391,9 @@ static const char kCZFAppearanceDrivenKey;
         [[NSNotificationCenter defaultCenter] postNotificationName:@"CZFStatusBarDrawer" object:@NO];
     }
     if (ended || sender.state == UIGestureRecognizerStateCancelled) {
+        // czf883StatusDrawer: 停下不自动显示（同宿主锁存口径），
+        // 只清累计量；往上滑才显示。
         self.czfDrawerDragAccum = 0;
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"CZFStatusBarDrawer" object:@NO];
     }
 
     self.view.center = CGPointMake(self.view.center.x + point.x, self.view.center.y + point.y);

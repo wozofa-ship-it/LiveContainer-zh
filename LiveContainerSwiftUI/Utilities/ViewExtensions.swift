@@ -381,9 +381,12 @@ struct CZFStatusBarDrawerModifier: ViewModifier {
                 }
             }
             .onScrollPhaseChange { _, phase in
+                // czf883StatusDrawer: 停下只清锚点、不再自动显示。
+                // 882 停下(idle)即显示，拉下藏住一松手就回来，
+                // 用户 02:29 截图状态栏显示出来、判还没好。抽屉
+                // 改锁存：往下拉藏、往上滑显，停下保持当前态。
                 if phase == .idle {
                     anchorOffset = nil
-                    NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: false))
                 }
             }
     }

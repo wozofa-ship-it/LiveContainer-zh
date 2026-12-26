@@ -155,6 +155,7 @@ struct LCTabView: View {
         TabView(selection: $sharedModel.selectedTab) {
             if DataManager.shared.model.multiLCStatus != 2 {
                 LCSourcesView()
+                    .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden)) // czf883StatusDrawer per-tab
                     .modifier(CZFDockTabBarVisibilityModifier(hidden: czfTabBarHidden))
                     .tabItem {
                         Label("lc.tabView.sources".loc, systemImage: "books.vertical")
@@ -163,6 +164,7 @@ struct LCTabView: View {
                     .tag(LCTabIdentifier.sources)
             }
             LCAppListView()
+                .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden)) // czf883StatusDrawer per-tab
                 .modifier(CZFDockTabBarVisibilityModifier(hidden: czfTabBarHidden))
                 .tabItem {
                     Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
@@ -173,6 +175,7 @@ struct LCTabView: View {
                 .tag(LCTabIdentifier.apps)
             if DataManager.shared.model.multiLCStatus != 2 {
                 LCTweaksView()
+                    .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden)) // czf883StatusDrawer per-tab
                     .modifier(CZFDockTabBarVisibilityModifier(hidden: czfTabBarHidden))
                     .tabItem{
                         Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
@@ -181,6 +184,7 @@ struct LCTabView: View {
             }
             
             LCSettingsView()
+                .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden)) // czf883StatusDrawer per-tab
                 .modifier(CZFDockTabBarVisibilityModifier(hidden: czfTabBarHidden))
                 .tabItem {
                     Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
@@ -191,6 +195,24 @@ struct LCTabView: View {
         // 系统控件跟随；显式主色引用点走 LCThemeColor.accent）。
         .tint(czfThemeTint)
         .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden))
+        // czf883StatusDrawer: 根部并行拖动手势通道——内容短
+        // 滚不动时（如 App 页只有 10 个 App）滚动偏移累计不到
+        // 阈值，手指位移本身累计满 24pt 直接触发：往下拉藏、
+        // 往上滑显、停下保持（锁存）。并行手势不拦滚动与点按。
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    if value.translation.height >= 24 {
+                        if !czfStatusBarHidden {
+                            withAnimation(.easeInOut(duration: 0.28)) { czfStatusBarHidden = true }
+                        }
+                    } else if value.translation.height <= -24 {
+                        if czfStatusBarHidden {
+                            withAnimation(.easeInOut(duration: 0.28)) { czfStatusBarHidden = false }
+                        }
+                    }
+                }
+        )
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("CZFStatusBarDrawer"))) { note in
             guard let hidden = (note.object as? NSNumber)?.boolValue else { return }
             withAnimation(.easeInOut(duration: 0.28)) { czfStatusBarHidden = hidden }
