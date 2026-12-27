@@ -172,7 +172,10 @@ struct CZFPullRevealSearchModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .safeAreaInset(edge: .top, spacing: 0) {
+            // czf896Smooth: 改 overlay 浮层——safeAreaInset 插入
+            // 时整页布局下推+动画与手指拖动/大标题折叠打架，
+            // 跳位重影回弹不跟手（02:26 视频）。浮层零布局变化。
+            .overlay(alignment: .top) {
                 if shown || !text.isEmpty {
                     CZFPullSearchField(text: $text, editing: $editing) {
                         text = ""
@@ -220,12 +223,12 @@ struct CZFPullRevealSearchModifier: ViewModifier {
     }
 
     private func handleOffset(_ topDelta: CGFloat) {
+        // czf896Smooth: 拖动中显隐不带动画，手指本身就是动画；
+        // 带动画与回弹/大标题折叠叠加即跳位不跟手。
         if topDelta > 26 {
-            if !shown {
-                withAnimation(.easeInOut(duration: 0.22)) { shown = true }
-            }
+            if !shown { shown = true }
         } else if topDelta < -52, shown, text.isEmpty, !editing {
-            withAnimation(.easeInOut(duration: 0.22)) { shown = false }
+            shown = false
         }
     }
 }
@@ -391,7 +394,11 @@ struct CZFStatusBarDrawerModifier: ViewModifier {
                     return
                 }
                 let delta = offset - anchor
-                if delta <= -40 {
+                // czf896Smooth: 顶部过滚下拉（offset 还在顶区）
+                // 只露搜索，不藏状态栏——藏显改安全区整页重排，
+                // 与搜索/大标题/回弹打架闪现闪隐（02:26 视频）。
+                // 真往下滚进内容区才藏，往上滑回显。
+                if delta <= -40 && offset > 60 {
                     czfFiredThisPhase = true
                     NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: true))
                 } else if delta >= 40 {

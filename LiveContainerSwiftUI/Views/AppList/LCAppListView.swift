@@ -18,17 +18,33 @@ class SearchContext: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
 
     init() {
+        // 895 prep: clearing/cancelling must take effect immediately.
+        // The old 0.2s debounce left the filtered list and shortcut
+        // rows showing the previous query after cancel, so re-entering
+        // search looked inconsistent. Non-empty input debounces 0.12s.
         $query
-            .debounce(for: .seconds(0.2), scheduler: DispatchQueue.main)
+            .removeDuplicates()
             .sink { [weak self] value in
-                self?.isTyping = true
-                self?.debouncedQuery = value
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    self?.isTyping = false
+                guard let self else { return }
+                self.pendingWork?.cancel()
+                if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.isTyping = false
+                    self.debouncedQuery = ""
+                    return
                 }
+                self.isTyping = true
+                let work = DispatchWorkItem { [weak self] in
+                    self?.debouncedQuery = value
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        self?.isTyping = false
+                    }
+                }
+                self.pendingWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
             }
             .store(in: &cancellables)
     }
+    private var pendingWork: DispatchWorkItem?
 }
 
 struct AppReplaceOption : Hashable {
@@ -1359,6 +1375,21 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             return backupStatusByID[id] == "无备份"
         }
     }
+    // 895 prep: one match rule for visible+hidden. A 1-2 char query
+    // (e.g. "a") used to match nearly every bundle id/version, so the
+    // grid looked unfiltered. Short queries match name/remark only;
+    // longer queries keep bundle id/version/build/container matching.
+    private func czfAppMatchesSearch(_ app: LCAppModel) -> Bool {
+        let q = searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return true }
+        if app.appInfo.displayName().localizedCaseInsensitiveContains(q) { return true }
+        if app.uiRemark.localizedCaseInsensitiveContains(q) { return true }
+        guard q.count >= 3 else { return false }
+        return (app.appInfo.bundleIdentifier() ?? "").localizedCaseInsensitiveContains(q)
+            || (app.version != "?" && app.version.localizedCaseInsensitiveContains(q))
+            || ((app.appInfo.buildVersion() ?? "") != "0" && (app.appInfo.buildVersion() ?? "").localizedCaseInsensitiveContains(q))
+            || app.uiContainers.contains { $0.name.localizedCaseInsensitiveContains(q) }
+    }
     private func czfRefreshFilteredApps() {
         var apps = sortedApps
         // 3.8.641（F2）：仅运行中——先按运行筛，再按搜索筛；判据复用
@@ -1376,25 +1407,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         if searchContext.debouncedQuery.isEmpty {
             czfFilteredAppsCache = apps
         } else {
-            czfFilteredAppsCache = apps.filter { app in
-                app.appInfo.displayName().localizedCaseInsensitiveContains(searchContext.debouncedQuery) ||
-                (app.appInfo.bundleIdentifier() ?? "").localizedCaseInsensitiveContains(searchContext.debouncedQuery) ||
-                // 优4（3.8.277）：搜版本号也命中。version 是
-                // LCAppModel 的公开计算属性（取自
-                // CFBundleShortVersionString，取不到是 "?"）；
-                // "?" 不参与匹配，免得只输一个问号就列出全部。
-                (app.version != "?" && app.version.localizedCaseInsensitiveContains(searchContext.debouncedQuery)) ||
-                // 3.8.658（F3）：搜 build 号也命中——详情页明明显示
-                // “版本 (build)”，搜索却只比短版本号；多开分身同版
-                // 本不同 build、或只记得 build 号时搜不到。build 缺省
-                // 是 "0"，不参与匹配，免得输个 0 列出全部。
-                ((app.appInfo.buildVersion() ?? "") != "0" && (app.appInfo.buildVersion() ?? "").localizedCaseInsensitiveContains(searchContext.debouncedQuery)) ||
-                // 3.8.637（A1）：备注与容器名也命中——备注是用户自己
-                // 写的内容（横幅上可见），容器名是各分身数据夹的名字；
-                // 以前只比名字/Bundle ID/版本号，这两路搜不到。
-                app.uiRemark.localizedCaseInsensitiveContains(searchContext.debouncedQuery) ||
-                app.uiContainers.contains { $0.name.localizedCaseInsensitiveContains(searchContext.debouncedQuery) }
-            }
+            czfFilteredAppsCache = apps.filter { czfAppMatchesSearch($0) }
         }
     }
 
@@ -1480,20 +1493,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         if searchContext.debouncedQuery.isEmpty || !sharedModel.isHiddenAppUnlocked {
             return apps
         } else {
-            return apps.filter { app in
-                app.appInfo.displayName().localizedCaseInsensitiveContains(searchContext.debouncedQuery) ||
-                (app.appInfo.bundleIdentifier() ?? "").localizedCaseInsensitiveContains(searchContext.debouncedQuery) ||
-                (app.version != "?" && app.version.localizedCaseInsensitiveContains(searchContext.debouncedQuery)) ||
-                // 3.8.658（F3）：隐藏区同加 build 号——与可见区同款
-                //（build 缺省 "0" 不参与匹配）。
-                ((app.appInfo.buildVersion() ?? "") != "0" && (app.appInfo.buildVersion() ?? "").localizedCaseInsensitiveContains(searchContext.debouncedQuery)) ||
-                // 3.8.641（B-hidden）：备注与容器名也命中——与可见区
-                // czfRefreshFilteredApps 内同款两路；A1（d6d6447e）只改了
-                // 可见区那处闭包，这里漏了，解锁隐藏 App 后搜备注/容器名
-                // 一直无结果。
-                app.uiRemark.localizedCaseInsensitiveContains(searchContext.debouncedQuery) ||
-                app.uiContainers.contains { $0.name.localizedCaseInsensitiveContains(searchContext.debouncedQuery) }
-            }
+            return apps.filter { czfAppMatchesSearch($0) }
         }
     }
 
@@ -2621,7 +2621,9 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             // 可滚余量，下拉搜索显形/状态抽屉/底栏收缩三方打
             // 架回弹跳动（用户 19:26 视频）。短页只自然回弹，
             // 底栏收缩走长页系统 .onScrollDown。
-            .frame(minHeight: czfGeo.size.height, alignment: .top)
+            // czf896Smooth: 删强制最小高——短页内容被撑满视口，
+            // 下拉时搜索占位插入+大标题折叠+回弹三方挤压，
+            // 图标行拉扁/重影（02:26 视频）。短页自然高。
         }
         // F2（3.8.635）：下拉刷新——后台重扫磁盘上的 App 列表。
         // .refreshable 是 iOS 15.0+ API，部署目标 iOS 15 可直接用。
@@ -3375,7 +3377,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         // 最小化的网页浮动按钮：点它即最大化（带着原页面回来）；
         // 小 X 直接丢弃最小化的页面，不打开。网页打开时不显示。
         .overlay(alignment: .bottomTrailing) {
-            if let minimizedURL = sharedModel.czfMinimizedWebURL, sharedModel.czfMinimizedWebView != nil, !webViewOpened {
+            if let minimizedURL = sharedModel.czfMinimizedWebURL, sharedModel.czfMinimizedWebView != nil, !webViewOpened, searchContext.query.isEmpty { // 895: hide while searching/keyboard up
                 HStack(spacing: 0) {
                     Button {
                         webViewURL = minimizedURL
@@ -3399,10 +3401,14 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
                     }
                     .padding(.trailing, 6)
                 }
+                .frame(maxWidth: 190)
                 .background(.regularMaterial, in: Capsule())
                 .shadow(radius: 4)
                 .padding(.trailing, 16)
-                .padding(.bottom, 12)
+                // 895: sit above the bottom bar instead of covering
+                // the last row of icons.
+                .padding(.bottom, 84)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }

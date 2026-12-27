@@ -72,10 +72,12 @@ enum CZFAppIconLoader {
         }
         czfPending[key] = [completion]
         czfLock.unlock()
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
             // 生成逻辑不动：原同步方法内部先重查内存/磁盘，
             // 仍未命中才 generateIconForBundleURL + 写盘。
-            let icon: UIImage? = appInfo.iconIsDarkIcon(darkModeIcon)
+            // 896 丝滑:后台预解码,cell 显示时不再主线程解 PNG。
+            // Xcode27 SDK: byPreparingForDisplay 为 async,须在 Task 内 await。
+            let icon: UIImage? = await appInfo.iconIsDarkIcon(darkModeIcon)?.byPreparingForDisplay()
             DispatchQueue.main.async {
                 czfLock.lock()
                 let completions = czfPending.removeValue(forKey: key) ?? []

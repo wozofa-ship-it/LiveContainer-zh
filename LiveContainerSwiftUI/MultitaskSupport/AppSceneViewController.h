@@ -48,6 +48,7 @@ API_AVAILABLE(ios(16.0))
 // 采样不到返 nil，调用方用兜底色，绝不留灰玻璃压深底。
 @property(nonatomic, strong) UIColor *czfBarUnifiedColor;
 - (UIColor *)czfSampleGuestTopColorAtWindowY:(CGFloat)windowY;
+- (UIColor *)czfSampleGuestTopColorInWindowRect:(CGRect)rect; // czf896BarColor
 - (UIColor *)czfGuestFallbackBarColor;
 @end
 

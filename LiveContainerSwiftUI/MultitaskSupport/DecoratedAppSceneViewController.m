@@ -89,6 +89,7 @@ static const char kCZFAppearanceDrivenKey;
 @property(nonatomic, strong) NSTimer *czfBarColorTimer;
 @property(nonatomic) NSInteger czfBarSampleCount; // czf891Smooth
 @property(nonatomic) NSInteger czfBarStableCount; // czf894Smooth
+@property(nonatomic) BOOL czfBarColorIsFallback; // czf896BarColor
 @property(nonatomic, strong) UIView *czfBarBgTintView;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToStripConstraint;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToBarConstraint;
@@ -150,8 +151,20 @@ static const char kCZFAppearanceDrivenKey;
     CGRect barRect = [self.navigationBar convertRect:self.navigationBar.bounds toView:nil];
     CGFloat sampleY = CGRectGetMaxY(barRect) + 4;
     UIColor *color = [self.appSceneVC czfSampleGuestTopColorAtWindowY:sampleY];
-    if (!color && !self.czfBarUnifiedColor) color = [self.appSceneVC czfGuestFallbackBarColor];
+    BOOL isFallback = NO;
+    if (!color && !self.czfBarUnifiedColor) { color = [self.appSceneVC czfGuestFallbackBarColor]; isFallback = color != nil; }
     if (color) {
+        // czf896BarColor: 兜底色不计稳定——894 客还没渲染时采
+        // 不到落兜底，兜底与自身同色连计 3 次停采，真色永远
+        // 不来（小窗顶色有时不显示）。兜底只占位，继续低频采
+        // 到真色；总采数封顶防永远快照卡顿。
+        if (isFallback) {
+            self.czfBarColorIsFallback = YES;
+            [self czfApplyBarUnifiedColor:color];
+            if (self.czfBarSampleCount >= 40) { [self.czfBarColorTimer invalidate]; self.czfBarColorTimer = nil; }
+            return;
+        }
+        self.czfBarColorIsFallback = NO;
         // czf894Smooth: 连续 3 采同色即停周期采样（892 每 6 秒
         // 永远整窗快照，多窗叠加间歇卡）；回前台/深浅切换时
         // czfBarColorResume 续采一轮跟色。
@@ -182,11 +195,13 @@ static const char kCZFAppearanceDrivenKey;
             t.fireDate = [NSDate dateWithTimeIntervalSinceNow:6.0];
         }
     }];
-    self.czfBarColorTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.7];
+    self.czfBarColorTimer.tolerance = 0.3; // czf896Smooth 多窗采样错峰合并
+    self.czfBarColorTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.7 + (labs((long)self.hash) % 5) * 0.17];
 }
 - (void)czfBarColorResume {
     [self czfStartBarColorTimer];
 }
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; [self czfBarColorResume]; } // czf896BarColor 最小化恢复/出现续采
 - (BOOL)prefersStatusBarHidden { return self.czfStatusBarDrawerHidden; } // czf888StatusDrawer
 - (UIStatusBarAnimation)preferredStatusBarUpdateAnimation { return UIStatusBarAnimationSlide; } // czf888StatusDrawer 抽屉滑入滑出
 - (void)czfStatusBarDrawerNote:(NSNotification *)note {
@@ -1639,8 +1654,14 @@ static const char kCZFAppearanceDrivenKey;
         // czf881StripTransparent: 共用玻璃只盖标题栏本体，不再
         // 盖状态栏条——条区全透明，宿主壁纸原样透出（用户视频：
         // 状态栏融入壁纸、无霜带），三钮仍在条下顶栏胶囊里。
-        self.czfBgTopToStripConstraint.active = NO;
-        self.czfBgTopToBarConstraint.active = YES;
+        // czf896TopStrip: 已采到/落兜底统一色时背景必须盖满
+        // 状态条+标题栏;旧881透明条规矩在此无条件把顶锚打回
+        // 栏顶,updateVerticalConstraints 一跑(最大化/缩放/收起)
+        // 状态区就露宿主壁纸条(真机Mithka截图:白栏上方壁纸)。
+        // 只有底部栏模式或还没统一色时才只盖栏本体。
+        BOOL czfCoverStrip = !bottomWindowBar && self.czfBarUnifiedColor != nil;
+        self.czfBgTopToStripConstraint.active = czfCoverStrip;
+        self.czfBgTopToBarConstraint.active = !czfCoverStrip;
         self.czfSharedBarBackground.alpha = hideWindowBar ? 0 : 1;
         self.czfSharedBarBackground.hidden = hideWindowBar;
         [self.view sendSubviewToBack:self.czfSharedBarBackground];

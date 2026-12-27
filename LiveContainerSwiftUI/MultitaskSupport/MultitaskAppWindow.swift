@@ -149,6 +149,7 @@ struct MultitaskAppWindow: View {
     @State private var czfBarColor: Color? = nil
     @State private var czfBarIsLight = false
     @State private var czfBarResumeToken = 0 // czf894Smooth
+    @State private var czfBarColorIsReal = false // czf896BarColor
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @Environment(\.openWindow) var openWindow
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
@@ -193,10 +194,16 @@ struct MultitaskAppWindow: View {
                     // czf890BarUnify: 背景盖满状态条+标题栏同涂一色，
                     // 不再状态区壁纸/标题栏灰/客浅底三层断开。
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: sceneDelegate.window?.safeAreaInsets.top ?? 0)
+                        Color.clear.frame(height: czfSafeTop)
                         czfNativeWindowBar(appInfo: appInfo)
                     }
+                    .frame(maxWidth: .infinity)
                     .background(czfBarColor ?? Color(.systemGroupedBackground))
+                    // czf896TopStrip: overlay 默认避安全区,背景只盖
+                    // 安全区以下,状态区露壁纸条(真机Mithka截图白栏
+                    // 上方整条壁纸);忽略顶部安全区让统一色盖到
+                    // 物理顶,标题栏仍在安全区下不撞灵动岛。
+                    .ignoresSafeArea(.all, edges: .top)
                     .task(id: czfBarResumeToken) { await czfBarColorLoop() }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                         czfBarResumeToken += 1 // czf894Smooth 回前台续采
@@ -289,17 +296,29 @@ struct MultitaskAppWindow: View {
         while !Task.isCancelled {
             // czf894Smooth: 连续 3 采同色停环（892 每 6 秒永远
             // 整窗快照）；回前台 token 变、task 重跑续采。
-            if czfRefreshBarColor() { stable = 0 } else { stable += 1 }
-            if stable >= 3 { return }
+            // czf896BarColor: 兜底色不计稳定（同虚拟窗），采到
+            // 真色且连稳 3 次才停；总采封顶防永远快照。
+            if czfRefreshBarColor() { stable = 0 } else if czfBarColorIsReal { stable += 1 }
+            if stable >= 3 || samples >= 40 { return }
             samples += 1
             try? await Task.sleep(nanoseconds: samples < 6 ? 1_200_000_000 : 6_000_000_000)
         }
     }
+    // czf896TopStrip: safeTop 多源取大——sceneDelegate.window
+    // 连接时可为 nil/旧窗,读到0则状态条高度为0、采样点也落
+    // 进标题栏;客VC所在窗与状态栏帧高兜底。
+    private var czfSafeTop: CGFloat {
+        let a = czfSceneVC?.view.window?.safeAreaInsets.top ?? 0
+        let b = sceneDelegate.window?.safeAreaInsets.top ?? 0
+        let c = sceneDelegate.window?.windowScene?.statusBarManager?.statusBarFrame.height ?? 0
+        return max(a, b, c)
+    }
     @discardableResult
     private func czfRefreshBarColor() -> Bool {
         guard let vc = czfSceneVC else { return false }
-        let safeTop = sceneDelegate.window?.safeAreaInsets.top ?? 0
+        let safeTop = czfSafeTop
         let sampled = vc.czfSampleGuestTopColor(atWindowY: safeTop + 44 + 4)
+        if sampled != nil { czfBarColorIsReal = true }
         let color = sampled ?? (czfBarColor == nil ? vc.czfGuestFallbackBarColor() : nil)
         guard let color else { return false }
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0

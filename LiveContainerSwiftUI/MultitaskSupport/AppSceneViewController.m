@@ -58,9 +58,20 @@
 // 一条 6pt 窄带的中位色。远程层快照为空/透明时返 nil。
 - (UIColor *)czfSampleGuestTopColorAtWindowY:(CGFloat)windowY {
     UIWindow *window = self.view.window;
-    if (!window || window.bounds.size.width < 50) return nil;
+    if (!window) return nil;
+    // czf896BarColor: 只采客视图自身横宽（小窗两侧是宿主壁纸，
+    // 全窗宽中位色被污染，顶色有时不对/不显示）。
+    CGRect guest = [self.view convertRect:self.view.bounds toView:nil];
+    return [self czfSampleGuestTopColorInWindowRect:CGRectMake(CGRectGetMinX(guest), windowY, CGRectGetWidth(guest), 6)];
+}
+- (UIColor *)czfSampleGuestTopColorInWindowRect:(CGRect)rect {
+    UIWindow *window = self.view.window;
+    if (!window || rect.size.width < 50) return nil;
+    CGFloat windowY = rect.origin.y;
     if (windowY < 0 || windowY + 6 > window.bounds.size.height) return nil;
-    CGSize size = CGSizeMake(window.bounds.size.width, 6);
+    rect = CGRectIntersection(rect, window.bounds);
+    if (rect.size.width < 50) return nil;
+    CGSize size = CGSizeMake(rect.size.width, 6);
     // czf891BarColor: 890 用 drawViewHierarchy(afterScreenUpdates:NO)
     // 采远程客层恒空/透明 -> 恒落兜底分组底 #F2F2F7（真机两图
     // 顶栏像素同为 243,242,248 实证），灰客恰同色、白客色差。
@@ -70,7 +81,7 @@
     // + 全高 drawViewHierarchy 重绘，多客窗叠加、间歇卡住（用户
     // 20:42「有时候还是卡住」）。只快照要采的 6pt 窄条区域，
     // 物化/重绘面积降到整窗的百分之一量级，采样口径不变。
-    UIView *snap = [window resizableSnapshotViewFromRect:CGRectMake(0, windowY, window.bounds.size.width, 6)
+    UIView *snap = [window resizableSnapshotViewFromRect:rect
                                       afterScreenUpdates:YES
                                             withCapInsets:UIEdgeInsetsZero];
     if (!snap) return nil;
