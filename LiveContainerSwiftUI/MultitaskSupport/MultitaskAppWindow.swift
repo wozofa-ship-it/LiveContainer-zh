@@ -276,9 +276,15 @@ struct MultitaskAppWindow: View {
     // czf890BarUnify: 1 秒采一次客顶边色（标题栏下方 4pt 处），
     // 色变才落；采不到先落兜底色、之后采到真色再换。
     private func czfBarColorLoop() async {
+        // czf891Smooth: 首采延后 0.7s 避开打开动画/客首帧；
+        // 前 6 采 1.2s 间隔跟色，之后 6s 低频（890 每 1s 整窗
+        // 快照+无条件写 @State 重渲染，打开期抢主线程）。
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        var samples = 0
         while !Task.isCancelled {
             czfRefreshBarColor()
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            samples += 1
+            try? await Task.sleep(nanoseconds: samples < 6 ? 1_200_000_000 : 6_000_000_000)
         }
     }
     private func czfRefreshBarColor() {
@@ -289,6 +295,13 @@ struct MultitaskAppWindow: View {
         guard let color else { return }
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        // czf891Smooth: 色未变不写 @State、不刷状态栏（890 每秒
+        // 无条件写，整窗 SwiftUI 重渲染一遍）。
+        if let old = vc.czfBarUnifiedColor {
+            var orr: CGFloat = 0, og: CGFloat = 0, ob: CGFloat = 0, oa: CGFloat = 0
+            old.getRed(&orr, green: &og, blue: &ob, alpha: &oa)
+            if abs(orr - r) < 0.01 && abs(og - g) < 0.01 && abs(ob - b) < 0.01 { return }
+        }
         let lum = 0.299 * r + 0.587 * g + 0.114 * b
         vc.czfBarUnifiedColor = color
         vc.setNeedsStatusBarAppearanceUpdate()

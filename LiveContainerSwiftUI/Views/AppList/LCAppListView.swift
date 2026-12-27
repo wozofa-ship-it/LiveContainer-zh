@@ -173,12 +173,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         lhs.downloadHelper === rhs.downloadHelper
     }
     @State var didAppear = false
-    // v170：底栏自动隐藏（Z 点单、用户 2026-12-06 定行为）。
-    // v174：显隐态与判定已收敛到 LCTabView（标签栏共同层级）——
-    // 870 把显隐只挂本页，切到不表态的页签时旧「藏」值外泄、
-    // 底栏回不来，用户真机被困（切设置页无底栏、无手势可呼
-    // 出）。本页只留呼出手势，命中后发 CZFDockRevealRequest
-    // 通知，由 LCTabView 统一呼出与计时。
+    @State private var czfWidgetSyncTask: Task<Void, Never>? = nil // czf891Smooth
     // ipa choosing stuff
     @State var choosingIPA = false
     // 本地 IPA 文件夹已移到源页（3.8.454）：保存/恢复见
@@ -1408,6 +1403,17 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
     // 任何续签、不碰签名/续签逻辑。快照在主线程取（snapshotEntries
     // 读模型），读盘放后台（loadAll 自带 mtime+size 缓存，重签
     // 才重读），结果回主线程进 @State。进页/回前台/列表变时调。
+    // czf891Smooth: 小组件同步延后合并——890 进页/列表变在
+    // 主线程同步全量读图标缓存+JSON 比对，打开/切页首帧被
+    // 堵。延后 0.8s、多次调用只跑最后一轮，口径不变。
+    private func czfScheduleWidgetSync() {
+        czfWidgetSyncTask?.cancel()
+        czfWidgetSyncTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps)
+        }
+    }
     private func czfRefreshSignatureExpiry() {
         // 3.8.647（B2）：代次 +1、取本次代次——旧任务后完成时
         // 代次已过期，写回跳过：不盖掉新任务的天数；调用方都在
@@ -2610,9 +2616,12 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             } else {
                 czfListContent
             }
-            Color.clear.frame(height: 96) // czf888TabShrink 下滑余量
             }
-            .frame(minHeight: czfGeo.size.height + 96, alignment: .top)
+            // czf891Smooth: 删 888 假撑高 +96——短页恒有 96pt
+            // 可滚余量，下拉搜索显形/状态抽屉/底栏收缩三方打
+            // 架回弹跳动（用户 19:26 视频）。短页只自然回弹，
+            // 底栏收缩走长页系统 .onScrollDown。
+            .frame(minHeight: czfGeo.size.height, alignment: .top)
         }
         // F2（3.8.635）：下拉刷新——后台重扫磁盘上的 App 列表。
         // .refreshable 是 iOS 15.0+ API，部署目标 iOS 15 可直接用。
@@ -2679,7 +2688,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             czfCheckClipboardForIpaLink()
             // 3.8.722（F-3）：进页同步小组件快照（新装/更新/改名后
             // 小组件的名字与图标跟着变，不用等下次固定切换）。
-            CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps) // czf888WidgetSync 口径与启动期一致，不再把 arm32 项同步没了
+            czfScheduleWidgetSync() // czf891Smooth 延后合并，口径不变
         }
         .onChange(of: czfBackgroundVersion) { _ in
             czfBackgroundImage = CZFAppBackground.loadImage()
@@ -2698,7 +2707,7 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
             czfRefreshSignatureExpiry()
             // 3.8.722（F-3）：列表变了也同步小组件快照（新装 App
             // 追加后置顶项的名字与图标即时对上）。
-            CZFWidgetSnapshot.sync(apps: sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps) // czf888WidgetSync 口径与启动期一致，不再把 arm32 项同步没了
+            czfScheduleWidgetSync() // czf891Smooth 延后合并，口径不变
         }
         // 3.8.641（F2）：开关翻动即重跑过滤；坞表变化（窗口开关）也重跑，
         // 否则开着筛选时 App 退出后仍赖在列表里——订阅走下面后台挂的
@@ -3398,28 +3407,8 @@ private struct LCAppListRootView : View, LCAppBannerDelegate, LCAppModelDelegate
         }
     }
 
-    // v170：底栏呼出手势——左滑（横向位移 ≤ -60pt 且横向占优
-    // 1.6 倍以上）才算，只在 onEnded 判定，拖动全程不改任何
-    // 状态。v174：命中后只发呼出通知，开关/页签/计时判定全在
-    // LCTabView（底栏已显示时左滑续计时也在那边重排）。
-    private var czfDockRevealGesture: some Gesture {
-        DragGesture(minimumDistance: 30, coordinateSpace: .local)
-            .onEnded { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                guard dx < -60, abs(dx) > abs(dy) * 1.6 else { return }
-                NotificationCenter.default.post(name: Notification.Name("CZFDockRevealRequest"), object: nil)
-            }
-    }
-
     var body: some View {
         czfAppBodyB
-        // v174：底栏显隐修饰符已收敛到 LCTabView（四个页签根
-        // 统一挂同一结论），本页不再挂——870 只挂本页正是外泄
-        // 根源。本页只留呼出手势：simultaneousGesture 只观察
-        // 不拦截（fork 观察桥同款口径），滚动、长按菜单、行
-        // 内手势一律不抢。
-        .simultaneousGesture(czfDockRevealGesture)
         .onAppear() {
             // 每行备份状态：每次进页都重算（备份可能在数据管理
             // 页刚做完，回来行上要对上）。

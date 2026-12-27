@@ -87,6 +87,7 @@ static const char kCZFAppearanceDrivenKey;
 // 明暗翻。采样不到（远程层快照空/透明）保留原玻璃。
 @property(nonatomic, strong) UIColor *czfBarUnifiedColor;
 @property(nonatomic, strong) NSTimer *czfBarColorTimer;
+@property(nonatomic) NSInteger czfBarSampleCount; // czf891Smooth
 @property(nonatomic, strong) UIView *czfBarBgTintView;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToStripConstraint;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToBarConstraint;
@@ -673,9 +674,16 @@ static const char kCZFAppearanceDrivenKey;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(czfStatusBarDrawerNote:) name:@"CZFStatusBarDrawer" object:nil];
     // czf885BarUnify: 顶栏色跟客底走，1 秒采样一次（窄条渲染）。
     __weak typeof(self) czfWeakSelf = self;
-    self.czfBarColorTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+    // czf891Smooth: 首采延后 0.7s 避打开动画；前 6 采 1.2s，
+    // 之后拉长到 6s（890 每 1s 整窗快照抢主线程）。
+    self.czfBarColorTimer = [NSTimer scheduledTimerWithTimeInterval:1.2 repeats:YES block:^(NSTimer *t) {
         [czfWeakSelf czfSampleGuestTopColor];
+        czfWeakSelf.czfBarSampleCount += 1;
+        if (czfWeakSelf.czfBarSampleCount >= 6) {
+            t.fireDate = [NSDate dateWithTimeIntervalSinceNow:6.0];
+        }
     }];
+    self.czfBarColorTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.7];
     [self updateOriginalFrame];
 }
 

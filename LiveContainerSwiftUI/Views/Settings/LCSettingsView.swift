@@ -105,9 +105,6 @@ struct LCSettingsView: View {
     @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
-    // v170：底栏自动隐藏开关（App 页读同一键 CZFDockAutoHide，
-    // 默认开；关掉底栏恢复常驻）。
-    @AppStorage("CZFDockAutoHide") var czfDockAutoHide = false // czf884VideoAlign
     // 3.8.670（F-3）：仅 Wi-Fi 下载——默认关；CZFVPNManager
     // .hostDownloadConfiguration 读同一键（标准 UserDefaults），
     // 新起的下载会话不走蜂窝；开关状态随 App 重开保留。
@@ -795,22 +792,6 @@ struct LCSettingsView: View {
             // v166 曾在此追加「小组件透明背景」入口（裁图法
             // 设置页）；v176 透明变体改系统级无底、不再需要
             // 设置，入口与设置页已随裁图法整套删除。
-            // v170：底栏自动隐藏开关（Z 点单、用户 2026-12-06
-            // 11:11 定行为）：App 页底栏平时藏起，左滑滑出、
-            // 不动几秒自动收起；关掉恢复常驻。实现在
-            // LCAppListView（.toolbar 显隐 + 同时识别左滑手势），
-            // 读同一键 CZFDockAutoHide。只追加，不动现有各行。
-            Toggle(isOn: $czfDockAutoHide) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        LCSettingsIcon(systemName: "dock.rectangle", color: .blue)
-                        Text("底栏自动隐藏")
-                    }
-                    Text("App 页底栏平时藏起，左滑滑出、几秒不动自动收起；关掉恢复常驻")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
         } header: {
             Text("lc.settings.interface".loc)
         }

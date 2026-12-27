@@ -56,51 +56,6 @@ struct LCTabView: View {
     // 坞表变了由 CZFRunningCountWatcher 回调重算。
     @State private var czfRunningCount = 0
 
-    // v174：底栏自动隐藏的显隐判定收敛到本层（标签栏共同层
-    // 级）。870 把显隐只挂 App 页内部：切到不表态的页签，旧
-    // 「藏」值外泄、底栏回不来，用户真机被困（设置页无底栏、
-    // 又无呼出手势）。本版起判定式只有一个——停在 App 页、
-    // 开关开着、不在呼出窗口内才藏；切到任何其他页签结论恒
-    // 为显示（切页即恢复），回到 App 页按原逻辑继续（呼出计
-    // 时语义不变），不存在「藏着又无手势可呼出」的死状态。
-    // 开关读 CZFDockAutoHide（设置页同键，默认开）；呼出态与
-    // 计时在本层持有，App 页左滑命中后发 CZFDockRevealRequest
-    // 通知、本层接住呼出。四个页签根统一挂同一结论（见 body）。
-    @AppStorage("CZFDockAutoHide") private var czfDockAutoHide = false // czf884VideoAlign: 视频底栏常驻，默认关自动隐藏
-    @State private var czfDockShown = false
-    @State private var czfDockHideTask: Task<Void, Never>? = nil
-
-    /// 底栏是否藏起：本版唯一的显隐判定（见上方注释）。
-    private var czfTabBarHidden: Bool {
-        sharedModel.selectedTab == .apps && czfDockAutoHide && !czfDockShown
-    }
-
-    // v175：折叠小图标的显示条件——与 czfTabBarHidden 互为
-    // 镜像：底栏收起时不消失，折叠成一颗液体玻璃小图标浮在
-    // 底部居中（CZFDockCollapsedPill），点它或在 App 页左滑
-    // 都能呼出。iOS 16 以下底栏不走显隐（修饰符降级常驻），
-    // 小图标随之不出现，免得栏还在、图标也浮着叠在一起。
-    private var czfDockPillVisible: Bool {
-        guard czfTabBarHidden else { return false }
-        if #available(iOS 16.0, *) {
-            return true
-        }
-        return false
-    }
-
-    // 呼出底栏并重排自动收起计时——呼出后 3.5 秒没有新的呼
-    // 出就收起；重复呼出先取消旧计时再排新的（870 语义原样，
-    // 只是持有方从 App 页搬到本层）。
-    private func czfShowDockTemporarily() {
-        czfDockShown = true
-        czfDockHideTask?.cancel()
-        czfDockHideTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
-            guard !Task.isCancelled else { return }
-            czfDockShown = false
-        }
-    }
-
     // .toolbar(_:for:) 需 iOS 16+，工程部署目标更低，故经此
     // 修饰符做可用性分流——iOS 16 以下底栏保持常驻（功能降
     // 级、原行为不变），iOS 16+ 才走显隐（870 构建修正，定义
@@ -120,50 +75,6 @@ struct LCTabView: View {
         }
     }
 
-    private struct CZFDockTabBarVisibilityModifier: ViewModifier {
-        let hidden: Bool
-        func body(content: Content) -> some View {
-            if #available(iOS 16.0, *) {
-                content.toolbar(hidden ? .hidden : .visible, for: .tabBar)
-            } else {
-                content
-            }
-        }
-    }
-
-    // v175：折叠态的小液体玻璃图标——小胶囊（54×30）：
-    // ultraThinMaterial 底＋线性高光描边＋浅影，与系统玻璃
-    // 胶囊同族；图标用 ellipsis（设置行「底栏自动隐藏」用
-    // 的是 dock.rectangle，不相撞）。命中区经 contentShape
-    // 锁死在胶囊本体上，胶囊之外的区域不吃点按，不挡 App
-    // 网格最后一行图标。
-    private struct CZFDockCollapsedPill: View {
-        var onTap: () -> Void
-        var body: some View {
-            Button(action: onTap) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 54, height: 30)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.5), Color.white.opacity(0.08)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 1
-                            )
-                    )
-                    .shadow(color: Color.black.opacity(0.16), radius: 8, x: 0, y: 3)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
     var body: some View {
@@ -171,7 +82,6 @@ struct LCTabView: View {
             if DataManager.shared.model.multiLCStatus != 2 {
                 LCSourcesView()
                     .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden)) // czf883StatusDrawer per-tab
-                    .modifier(CZFDockTabBarVisibilityModifier(hidden: czfTabBarHidden))
                     .tabItem {
                         Label("lc.tabView.sources".loc, systemImage: "books.vertical")
                     }
@@ -180,7 +90,6 @@ struct LCTabView: View {
             }
             LCAppListView()
                 .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden)) // czf883StatusDrawer per-tab
-                .modifier(CZFDockTabBarVisibilityModifier(hidden: czfTabBarHidden))
                 .tabItem {
                     Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
                 }
@@ -191,7 +100,6 @@ struct LCTabView: View {
             if DataManager.shared.model.multiLCStatus != 2 {
                 LCTweaksView()
                     .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden)) // czf883StatusDrawer per-tab
-                    .modifier(CZFDockTabBarVisibilityModifier(hidden: czfTabBarHidden))
                     .tabItem{
                         Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
                     }
@@ -200,7 +108,6 @@ struct LCTabView: View {
             
             LCSettingsView()
                 .modifier(CZFStatusBarDrawerRootModifier(hidden: czfStatusBarHidden)) // czf883StatusDrawer per-tab
-                .modifier(CZFDockTabBarVisibilityModifier(hidden: czfTabBarHidden))
                 .tabItem {
                     Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
                 }
@@ -215,22 +122,13 @@ struct LCTabView: View {
         // 滚不动时（如 App 页只有 10 个 App）滚动偏移累计不到
         // 阈值，手指位移本身累计满 24pt 直接触发：往下拉藏、
         // 往上滑显、停下保持（锁存）。并行手势不拦滚动与点按。
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .onChanged { value in
-                    if value.translation.height >= 24 {
-                        if !czfStatusBarHidden {
-                            withAnimation(.easeInOut(duration: 0.28)) { czfStatusBarHidden = true }
-                        }
-                    } else if value.translation.height <= -24 {
-                        if czfStatusBarHidden {
-                            withAnimation(.easeInOut(duration: 0.28)) { czfStatusBarHidden = false }
-                        }
-                    }
-                }
-        )
+        // czf891Smooth: 删根部并行 DragGesture——它与滚动/底栏
+        // 系统收缩同时抢同一拖动，状态栏安全区反复变、内容跳
+        // 位、底栏展开/缩一钮闪跳（用户 19:26 视频）。抽屉只
+        // 走滚动几何通道（CZFStatusBarDrawerModifier，一次拖
+        // 动只触发一次）。
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("CZFStatusBarDrawer"))) { note in
-            guard let hidden = (note.object as? NSNumber)?.boolValue else { return }
+            guard let hidden = (note.object as? NSNumber)?.boolValue, hidden != czfStatusBarHidden else { return }
             withAnimation(.easeInOut(duration: 0.28)) { czfStatusBarHidden = hidden }
         }
         .overlay(
@@ -238,23 +136,6 @@ struct LCTabView: View {
                 Spacer()
             }
         )
-        // v175：底栏折叠成的小液体图标——挂在本层 overlay
-        // 底部居中（原底栏位置），显示条件与底栏隐藏互为镜
-        // 像（czfDockPillVisible）：只在 App 页、开关开、底栏
-        // 处于收起态时出现；切到其他页签或关掉开关，底栏常
-        // 驻、图标不出现。点它走与 App 页左滑同一个呼出出口
-        // （czfShowDockTemporarily，3.5 秒计时照旧）。弹簧＋
-        // 缩放淡入做出「折叠/展开」感，不自绘形变。
-        .overlay(alignment: .bottom) {
-            if czfDockPillVisible {
-                CZFDockCollapsedPill {
-                    czfShowDockTemporarily()
-                }
-                .padding(.bottom, 12)
-                .transition(.scale(scale: 0.5, anchor: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: czfDockPillVisible)
         // 3.8.684（F3）：Tab 栏重点击感知桥——TabView 的 selection
         // 重选不触发 onChange，桥挂在 Tab 栏上观察点按（见文件尾
         // CZFTabBarTapObserver），重选当前 Tab 即发回顶通知。
@@ -271,7 +152,6 @@ struct LCTabView: View {
             // 网格改视频同款 4 列；之后用户在设置里改的为准。
             if !UserDefaults.standard.bool(forKey: "CZF884VideoAlign") {
                 UserDefaults.standard.set(true, forKey: "CZF884VideoAlign")
-                czfDockAutoHide = false
                 UserDefaults.standard.set(4, forKey: "CZFAppGridColumns")
             }
             // 3.8.684（F3）：进页即挂一次 Tab 栏观察（桥的 makeUIView
@@ -302,13 +182,6 @@ struct LCTabView: View {
             if #available(iOS 16.0, *) {
                 CZFRunningCountWatcher { czfRefreshRunningCount() }
             }
-        }
-        // v174：App 页左滑呼出底栏的通知入口——页签与开关的
-        // 判定在本层做（不在 App 页或页签不对时不呼出），App
-        // 页只负责认手势。
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("CZFDockRevealRequest"))) { _ in
-            guard sharedModel.selectedTab == .apps, czfDockAutoHide else { return }
-            czfShowDockTemporarily()
         }
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {

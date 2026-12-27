@@ -61,9 +61,18 @@
     if (!window || window.bounds.size.width < 50) return nil;
     if (windowY < 0 || windowY + 6 > window.bounds.size.height) return nil;
     CGSize size = CGSizeMake(window.bounds.size.width, 6);
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    // czf891BarColor: 890 用 drawViewHierarchy(afterScreenUpdates:NO)
+    // 采远程客层恒空/透明 -> 恒落兜底分组底 #F2F2F7（真机两图
+    // 顶栏像素同为 243,242,248 实证），灰客恰同色、白客色差。
+    // 改 snapshotViewAfterScreenUpdates:YES 先物化远程层再采窄条；
+    // 渲染 scale=1（890 默认 @3x，像素量 9 倍），只采 6pt 条。
+    UIView *snap = [window snapshotViewAfterScreenUpdates:YES];
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.scale = 1.0; fmt.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
     UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [window drawViewHierarchyInRect:CGRectMake(0, -windowY, window.bounds.size.width, window.bounds.size.height)
+        UIView *src = snap ?: window;
+        [src drawViewHierarchyInRect:CGRectMake(0, -windowY, window.bounds.size.width, window.bounds.size.height)
                     afterScreenUpdates:NO];
     }];
     CGImageRef cg = img.CGImage;
@@ -76,17 +85,20 @@
     size_t bpp = CGImageGetBitsPerPixel(cg) / 8;
     size_t bpr = CGImageGetBytesPerRow(cg);
     if (bpp < 3) { CFRelease(data); return nil; }
-    double rs[9], gs[9], bs[9]; int n = 0;
-    for (int i = 0; i < 9; i++) {
-        size_t x = (size_t)((i + 0.5) * w / 9.0);
-        size_t y = h / 2;
-        const UInt8 *p = px + y * bpr + x * bpp;
-        double a = (bpp >= 4) ? p[3] / 255.0 : 1.0;
-        if (a < 0.5) continue;
-        rs[n] = p[0] / 255.0; gs[n] = p[1] / 255.0; bs[n] = p[2] / 255.0; n++;
+    double rs[27], gs[27], bs[27]; int n = 0;
+    for (int row = 0; row < 3; row++) {
+        size_t y = (size_t)((row + 0.5) * h / 3.0);
+        if (y >= h) y = h - 1;
+        for (int i = 0; i < 9; i++) {
+            size_t x = (size_t)((i + 0.5) * w / 9.0);
+            const UInt8 *p = px + y * bpr + x * bpp;
+            double a = (bpp >= 4) ? p[3] / 255.0 : 1.0;
+            if (a < 0.5) continue;
+            rs[n] = p[0] / 255.0; gs[n] = p[1] / 255.0; bs[n] = p[2] / 255.0; n++;
+        }
     }
     CFRelease(data);
-    if (n < 5) return nil;
+    if (n < 9) return nil;
     for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) {
         if (rs[j] < rs[i]) { double t = rs[i]; rs[i] = rs[j]; rs[j] = t; }
         if (gs[j] < gs[i]) { double t = gs[i]; gs[i] = gs[j]; gs[j] = t; }
@@ -96,6 +108,12 @@
     // 客声明浅色却采到近黑 = 远程层空白快照，不是真色，判失败走兜底。
     if (r < 0.04 && g < 0.04 && b < 0.04 &&
         [[self czfGuestInterfaceStyle] isEqualToString:@"Light"]) return nil;
+    // czf891BarColor: 成功采样按客 bundle 缓存，下次打开首帧
+    // 即同色、采样失败也不回落分组灰。
+    if (self.bundleId.length > 0) {
+        [[NSUserDefaults standardUserDefaults] setObject:@[@(r), @(g), @(b)]
+            forKey:[@"CZFBarColorCache." stringByAppendingString:self.bundleId]];
+    }
     return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
 }
 // czf890BarUnify: 采样失败兜底——客启动色 > 客声明样式的
@@ -112,14 +130,24 @@
             if (c) return c;
         }
     }
+    // czf891BarColor: 上次成功采样色优先于样式猜测（灰底客
+    // 保持灰、白底客保持白）；无缓存时浅色客纯白、深色客纯黑，
+    // 不再用分组底 #F2F2F7 染灰白客（890 真机色差根源）。
+    if (self.bundleId.length > 0) {
+        NSArray *cached = [[NSUserDefaults standardUserDefaults]
+            arrayForKey:[@"CZFBarColorCache." stringByAppendingString:self.bundleId]];
+        if (cached.count == 3) {
+            return [UIColor colorWithRed:[cached[0] doubleValue]
+                                   green:[cached[1] doubleValue]
+                                    blue:[cached[2] doubleValue] alpha:1.0];
+        }
+    }
     NSString *style = [self czfGuestInterfaceStyle];
     BOOL dark;
     if ([style isEqualToString:@"Dark"]) dark = YES;
     else if ([style isEqualToString:@"Light"]) dark = NO;
     else dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    // systemGroupedBackground 浅 #F2F2F7 / 深 #000000
-    return dark ? [UIColor blackColor]
-                : [UIColor colorWithRed:0.949 green:0.949 blue:0.969 alpha:1.0];
+    return dark ? [UIColor blackColor] : [UIColor whiteColor];
 }
 - (BOOL)prefersStatusBarHidden { return NO; }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {

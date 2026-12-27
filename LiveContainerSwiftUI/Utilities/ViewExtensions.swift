@@ -374,29 +374,37 @@ struct CZFNavBarColorSchemePinModifier: ViewModifier {
 @available(iOS 18.0, *)
 struct CZFStatusBarDrawerModifier: ViewModifier {
     @State private var anchorOffset: CGFloat? = nil
+    @State private var czfPhase: ScrollPhase = .idle
+    @State private var czfFiredThisPhase = false
     func body(content: Content) -> some View {
         content
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y
             } action: { _, offset in
+                // czf891Smooth: 只认手指拖动期（interacting），
+                // 回弹/惯性期偏移变化不触发；一次拖动只触发一
+                // 次、阈值 40。890 每 24pt 发一次通知改状态栏
+                // 安全区，内容跳位又反喂偏移，弹跳/底栏闪跳。
+                guard czfPhase == .interacting, !czfFiredThisPhase else { return }
                 guard let anchor = anchorOffset else {
                     anchorOffset = offset
                     return
                 }
                 let delta = offset - anchor
-                if delta <= -24 {
-                    anchorOffset = offset
+                if delta <= -40 {
+                    czfFiredThisPhase = true
                     NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: true))
-                } else if delta >= 24 {
-                    anchorOffset = offset
+                } else if delta >= 40 {
+                    czfFiredThisPhase = true
                     NotificationCenter.default.post(name: Notification.Name("CZFStatusBarDrawer"), object: NSNumber(value: false))
                 }
             }
             .onScrollPhaseChange { _, phase in
-                // czf883StatusDrawer: 停下只清锚点、不再自动显示。
-                // 882 停下(idle)即显示，拉下藏住一松手就回来，
-                // 用户 02:29 截图状态栏显示出来、判还没好。抽屉
-                // 改锁存：往下拉藏、往上滑显，停下保持当前态。
+                czfPhase = phase
+                if phase == .interacting {
+                    anchorOffset = nil
+                    czfFiredThisPhase = false
+                }
                 if phase == .idle {
                     anchorOffset = nil
                 }
