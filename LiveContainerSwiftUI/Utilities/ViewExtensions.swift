@@ -269,12 +269,24 @@ enum CZFGlassStyle {
 // （CZFGlassSegmentedControl）都只调这一处，改配方只改这
 // 里与 CZFGlassStyle.tintColor。
 extension View {
+    // czf890LiquidTop: 用户 2026-12-27 18:55 截图红圈源页顶部
+    // 「这些按钮地方也换成原生液态」——旧配方蓝灰染色盖超薄
+    // 材质渲染成灰蓝实底块（源/文件夹分段、搜索框），与顶部
+    // 工具钮的系统液态玻璃不一致。改原生液态：iOS 26 走
+    // glassEffect(.regular.interactive) 胶囊（自带折射/高光/
+    // 按压反馈，深浅自动可读）；低版本回落超薄材质胶囊＋
+    // 发丝描边，不再叠蓝灰染色。单一来源不变，分段与搜索
+    // 胶囊同改。
+    @ViewBuilder
     func czfGlassTrackBackground() -> some View {
-        self
-            .background(CZFGlassStyle.tintColor,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .background(.ultraThinMaterial,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            self.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            self
+                .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+        }
     }
 }
 
@@ -313,13 +325,13 @@ struct CZFGlassSegmentedControl: View {
                         .frame(height: 36)
                         .background {
                             if selection == index {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                Capsule(style: .continuous)
                                     .fill(CZFGlassStyle.thumbColor)
                                     .shadow(color: Color.black.opacity(0.12), radius: 2, x: 0, y: 1)
                             }
                         }
                         .czfGlassTrackBackground()
-                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(Capsule(style: .continuous)) // czf890LiquidTop
                 }
                 .buttonStyle(.plain)
             }

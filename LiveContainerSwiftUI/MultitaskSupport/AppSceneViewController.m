@@ -37,8 +37,89 @@
 // czf879StatusBarNative: 877 只给虚拟窗 Decorated（子 VC，系统
 // 不问它）；原生窗根链是本 VC，状态栏字色随深浅外观在此生效。
 - (UIStatusBarStyle)preferredStatusBarStyle {
-    // czf881StatusWhite: 原生窗根链同口径白字（视频规格）。
+    // czf890BarUnify: 状态条已与客顶同色，字色按统一色明暗
+    // （浅底黑字/深底白字）；未落定维持 881 白字。
+    if (self.czfBarUnifiedColor) {
+        CGFloat r=0,g=0,b=0,a=0;
+        [self.czfBarUnifiedColor getRed:&r green:&g blue:&b alpha:&a];
+        CGFloat lum = 0.299*r + 0.587*g + 0.114*b;
+        return lum > 0.6 ? UIStatusBarStyleDarkContent : UIStatusBarStyleLightContent;
+    }
     return UIStatusBarStyleLightContent;
+}
+// czf890BarUnify: 客 App 声明的界面样式（Light/Dark/未声明）。
+- (NSString *)czfGuestInterfaceStyle {
+    bool isShared = false;
+    NSBundle *bundle = [LCSharedUtils findBundleWithBundleId:self.bundleId isSharedAppOut:&isShared];
+    id style = bundle.infoDictionary[@"UIUserInterfaceStyle"];
+    return [style isKindOfClass:NSString.class] ? style : nil;
+}
+// czf890BarUnify: 采样宿主整窗在客内容顶边（标题栏下方）
+// 一条 6pt 窄带的中位色。远程层快照为空/透明时返 nil。
+- (UIColor *)czfSampleGuestTopColorAtWindowY:(CGFloat)windowY {
+    UIWindow *window = self.view.window;
+    if (!window || window.bounds.size.width < 50) return nil;
+    if (windowY < 0 || windowY + 6 > window.bounds.size.height) return nil;
+    CGSize size = CGSizeMake(window.bounds.size.width, 6);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [window drawViewHierarchyInRect:CGRectMake(0, -windowY, window.bounds.size.width, window.bounds.size.height)
+                    afterScreenUpdates:NO];
+    }];
+    CGImageRef cg = img.CGImage;
+    if (!cg) return nil;
+    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+    if (w < 10 || h < 1) return nil;
+    CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(cg));
+    if (!data) return nil;
+    const UInt8 *px = CFDataGetBytePtr(data);
+    size_t bpp = CGImageGetBitsPerPixel(cg) / 8;
+    size_t bpr = CGImageGetBytesPerRow(cg);
+    if (bpp < 3) { CFRelease(data); return nil; }
+    double rs[9], gs[9], bs[9]; int n = 0;
+    for (int i = 0; i < 9; i++) {
+        size_t x = (size_t)((i + 0.5) * w / 9.0);
+        size_t y = h / 2;
+        const UInt8 *p = px + y * bpr + x * bpp;
+        double a = (bpp >= 4) ? p[3] / 255.0 : 1.0;
+        if (a < 0.5) continue;
+        rs[n] = p[0] / 255.0; gs[n] = p[1] / 255.0; bs[n] = p[2] / 255.0; n++;
+    }
+    CFRelease(data);
+    if (n < 5) return nil;
+    for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) {
+        if (rs[j] < rs[i]) { double t = rs[i]; rs[i] = rs[j]; rs[j] = t; }
+        if (gs[j] < gs[i]) { double t = gs[i]; gs[i] = gs[j]; gs[j] = t; }
+        if (bs[j] < bs[i]) { double t = bs[i]; bs[i] = bs[j]; bs[j] = t; }
+    }
+    double r = rs[n/2], g = gs[n/2], b = bs[n/2];
+    // 客声明浅色却采到近黑 = 远程层空白快照，不是真色，判失败走兜底。
+    if (r < 0.04 && g < 0.04 && b < 0.04 &&
+        [[self czfGuestInterfaceStyle] isEqualToString:@"Light"]) return nil;
+    return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
+}
+// czf890BarUnify: 采样失败兜底——客启动色 > 客声明样式的
+// 分组底色 > 宿主外观分组底色。保证条+栏与客顶同色系，
+// 不再灰玻璃压深壁纸三层断色。
+- (UIColor *)czfGuestFallbackBarColor {
+    bool isShared = false;
+    NSBundle *bundle = [LCSharedUtils findBundleWithBundleId:self.bundleId isSharedAppOut:&isShared];
+    id launch = bundle.infoDictionary[@"UILaunchScreen"];
+    if ([launch isKindOfClass:NSDictionary.class]) {
+        id name = launch[@"UIColorName"];
+        if ([name isKindOfClass:NSString.class] && [name length] > 0) {
+            UIColor *c = [UIColor colorNamed:name inBundle:bundle compatibleWithTraitCollection:nil];
+            if (c) return c;
+        }
+    }
+    NSString *style = [self czfGuestInterfaceStyle];
+    BOOL dark;
+    if ([style isEqualToString:@"Dark"]) dark = YES;
+    else if ([style isEqualToString:@"Light"]) dark = NO;
+    else dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    // systemGroupedBackground 浅 #F2F2F7 / 深 #000000
+    return dark ? [UIColor blackColor]
+                : [UIColor colorWithRed:0.949 green:0.949 blue:0.969 alpha:1.0];
 }
 - (BOOL)prefersStatusBarHidden { return NO; }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {

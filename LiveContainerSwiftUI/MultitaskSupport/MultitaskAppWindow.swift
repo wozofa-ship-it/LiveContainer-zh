@@ -47,6 +47,8 @@ struct MultitaskAppInfo {
 @available(iOS 16.1, *)
 struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
     @Binding var show: Bool
+    // czf890BarUnify: 顶栏采样要够到客场景 VC。
+    var onSceneVCReady: ((AppSceneViewController) -> Void)? = nil
     let bundleId: String
     let dataUUID: String
     let initSize: CGSize
@@ -113,7 +115,13 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
     }
     
     func makeUIViewController(context: Context) -> UIViewController {
-        return AppSceneViewController(bundleId: bundleId, dataUUID: dataUUID, delegate: context.coordinator)
+        guard let vc = AppSceneViewController(bundleId: bundleId, dataUUID: dataUUID, delegate: context.coordinator) else {
+            return UIViewController()
+        }
+        if let onSceneVCReady {
+            DispatchQueue.main.async { onSceneVCReady(vc) }
+        }
+        return vc
     }
     
     func updateUIViewController(_ vc: UIViewController, context _: Context) {
@@ -134,6 +142,12 @@ struct MultitaskAppWindow: View {
     @State private var hasScheduledAutoClose = false
     @State private var didRequestManualClose = false
     @State private var czfNativeMaximized = true
+    // czf890BarUnify: 原生窗顶栏与客顶同色（886 只修了虚拟窗，
+    // 原生窗灰玻璃压深壁纸三层断色，真机截图证）。采样客顶边
+    // 色涂状态条+标题栏，采不到用客样式兜底色。
+    @State private var czfSceneVC: AppSceneViewController? = nil
+    @State private var czfBarColor: Color? = nil
+    @State private var czfBarIsLight = false
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @Environment(\.openWindow) var openWindow
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
@@ -152,7 +166,7 @@ struct MultitaskAppWindow: View {
         let isVirtualWindowMode = multitaskMode == .virtualWindow
         if show, let appInfo {
             GeometryReader { geometry in
-                AppSceneViewSwiftUI(show: $show, bundleId: appInfo.bundleId, dataUUID: appInfo.dataUUID, initSize: geometry.size,
+                AppSceneViewSwiftUI(show: $show, onSceneVCReady: { vc in czfSceneVC = vc }, bundleId: appInfo.bundleId, dataUUID: appInfo.dataUUID, initSize: geometry.size,
                                     onAppInitialize: { pid, error in
                     DispatchQueue.main.async {
                         if error == nil {
@@ -175,8 +189,14 @@ struct MultitaskAppWindow: View {
             // 灵动岛底下，三钮点按被状态栏吞；改避开安全区顶距。
             .overlay(alignment: .top) {
                 if multitaskMode == .nativeWindow {
-                    czfNativeWindowBar(appInfo: appInfo)
-                        .padding(.top, sceneDelegate.window?.safeAreaInsets.top ?? 0)
+                    // czf890BarUnify: 背景盖满状态条+标题栏同涂一色，
+                    // 不再状态区壁纸/标题栏灰/客浅底三层断开。
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: sceneDelegate.window?.safeAreaInsets.top ?? 0)
+                        czfNativeWindowBar(appInfo: appInfo)
+                    }
+                    .background(czfBarColor ?? Color(.systemGroupedBackground))
+                    .task { await czfBarColorLoop() }
                 }
             }
             .navigationTitle(Text("\(appInfo.displayName) - \(String(pid))"))
@@ -253,11 +273,35 @@ struct MultitaskAppWindow: View {
         }
     }
     
+    // czf890BarUnify: 1 秒采一次客顶边色（标题栏下方 4pt 处），
+    // 色变才落；采不到先落兜底色、之后采到真色再换。
+    private func czfBarColorLoop() async {
+        while !Task.isCancelled {
+            czfRefreshBarColor()
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+    private func czfRefreshBarColor() {
+        guard let vc = czfSceneVC else { return }
+        let safeTop = sceneDelegate.window?.safeAreaInsets.top ?? 0
+        let sampled = vc.czfSampleGuestTopColor(atWindowY: safeTop + 44 + 4)
+        let color = sampled ?? (czfBarColor == nil ? vc.czfGuestFallbackBarColor() : nil)
+        guard let color else { return }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let lum = 0.299 * r + 0.587 * g + 0.114 * b
+        vc.czfBarUnifiedColor = color
+        vc.setNeedsStatusBarAppearanceUpdate()
+        czfBarIsLight = lum > 0.6
+        czfBarColor = Color(color)
+    }
+
     @ViewBuilder
     private func czfNativeWindowBar(appInfo: MultitaskAppInfo) -> some View {
+        let fg: Color = czfBarIsLight ? Color(white: 0.15) : .white
         HStack(spacing: 2) {
-            Text(appInfo.displayName).font(.headline).lineLimit(1)
-            Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(appInfo.displayName).font(.headline).lineLimit(1).foregroundStyle(fg)
+            Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(fg.opacity(0.6))
             Spacer()
             czfNativeBarButton("minus.circle", "最小化") {
                 // 最小化：回主窗口，客场景留活；App 列表点它走 openExisting 回来。
@@ -278,13 +322,14 @@ struct MultitaskAppWindow: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 44)
-        .background(.ultraThinMaterial)
+        // czf890BarUnify: 背景由外层状态条+标题栏共用实色涂，
+        // 这里不再叠灰玻璃材质。
     }
 
     private func czfNativeBarButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(czfBarIsLight ? Color(white: 0.15) : .white)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }

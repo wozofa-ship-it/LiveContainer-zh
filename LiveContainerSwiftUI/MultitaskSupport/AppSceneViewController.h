@@ -43,5 +43,11 @@ API_AVAILABLE(ios(16.0))
 - (void)openURLScheme:(NSString *)urlString;
 - (void)handleStatusBarTapAction:(UIAction *)action;
 - (BOOL)usesHostingControllerAPI;
+// czf890BarUnify: 客窗顶栏颜色统一共用采样（原生窗/虚拟窗
+// 两条路都走这里）。czfBarUnifiedColor 落定后状态字按明暗翻；
+// 采样不到返 nil，调用方用兜底色，绝不留灰玻璃压深底。
+@property(nonatomic, strong) UIColor *czfBarUnifiedColor;
+- (UIColor *)czfSampleGuestTopColorAtWindowY:(CGFloat)windowY;
+- (UIColor *)czfGuestFallbackBarColor;
 @end
 

@@ -113,54 +113,23 @@ static const char kCZFAppearanceDrivenKey;
 // czf885BarUnify: 采样客视图顶边一行色。只渲染顶 6pt 窄条
 // （drawHierarchy 偏移），取横向多点中位色抗图标/文字污染；
 // 透明/全黑判采样失败不动原玻璃。1 秒一采、色变才落。
-- (void)czfSampleGuestTopColor {
-    UIView *guest = self.appSceneVC.view;
-    if (!guest || guest.bounds.size.width < 50 || self.view.hidden) return;
-    CGSize size = CGSizeMake(guest.bounds.size.width, 6);
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
-    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [guest drawViewHierarchyInRect:CGRectMake(0, 0, guest.bounds.size.width, guest.bounds.size.height)
-                    afterScreenUpdates:NO];
-    }];
-    CGImageRef cg = img.CGImage;
-    if (!cg) return;
-    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
-    if (w < 10 || h < 1) return;
-    CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(cg));
-    if (!data) return;
-    const UInt8 *px = CFDataGetBytePtr(data);
-    size_t bpp = CGImageGetBitsPerPixel(cg) / 8;
-    size_t bpr = CGImageGetBytesPerRow(cg);
-    if (bpp < 3) { CFRelease(data); return; }
-    double rs[9], gs[9], bs[9]; int n = 0;
-    for (int i = 0; i < 9; i++) {
-        size_t x = (size_t)((i + 0.5) * w / 9.0);
-        size_t y = h / 2;
-        const UInt8 *p = px + y * bpr + x * bpp;
-        double a = (bpp >= 4) ? p[3] / 255.0 : 1.0;
-        if (a < 0.5) continue;
-        rs[n] = p[0] / 255.0; gs[n] = p[1] / 255.0; bs[n] = p[2] / 255.0; n++;
-    }
-    CFRelease(data);
-    if (n < 5) return;
-    // 中位数（简单冒泡，9 个数）
-    for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) {
-        if (rs[j] < rs[i]) { double t = rs[i]; rs[i] = rs[j]; rs[j] = t; }
-        if (gs[j] < gs[i]) { double t = gs[i]; gs[i] = gs[j]; gs[j] = t; }
-        if (bs[j] < bs[i]) { double t = bs[i]; bs[i] = bs[j]; bs[j] = t; }
-    }
-    UIColor *color = [UIColor colorWithRed:rs[n/2] green:gs[n/2] blue:bs[n/2] alpha:1.0];
+// czf890BarUnify: 虚拟窗同口径——共用采样器采客内容顶边
+// （标题栏下方），采不到落客样式兜底色，不再保留灰玻璃。
+// 886 只采 appSceneVC.view 顶 6pt（可能是状态条/黑底）且
+// 失败留玻璃；原生窗更是整条没修（真机灰条截图）。
+- (void)czfApplyBarUnifiedColor:(UIColor *)color {
     CGFloat orr=0, og=0, ob=0, oa=0;
     [self.czfBarUnifiedColor getRed:&orr green:&og blue:&ob alpha:&oa];
-    if (self.czfBarUnifiedColor && fabs(orr-rs[n/2]) < 0.02 && fabs(og-gs[n/2]) < 0.02 && fabs(ob-bs[n/2]) < 0.02) return;
+    CGFloat r=0, g=0, b=0, a=0;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    if (self.czfBarUnifiedColor && fabs(orr-r) < 0.02 && fabs(og-g) < 0.02 && fabs(ob-b) < 0.02) return;
     self.czfBarUnifiedColor = color;
-    // 条+栏同色：共用背景改实色（去模糊材质、染色层涂采样色），
-    // 顶锚回状态条顶，三层（状态区/顶栏/客底）一色。
+    self.appSceneVC.czfBarUnifiedColor = color;
     self.czfSharedBarBackground.effect = nil;
     self.czfBarBgTintView.backgroundColor = color;
     self.czfBgTopToBarConstraint.active = NO;
     self.czfBgTopToStripConstraint.active = YES;
-    CGFloat lum = 0.299*rs[n/2] + 0.587*gs[n/2] + 0.114*bs[n/2];
+    CGFloat lum = 0.299*r + 0.587*g + 0.114*b;
     UIColor *fg = lum > 0.6 ? [UIColor colorWithWhite:0.15 alpha:1.0] : [UIColor whiteColor];
     UINavigationBarAppearance *ap = [[UINavigationBarAppearance alloc] init];
     [ap configureWithTransparentBackground];
@@ -172,6 +141,15 @@ static const char kCZFAppearanceDrivenKey;
     for (UIBarButtonItem *item in self.navigationItem.rightBarButtonItems) item.tintColor = fg;
     for (UIBarButtonItem *item in self.navigationItem.leftBarButtonItems) item.tintColor = fg;
     [self setNeedsStatusBarAppearanceUpdate];
+    [self.appSceneVC setNeedsStatusBarAppearanceUpdate];
+}
+- (void)czfSampleGuestTopColor {
+    if (!self.appSceneVC || self.view.hidden || !self.view.window) return;
+    CGRect barRect = [self.navigationBar convertRect:self.navigationBar.bounds toView:nil];
+    CGFloat sampleY = CGRectGetMaxY(barRect) + 4;
+    UIColor *color = [self.appSceneVC czfSampleGuestTopColorAtWindowY:sampleY];
+    if (!color && !self.czfBarUnifiedColor) color = [self.appSceneVC czfGuestFallbackBarColor];
+    if (color) [self czfApplyBarUnifiedColor:color];
 }
 - (BOOL)prefersStatusBarHidden { return self.czfStatusBarDrawerHidden; } // czf888StatusDrawer
 - (UIStatusBarAnimation)preferredStatusBarUpdateAnimation { return UIStatusBarAnimationSlide; } // czf888StatusDrawer 抽屉滑入滑出
