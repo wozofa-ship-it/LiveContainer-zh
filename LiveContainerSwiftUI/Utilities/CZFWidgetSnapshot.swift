@@ -96,11 +96,20 @@ enum CZFWidgetSnapshot {
     /// 组件格子图标按 czfGridMetrics 口径最大约 45pt（@3x＝
     /// 135px），180px 留足余量，显示清晰度/尺寸/排列不变；
     /// ≤180px 的源图仍走原样 pngData() 编码，字节与旧版一致。
+    // czf894Smooth: 同步合并——启动/进页/置顶/切容器多调用点
+    // 原在主线程各跑一遍全量（逐 App 读图标缓存+JSON 比对，
+    // 候选组多份重复），连发时叠成间歇卡。0.5s 内只跑最后一
+    // 轮，口径不变。
+    private static var czfPendingSync: DispatchWorkItem?
     static func sync(apps: [LCAppModel]) {
-        // czf881WidgetGroups: 全部候选组各写一份（见 czfAllGroupURLs）。
-        for groupURL in czfAllGroupURLs() {
-            czfSyncOne(apps: apps, groupURL: groupURL)
+        czfPendingSync?.cancel()
+        let work = DispatchWorkItem {
+            for groupURL in czfAllGroupURLs() {
+                czfSyncOne(apps: apps, groupURL: groupURL)
+            }
         }
+        czfPendingSync = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     private static func czfSyncOne(apps: [LCAppModel], groupURL: URL) {
@@ -132,18 +141,19 @@ enum CZFWidgetSnapshot {
             // czfWidgetIconHeal: 只读磁盘缓存（快路径）；缓存偶发未命中时
             // 保住 App Group 里上一轮的好图标，绝不把好图删成字母占位；
             // 同时后台生成补齐，生成完再同步一次（防重入见 czfHealMissingIcon）。
-            if let icon = CZFAppIconLoader.cachedIconOnly(for: app.appInfo, darkModeIcon: false) {
+            // czf894Smooth: stamp 没变且目标图还在时连图标磁盘
+            // 读取/解码都跳过（892 每轮先全量读图再判 stamp）。
+            let czfStamp = czfIconSourceStamp(for: app.appInfo)
+            let czfTarget = iconsDir.appendingPathComponent("\(key).png")
+            if czfStamp != nil,
+               FileManager.default.fileExists(atPath: czfTarget.path),
+               czfRecordedStamp(for: "\(key).png") == czfStamp {
                 iconFileName = "\(key).png"
                 liveIconNames.insert(iconFileName)
-                // v173：源 stamp 没变且目标文件还在 → 跳过编码写盘。
-                let stamp = czfIconSourceStamp(for: app.appInfo)
-                let target = iconsDir.appendingPathComponent(iconFileName)
-                let unchanged = stamp != nil
-                    && FileManager.default.fileExists(atPath: target.path)
-                    && czfRecordedStamp(for: iconFileName) == stamp
-                if !unchanged {
-                    pendingIcons.append((name: iconFileName, image: icon, stamp: stamp))
-                }
+            } else if let icon = CZFAppIconLoader.cachedIconOnly(for: app.appInfo, darkModeIcon: false) {
+                iconFileName = "\(key).png"
+                liveIconNames.insert(iconFileName)
+                pendingIcons.append((name: iconFileName, image: icon, stamp: czfStamp))
             } else if czf879ValidIconFile(iconsDir.appendingPathComponent("\(key).png")) {
                 // czfWidgetIconHeal + czf879ValidOldIcon: 上一轮好图标还在
                 // 且非空才引用（0 字节残文件引用了照样字母占位）；后台补生成。

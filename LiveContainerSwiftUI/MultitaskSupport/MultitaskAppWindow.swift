@@ -148,6 +148,7 @@ struct MultitaskAppWindow: View {
     @State private var czfSceneVC: AppSceneViewController? = nil
     @State private var czfBarColor: Color? = nil
     @State private var czfBarIsLight = false
+    @State private var czfBarResumeToken = 0 // czf894Smooth
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @Environment(\.openWindow) var openWindow
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
@@ -196,7 +197,10 @@ struct MultitaskAppWindow: View {
                         czfNativeWindowBar(appInfo: appInfo)
                     }
                     .background(czfBarColor ?? Color(.systemGroupedBackground))
-                    .task { await czfBarColorLoop() }
+                    .task(id: czfBarResumeToken) { await czfBarColorLoop() }
+                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                        czfBarResumeToken += 1 // czf894Smooth 回前台续采
+                    }
                 }
             }
             .navigationTitle(Text("\(appInfo.displayName) - \(String(pid))"))
@@ -281,18 +285,23 @@ struct MultitaskAppWindow: View {
         // 快照+无条件写 @State 重渲染，打开期抢主线程）。
         try? await Task.sleep(nanoseconds: 700_000_000)
         var samples = 0
+        var stable = 0
         while !Task.isCancelled {
-            czfRefreshBarColor()
+            // czf894Smooth: 连续 3 采同色停环（892 每 6 秒永远
+            // 整窗快照）；回前台 token 变、task 重跑续采。
+            if czfRefreshBarColor() { stable = 0 } else { stable += 1 }
+            if stable >= 3 { return }
             samples += 1
             try? await Task.sleep(nanoseconds: samples < 6 ? 1_200_000_000 : 6_000_000_000)
         }
     }
-    private func czfRefreshBarColor() {
-        guard let vc = czfSceneVC else { return }
+    @discardableResult
+    private func czfRefreshBarColor() -> Bool {
+        guard let vc = czfSceneVC else { return false }
         let safeTop = sceneDelegate.window?.safeAreaInsets.top ?? 0
         let sampled = vc.czfSampleGuestTopColor(atWindowY: safeTop + 44 + 4)
         let color = sampled ?? (czfBarColor == nil ? vc.czfGuestFallbackBarColor() : nil)
-        guard let color else { return }
+        guard let color else { return false }
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
         // czf891Smooth: 色未变不写 @State、不刷状态栏（890 每秒
@@ -300,13 +309,14 @@ struct MultitaskAppWindow: View {
         if let old = vc.czfBarUnifiedColor {
             var orr: CGFloat = 0, og: CGFloat = 0, ob: CGFloat = 0, oa: CGFloat = 0
             old.getRed(&orr, green: &og, blue: &ob, alpha: &oa)
-            if abs(orr - r) < 0.01 && abs(og - g) < 0.01 && abs(ob - b) < 0.01 { return }
+            if abs(orr - r) < 0.01 && abs(og - g) < 0.01 && abs(ob - b) < 0.01 { return false }
         }
         let lum = 0.299 * r + 0.587 * g + 0.114 * b
         vc.czfBarUnifiedColor = color
         vc.setNeedsStatusBarAppearanceUpdate()
         czfBarIsLight = lum > 0.6
         czfBarColor = Color(color)
+        return true
     }
 
     @ViewBuilder

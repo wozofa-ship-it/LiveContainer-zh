@@ -64,15 +64,21 @@
     // czf891BarColor: 890 用 drawViewHierarchy(afterScreenUpdates:NO)
     // 采远程客层恒空/透明 -> 恒落兜底分组底 #F2F2F7（真机两图
     // 顶栏像素同为 243,242,248 实证），灰客恰同色、白客色差。
-    // 改 snapshotViewAfterScreenUpdates:YES 先物化远程层再采窄条；
+    // 改快照物化远程层再采窄条（894 只快照窄条区域）；
     // 渲染 scale=1（890 默认 @3x，像素量 9 倍），只采 6pt 条。
-    UIView *snap = [window snapshotViewAfterScreenUpdates:YES];
+    // czf894Smooth: 892 每 6 秒整窗 snapshotView 物化远程客层
+    // + 全高 drawViewHierarchy 重绘，多客窗叠加、间歇卡住（用户
+    // 20:42「有时候还是卡住」）。只快照要采的 6pt 窄条区域，
+    // 物化/重绘面积降到整窗的百分之一量级，采样口径不变。
+    UIView *snap = [window resizableSnapshotViewFromRect:CGRectMake(0, windowY, window.bounds.size.width, 6)
+                                      afterScreenUpdates:YES
+                                            withCapInsets:UIEdgeInsetsZero];
+    if (!snap) return nil;
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
     fmt.scale = 1.0; fmt.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
     UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        UIView *src = snap ?: window;
-        [src drawViewHierarchyInRect:CGRectMake(0, -windowY, window.bounds.size.width, window.bounds.size.height)
+        [snap drawViewHierarchyInRect:CGRectMake(0, 0, size.width, size.height)
                     afterScreenUpdates:NO];
     }];
     CGImageRef cg = img.CGImage;
@@ -111,8 +117,16 @@
     // czf891BarColor: 成功采样按客 bundle 缓存，下次打开首帧
     // 即同色、采样失败也不回落分组灰。
     if (self.bundleId.length > 0) {
-        [[NSUserDefaults standardUserDefaults] setObject:@[@(r), @(g), @(b)]
-            forKey:[@"CZFBarColorCache." stringByAppendingString:self.bundleId]];
+        // czf894Smooth: 缓存色没变不写 defaults（892 每采必写）。
+        NSString *cacheKey = [@"CZFBarColorCache." stringByAppendingString:self.bundleId];
+        NSArray *oldCache = [[NSUserDefaults standardUserDefaults] arrayForKey:cacheKey];
+        BOOL cacheSame = oldCache.count == 3 &&
+            fabs([oldCache[0] doubleValue] - r) < 0.01 &&
+            fabs([oldCache[1] doubleValue] - g) < 0.01 &&
+            fabs([oldCache[2] doubleValue] - b) < 0.01;
+        if (!cacheSame) {
+            [[NSUserDefaults standardUserDefaults] setObject:@[@(r), @(g), @(b)] forKey:cacheKey];
+        }
     }
     return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
 }

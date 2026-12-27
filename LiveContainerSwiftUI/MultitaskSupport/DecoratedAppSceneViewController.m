@@ -88,6 +88,7 @@ static const char kCZFAppearanceDrivenKey;
 @property(nonatomic, strong) UIColor *czfBarUnifiedColor;
 @property(nonatomic, strong) NSTimer *czfBarColorTimer;
 @property(nonatomic) NSInteger czfBarSampleCount; // czf891Smooth
+@property(nonatomic) NSInteger czfBarStableCount; // czf894Smooth
 @property(nonatomic, strong) UIView *czfBarBgTintView;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToStripConstraint;
 @property(nonatomic) NSLayoutConstraint *czfBgTopToBarConstraint;
@@ -150,7 +151,41 @@ static const char kCZFAppearanceDrivenKey;
     CGFloat sampleY = CGRectGetMaxY(barRect) + 4;
     UIColor *color = [self.appSceneVC czfSampleGuestTopColorAtWindowY:sampleY];
     if (!color && !self.czfBarUnifiedColor) color = [self.appSceneVC czfGuestFallbackBarColor];
-    if (color) [self czfApplyBarUnifiedColor:color];
+    if (color) {
+        // czf894Smooth: 连续 3 采同色即停周期采样（892 每 6 秒
+        // 永远整窗快照，多窗叠加间歇卡）；回前台/深浅切换时
+        // czfBarColorResume 续采一轮跟色。
+        CGFloat orr=0, og=0, ob=0, oa=0, r=0, g=0, b=0, a=0;
+        [self.czfBarUnifiedColor getRed:&orr green:&og blue:&ob alpha:&oa];
+        [color getRed:&r green:&g blue:&b alpha:&a];
+        if (self.czfBarUnifiedColor && fabs(orr-r) < 0.02 && fabs(og-g) < 0.02 && fabs(ob-b) < 0.02) {
+            self.czfBarStableCount += 1;
+        } else {
+            self.czfBarStableCount = 0;
+        }
+        [self czfApplyBarUnifiedColor:color];
+        if (self.czfBarStableCount >= 3) {
+            [self.czfBarColorTimer invalidate];
+            self.czfBarColorTimer = nil;
+        }
+    }
+}
+- (void)czfStartBarColorTimer {
+    if (self.czfBarColorTimer) return;
+    self.czfBarSampleCount = 0;
+    self.czfBarStableCount = 0;
+    __weak typeof(self) czfWeakSelf = self;
+    self.czfBarColorTimer = [NSTimer scheduledTimerWithTimeInterval:1.2 repeats:YES block:^(NSTimer *t) {
+        [czfWeakSelf czfSampleGuestTopColor];
+        czfWeakSelf.czfBarSampleCount += 1;
+        if (czfWeakSelf.czfBarSampleCount >= 6 && czfWeakSelf.czfBarColorTimer == t) {
+            t.fireDate = [NSDate dateWithTimeIntervalSinceNow:6.0];
+        }
+    }];
+    self.czfBarColorTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.7];
+}
+- (void)czfBarColorResume {
+    [self czfStartBarColorTimer];
 }
 - (BOOL)prefersStatusBarHidden { return self.czfStatusBarDrawerHidden; } // czf888StatusDrawer
 - (UIStatusBarAnimation)preferredStatusBarUpdateAnimation { return UIStatusBarAnimationSlide; } // czf888StatusDrawer 抽屉滑入滑出
@@ -164,6 +199,7 @@ static const char kCZFAppearanceDrivenKey;
     [super traitCollectionDidChange:previousTraitCollection];
     if (previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
         [self setNeedsStatusBarAppearanceUpdate];
+        [self czfBarColorResume]; // czf894Smooth 深浅切换续采跟色
     }
 }
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
@@ -288,6 +324,7 @@ static const char kCZFAppearanceDrivenKey;
 // 一定比观察者活得久）。
 - (void)dealloc {
     [self.czfBarColorTimer invalidate]; // czf885BarUnify
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil]; // czf894Smooth
     [NSUserDefaults.lcSharedDefaults removeObserver:self forKeyPath:@"LCMultitaskBottomWindowBar"];
     // 第一百五十六版（S-04）：显示链强引本 VC，拖动收尾必拆；
     // 这里兜底防泄漏（链在时 dealloc 本不会来，属双保险）。
@@ -672,18 +709,12 @@ static const char kCZFAppearanceDrivenKey;
     [defaults addObserver:self forKeyPath:@"LCMultitaskBottomWindowBar" options:NSKeyValueObservingOptionNew context:NULL];
     // czf888StatusDrawer: 宿主滚动/客窗拖动的抽屉通知都到这里。
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(czfStatusBarDrawerNote:) name:@"CZFStatusBarDrawer" object:nil];
-    // czf885BarUnify: 顶栏色跟客底走，1 秒采样一次（窄条渲染）。
-    __weak typeof(self) czfWeakSelf = self;
+    // czf894Smooth: 采样稳定即停，回前台续采一轮（见
+    // czfSampleGuestTopColor 稳定计数）。
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(czfBarColorResume) name:UIApplicationDidBecomeActiveNotification object:nil];
     // czf891Smooth: 首采延后 0.7s 避打开动画；前 6 采 1.2s，
-    // 之后拉长到 6s（890 每 1s 整窗快照抢主线程）。
-    self.czfBarColorTimer = [NSTimer scheduledTimerWithTimeInterval:1.2 repeats:YES block:^(NSTimer *t) {
-        [czfWeakSelf czfSampleGuestTopColor];
-        czfWeakSelf.czfBarSampleCount += 1;
-        if (czfWeakSelf.czfBarSampleCount >= 6) {
-            t.fireDate = [NSDate dateWithTimeIntervalSinceNow:6.0];
-        }
-    }];
-    self.czfBarColorTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.7];
+    // 之后拉长到 6s，稳定 3 采停（czf894Smooth）。
+    [self czfStartBarColorTimer];
     [self updateOriginalFrame];
 }
 
