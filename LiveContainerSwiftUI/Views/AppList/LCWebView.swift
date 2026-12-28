@@ -253,6 +253,13 @@ struct LCWebView: View {
         if rootVC.presentedViewController != nil {
             rootVC.dismiss(animated: true)
         }
+        // czf898WebX: 兜底——沿呈现链走到最上层直接 dismiss，
+        // rootVC 那条被客窗盖住时这条仍能关掉网页层。
+        var top = rootVC
+        while let presented = top.presentedViewController { top = presented }
+        if top !== rootVC {
+            top.dismiss(animated: true)
+        }
     }
 
     private var navigationBar: some View {
@@ -306,7 +313,9 @@ struct LCWebView: View {
                 }
             } label: {
                 if isLoading {
-                    Image(systemName: "xmark")
+                    // czf898WebX: 右钮是停止加载不是关闭，原 xmark
+                    // 与左关闭 X 同形，用户点它以为关窗没反应。
+                    Image(systemName: "stop.fill")
                 } else {
                     Image(systemName: "arrow.clockwise")
                 }

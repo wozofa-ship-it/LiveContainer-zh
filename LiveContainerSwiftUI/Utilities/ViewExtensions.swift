@@ -97,6 +97,10 @@ struct CZFPullSearchField: View {
                     Button { text = "" } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
+                            // czf898ClearHit: 清除 X 点击区放大到 32，
+                            // 原图标大小手指点不中（13:20 真机否）。
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("清除")
@@ -110,7 +114,7 @@ struct CZFPullSearchField: View {
             // 不差。第一百五十五版按用户「搜索框又白、要画圈
             // 那种效果」把染色由白改蓝灰（对系统分段轨道实测
             // 对齐，见 CZFGlassStyle 注释）。
-            .czfGlassTrackBackground()
+            .czfGlassTrackBackground(interactive: false) // czf898ClearHit
             if editing || !text.isEmpty {
                 Button("取消") {
                     focused = false
@@ -172,19 +176,19 @@ struct CZFPullRevealSearchModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // czf896Smooth: 改 overlay 浮层——safeAreaInset 插入
-            // 时整页布局下推+动画与手指拖动/大标题折叠打架，
-            // 跳位重影回弹不跟手（02:26 视频）。浮层零布局变化。
-            .overlay(alignment: .top) {
+            // czf898SearchInset: 896 overlay 浮层真机盖图标/盖
+            // 源标题/盖「在网上搜索」行（13:19 视频+截图）。
+            // 回 safeAreaInset 占位：内容下推等高空间零遮挡；
+            // 显隐不带动画（896 拖动不跳保留），插入即占位。
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if shown || !text.isEmpty {
                     CZFPullSearchField(text: $text, editing: $editing) {
                         text = ""
-                        withAnimation(.easeInOut(duration: 0.22)) { shown = false }
+                        shown = false
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, topPadding)
                     .padding(.bottom, 12)
-                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
             // 相对顶部位移：contentOffset.y 在顶时恒为
@@ -281,9 +285,13 @@ extension View {
     // 发丝描边，不再叠蓝灰染色。单一来源不变，分段与搜索
     // 胶囊同改。
     @ViewBuilder
-    func czfGlassTrackBackground() -> some View {
+    func czfGlassTrackBackground(interactive: Bool = true) -> some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            self.glassEffect(.regular.interactive(), in: .capsule)
+            if interactive {
+                self.glassEffect(.regular.interactive(), in: .capsule)
+            } else {
+                self.glassEffect(.regular, in: .capsule)
+            }
         } else {
             self
                 .background(.ultraThinMaterial, in: Capsule(style: .continuous))
