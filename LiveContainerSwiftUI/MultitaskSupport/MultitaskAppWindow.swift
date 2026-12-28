@@ -142,6 +142,7 @@ struct MultitaskAppWindow: View {
     @State private var hasScheduledAutoClose = false
     @State private var didRequestManualClose = false
     @State private var czfNativeMaximized = true
+    @State private var czfNativeBarHidden = false // czf900Fullscreen
     // czf890BarUnify: 原生窗顶栏与客顶同色（886 只修了虚拟窗，
     // 原生窗灰玻璃压深壁纸三层断色，真机截图证）。采样客顶边
     // 色涂状态条+标题栏，采不到用客样式兜底色。
@@ -193,17 +194,29 @@ struct MultitaskAppWindow: View {
                 if multitaskMode == .nativeWindow {
                     // czf890BarUnify: 背景盖满状态条+标题栏同涂一色，
                     // 不再状态区壁纸/标题栏灰/客浅底三层断开。
+                    // czf900Fullscreen: 藏栏真全屏时只留右上浮钮找回
+                    Group {
+                    if czfNativeBarHidden {
+                        HStack {
+                            Spacer()
+                            Button { czfNativeBarHidden = false } label: {
+                                Image(systemName: "arrow.down.right.and.arrow.up.left.circle")
+                                    .font(.system(size: 20, weight: .medium))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("显示窗口栏")
+                        }
+                        .padding(.top, sceneDelegate.window?.safeAreaInsets.top ?? 0)
+                        .padding(.trailing, 10)
+                    } else {
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: czfSafeTop)
+                        Color.clear.frame(height: sceneDelegate.window?.safeAreaInsets.top ?? 0)
                         czfNativeWindowBar(appInfo: appInfo)
                     }
-                    .frame(maxWidth: .infinity)
                     .background(czfBarColor ?? Color(.systemGroupedBackground))
-                    // czf896TopStrip: overlay 默认避安全区,背景只盖
-                    // 安全区以下,状态区露壁纸条(真机Mithka截图白栏
-                    // 上方整条壁纸);忽略顶部安全区让统一色盖到
-                    // 物理顶,标题栏仍在安全区下不撞灵动岛。
-                    .ignoresSafeArea(.all, edges: .top)
+                    }
+                    }
                     .task(id: czfBarResumeToken) { await czfBarColorLoop() }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                         czfBarResumeToken += 1 // czf894Smooth 回前台续采
@@ -304,19 +317,10 @@ struct MultitaskAppWindow: View {
             try? await Task.sleep(nanoseconds: samples < 6 ? 1_200_000_000 : 6_000_000_000)
         }
     }
-    // czf896TopStrip: safeTop 多源取大——sceneDelegate.window
-    // 连接时可为 nil/旧窗,读到0则状态条高度为0、采样点也落
-    // 进标题栏;客VC所在窗与状态栏帧高兜底。
-    private var czfSafeTop: CGFloat {
-        let a = czfSceneVC?.view.window?.safeAreaInsets.top ?? 0
-        let b = sceneDelegate.window?.safeAreaInsets.top ?? 0
-        let c = sceneDelegate.window?.windowScene?.statusBarManager?.statusBarFrame.height ?? 0
-        return max(a, b, c)
-    }
     @discardableResult
     private func czfRefreshBarColor() -> Bool {
         guard let vc = czfSceneVC else { return false }
-        let safeTop = czfSafeTop
+        let safeTop = sceneDelegate.window?.safeAreaInsets.top ?? 0
         let sampled = vc.czfSampleGuestTopColor(atWindowY: safeTop + 44 + 4)
         if sampled != nil { czfBarColorIsReal = true }
         let color = sampled ?? (czfBarColor == nil ? vc.czfGuestFallbackBarColor() : nil)
@@ -349,10 +353,15 @@ struct MultitaskAppWindow: View {
                 // 最小化：回主窗口，客场景留活；App 列表点它走 openExisting 回来。
                 openWindow(id: "Main")
             }
-            czfNativeBarButton(czfNativeMaximized ? "arrow.down.right.and.arrow.up.left.circle" : "arrow.up.left.and.arrow.down.right.circle",
-                               czfNativeMaximized ? "还原窗口" : "最大化") {
-                czfNativeMaximized.toggle()
-                czfRequestNativeGeometry(maximized: czfNativeMaximized)
+            czfNativeBarButton("arrow.up.left.and.arrow.down.right.circle",
+                               czfNativeMaximized ? "全屏" : "最大化") {
+                // czf900NativeFS: 已最大化再点放大=藏栏真全屏不反还原
+                if czfNativeMaximized {
+                    czfNativeBarHidden = true
+                } else {
+                    czfNativeMaximized = true
+                    czfRequestNativeGeometry(maximized: true)
+                }
             }
             czfNativeBarButton("xmark.circle", "关闭窗口") {
                 // czf879StatusTapStale: 关窗即摘状态栏转发目标，不吞回顶。

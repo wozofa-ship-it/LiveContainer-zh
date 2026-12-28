@@ -5101,7 +5101,7 @@ struct LCSourceAppDetailView: View {
                 // 有下载链接时出现）；安装/新建无链接时不关单，
                 // 在详情页内就地提示，不写父级 errorMessage。
                 Section {
-                    HStack(spacing: LCTheme.Spacing.m) {
+                    HStack(spacing: 8) { // czf900DetailBtns 小紧凑横排
                         Button {
                             // 3.8.692（F2）：已装最新版时顶部“安装”变“打开”——
                             // 与列表行绿色“打开”同义；打开不关详情单（行上
@@ -5125,13 +5125,16 @@ struct LCSourceAppDetailView: View {
                             // 复制是图标+字，三处对不上。改显式 HStack
                             // （Image + Text），图标是独立视图，不走
                             // Label，三处结构完全一致才对齐。
-                            HStack(spacing: 6) {
+                            HStack(spacing: 4) {
                                 Image(systemName: czfDetailShowOpen ? "play.fill" : "square.and.arrow.down")
-                                Text(czfDetailShowOpen ? "lc.common.open".loc : "安装")
+                                Text(czfDetailShowOpen ? "lc.common.open".loc : "安装").lineLimit(1).fixedSize(horizontal: true, vertical: false)
                             }
-                            .frame(maxWidth: .infinity)
+                            .font(.footnote.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 32)
                         }
                         .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .buttonBorderShape(.capsule)
                         Button {
                             guard app.latestVersion?.downloadURL != nil else {
                                 detailError = "lc.sources.error.missingDownload".loc
@@ -5140,25 +5143,30 @@ struct LCSourceAppDetailView: View {
                             dismiss()
                             onInstallAsNew(app)
                         } label: {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 4) {
                                 Image(systemName: "plus.square.on.square")
-                                Text("新建")
+                                Text("新建").lineLimit(1).fixedSize(horizontal: true, vertical: false)
                             }
-                            .frame(maxWidth: .infinity)
+                            .font(.footnote.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 32)
                         }
                         .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .buttonBorderShape(.capsule)
                         if let downloadURL = app.latestVersion?.downloadURL {
                             Button {
                                 dismiss()
                                 onDownloadVersion(downloadURL)
                             } label: {
-                                HStack(spacing: 6) {
+                                HStack(spacing: 4) {
                                     Image(systemName: "arrow.down.circle")
-                                    Text("下载")
+                                    Text("下载").lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                 }
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .buttonBorderShape(.capsule)
                         }
                         if let downloadURL = app.latestVersion?.downloadURL {
                             Button {
@@ -5171,13 +5179,15 @@ struct LCSourceAppDetailView: View {
                                 let copiedFlag = $copiedDownloadURL
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedFlag.wrappedValue = false }
                             } label: {
-                                HStack(spacing: 6) {
+                                HStack(spacing: 4) {
                                     Image(systemName: copiedDownloadURL ? "checkmark" : "doc.on.doc")
-                                    Text(copiedDownloadURL ? "已复制" : "复制")
+                                    Text(copiedDownloadURL ? "已复制" : "复制").lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                 }
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .buttonBorderShape(.capsule)
                         }
                     }
                 }

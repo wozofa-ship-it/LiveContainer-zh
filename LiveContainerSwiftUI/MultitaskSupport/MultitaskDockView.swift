@@ -1866,6 +1866,24 @@ extension Notification.Name {
             self.notifyDockCollapseChanged()
         }
     }
+
+    // czf900Fullscreen: 面板「收起/放大」定向幂等真全屏。
+    // 原收起只 toggleDockCollapse：已收起再点反展开、且从不
+    // 最大化台前窗（maximizeFrontmostWindow 注释写了收起专用
+    // 却没接上）；放大是 toggle：已最大化再点反还原小窗。
+    // Z 真机「不能全屏/收不起来」即此。定向：收起栏+最大化
+    // 台前窗，重复点保持全屏不反转。藏栏条件 isCollapsed &&
+    // isMaximized 随之成立，标题栏藏、浮动三钮显。
+    @objc public func czfCollapseAndFullscreenFrontmost() {
+        DispatchQueue.main.async {
+            if !self.isCollapsed {
+                self.isCollapsed = true
+                self.updateDockFrame()
+            }
+            self.maximizeFrontmostWindow()
+            self.notifyDockCollapseChanged()
+        }
+    }
     
     @objc public func notifyDockCollapseChanged() {
         self.updateDockFrame()
@@ -6455,7 +6473,7 @@ private struct RunningAppsStripView: View {
     // （均分 Spacer / 横滑间距）仍是各分支自己的事。
     private var collapseStripButton: some View {
         fixedButton(systemImage: "chevron.down", tile: Color(.systemGray5), glyph: .primary, label: "收起") {
-            dockManager.toggleDockCollapse()
+            dockManager.czfCollapseAndFullscreenFrontmost() // czf900Fullscreen
             onSwitch()
         }
     }
@@ -6476,7 +6494,7 @@ private struct RunningAppsStripView: View {
     // （arrow.up.left.and.arrow.down.right）。
     private var maximizeStripButton: some View {
         fixedButton(systemImage: "arrow.up.left.and.arrow.down.right", tile: Color(.systemGray5), glyph: .primary, label: "放大") {
-            dockManager.toggleMaximizeFrontmostWindow()
+            dockManager.czfCollapseAndFullscreenFrontmost() // czf900Fullscreen 定向放大不反还原
             onSwitch()
         }
     }
@@ -6484,7 +6502,7 @@ private struct RunningAppsStripView: View {
     // 固定按钮：浅底 + 深色图标（原来整块实心灰/红加白描边太
     // 重，用户点名丑）；关闭全部保留红色语义，但改浅红底红图标
     private func fixedButton(systemImage: String, tile: Color, glyph: Color, label: String, action: @escaping () -> Void) -> some View {
-        VStack(spacing: 4) {
+        fixedButtonWrap(VStack(spacing: 4) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12)
                     .fill(tile)
@@ -6499,8 +6517,13 @@ private struct RunningAppsStripView: View {
                 .lineLimit(1)
                 .frame(width: 60)
         }
-        .contentShape(Rectangle())
-        .onTapGesture { action() }
+        .contentShape(Rectangle()), action: action) // czf900TapClose
+    }
+    // czf900Tap: 原 onTapGesture 在横滑 ScrollView 里点按常被
+    // 滚动手势吞掉（收起点了没反应）；改 Button plain 样式，
+    // 点按优先、横滑照常。外观一字不变。
+    private func fixedButtonWrap(_ content: some View, action: @escaping () -> Void) -> some View {
+        Button(action: action) { content }.buttonStyle(.plain)
     }
 
     // 已打开的 App：点按切前台并最大化，长按切前台并小窗口

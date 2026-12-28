@@ -1371,7 +1371,11 @@ static const char kCZFAppearanceDrivenKey;
         }
         // 3.8.789：客场景高 = 窗口高 − 顶部铬合金（玻璃条 + 标题
         // 栏）；玻璃条高 0 时与原公式一字不差。
-        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - (self.navigationBar.frame.size.height + self.czfStripSpacer.frame.size.height)/self.scaleRatio);
+        // czf900Fullscreen: 藏栏全屏时栏高不扣——原公式恒扣
+        // navigationBar.frame 高，栏 hidden 后 frame 残留 44，
+        // 客场景矮一截、上下露带看着不全屏（Z 视频）。
+        CGFloat czfChromeH = self.navigationBar.hidden ? 0 : (self.navigationBar.frame.size.height + (self.czfStripSpacer.hidden ? 0 : self.czfStripSpacer.frame.size.height));
+        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - czfChromeH/self.scaleRatio);
         
         if(UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
             settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
@@ -1654,14 +1658,8 @@ static const char kCZFAppearanceDrivenKey;
         // czf881StripTransparent: 共用玻璃只盖标题栏本体，不再
         // 盖状态栏条——条区全透明，宿主壁纸原样透出（用户视频：
         // 状态栏融入壁纸、无霜带），三钮仍在条下顶栏胶囊里。
-        // czf896TopStrip: 已采到/落兜底统一色时背景必须盖满
-        // 状态条+标题栏;旧881透明条规矩在此无条件把顶锚打回
-        // 栏顶,updateVerticalConstraints 一跑(最大化/缩放/收起)
-        // 状态区就露宿主壁纸条(真机Mithka截图:白栏上方壁纸)。
-        // 只有底部栏模式或还没统一色时才只盖栏本体。
-        BOOL czfCoverStrip = !bottomWindowBar && self.czfBarUnifiedColor != nil;
-        self.czfBgTopToStripConstraint.active = czfCoverStrip;
-        self.czfBgTopToBarConstraint.active = !czfCoverStrip;
+        self.czfBgTopToStripConstraint.active = NO;
+        self.czfBgTopToBarConstraint.active = YES;
         self.czfSharedBarBackground.alpha = hideWindowBar ? 0 : 1;
         self.czfSharedBarBackground.hidden = hideWindowBar;
         [self.view sendSubviewToBack:self.czfSharedBarBackground];
