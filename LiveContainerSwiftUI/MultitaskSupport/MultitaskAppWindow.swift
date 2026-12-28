@@ -214,7 +214,7 @@ struct MultitaskAppWindow: View {
                         Color.clear.frame(height: sceneDelegate.window?.safeAreaInsets.top ?? 0)
                         czfNativeWindowBar(appInfo: appInfo)
                     }
-                    .background(czfBarColor ?? Color(.systemGroupedBackground))
+                    .background((czfBarColor ?? Color(.systemGroupedBackground)).opacity(0.88)) // czf902TopBar 半透明跟客顶色, 不再实色黑带
                     }
                     }
                     .task(id: czfBarResumeToken) { await czfBarColorLoop() }
@@ -379,9 +379,9 @@ struct MultitaskAppWindow: View {
 
     private func czfNativeBarButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .medium))
+            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
                 .foregroundStyle(czfBarIsLight ? Color(white: 0.15) : .white)
-                .frame(width: 44, height: 44)
+                .frame(width: 36, height: 44) // czf902TopBar 小紧凑
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(label)

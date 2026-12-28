@@ -1886,6 +1886,22 @@ extension Notification.Name {
         }
     }
     
+    // czf902Collapse: 收起按钮专用toggle(见patch902注释)。
+    @objc public func czfCollapseButtonTapped() {
+        DispatchQueue.main.async {
+            if self.isCollapsed {
+                self.isCollapsed = false
+                self.updateDockFrame()
+                self.notifyDockCollapseChanged()
+            } else {
+                self.isCollapsed = true
+                self.updateDockFrame()
+                self.maximizeFrontmostWindow()
+                self.notifyDockCollapseChanged()
+            }
+        }
+    }
+
     @objc public func notifyDockCollapseChanged() {
         self.updateDockFrame()
         // find fullscreen apps and hide its UINavigationBar
@@ -6474,7 +6490,7 @@ private struct RunningAppsStripView: View {
     // （均分 Spacer / 横滑间距）仍是各分支自己的事。
     private var collapseStripButton: some View {
         fixedButton(systemImage: "chevron.down", tile: Color(.systemGray5), glyph: .primary, label: "收起") {
-            dockManager.czfCollapseAndFullscreenFrontmost() // czf900Fullscreen
+            dockManager.czfCollapseButtonTapped() // czf902Collapse
             onSwitch()
         }
     }

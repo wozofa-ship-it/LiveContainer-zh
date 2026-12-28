@@ -97,6 +97,9 @@ static const char kCZFAppearanceDrivenKey;
 // 顶栏三钮随栏消失，客 App 内无路最小化/还原/关闭；浮动胶囊只在藏栏时
 // 出现，动作与顶栏三钮同源（minimize/maximize/closeWindow）。
 @property(nonatomic) UIView *czfFloatingWindowControls;
+// czf902TopBar: 浮动三钮染色层+按钮表, 采样落色时跟客顶色/对比。
+@property(nonatomic) UIView *czfFloatingTintView;
+@property(nonatomic) NSArray<UIButton *> *czfFloatingButtons;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -128,10 +131,24 @@ static const char kCZFAppearanceDrivenKey;
     if (self.czfBarUnifiedColor && fabs(orr-r) < 0.02 && fabs(og-g) < 0.02 && fabs(ob-b) < 0.02) return;
     self.czfBarUnifiedColor = color;
     self.appSceneVC.czfBarUnifiedColor = color;
-    self.czfSharedBarBackground.effect = nil;
-    self.czfBarBgTintView.backgroundColor = color;
-    self.czfBgTopToBarConstraint.active = NO;
-    self.czfBgTopToStripConstraint.active = YES;
+    // czf902TopBar: 旧写法effect=nil+实色+背景重钉状态条,
+    // 状态条+栏成一整条不透明黑带占高(901真机红圈), 还推翻
+    // 881状态条透明融入。改: 背景只盖44栏本体, 采样色0.82
+    // 透明叠超薄模糊跟客顶色又透气; 状态条保持透明。
+    if (!self.czfSharedBarBackground.effect) {
+        self.czfSharedBarBackground.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    }
+    self.czfBarBgTintView.backgroundColor = [color colorWithAlphaComponent:0.82];
+    self.czfBgTopToStripConstraint.active = NO;
+    self.czfBgTopToBarConstraint.active = YES;
+    // 浮动三钮跟同一采样色: 染色层0.45透明, 玻璃钮染同色。
+    self.czfFloatingTintView.backgroundColor = [color colorWithAlphaComponent:0.45];
+    if (@available(iOS 26.0, *)) {
+        UIVisualEffect *fx = [(UIVisualEffectView *)self.czfFloatingWindowControls effect];
+        if ([fx isKindOfClass:[UIGlassEffect class]]) {
+            [(UIGlassEffect *)fx setTintColor:[color colorWithAlphaComponent:0.45]];
+        }
+    }
     CGFloat lum = 0.299*r + 0.587*g + 0.114*b;
     UIColor *fg = lum > 0.6 ? [UIColor colorWithWhite:0.15 alpha:1.0] : [UIColor whiteColor];
     UINavigationBarAppearance *ap = [[UINavigationBarAppearance alloc] init];
@@ -143,6 +160,7 @@ static const char kCZFAppearanceDrivenKey;
     self.navigationBar.tintColor = fg;
     for (UIBarButtonItem *item in self.navigationItem.rightBarButtonItems) item.tintColor = fg;
     for (UIBarButtonItem *item in self.navigationItem.leftBarButtonItems) item.tintColor = fg;
+    for (UIButton *b in self.czfFloatingButtons) b.tintColor = fg; // czf902TopBar
     [self setNeedsStatusBarAppearanceUpdate];
     [self.appSceneVC setNeedsStatusBarAppearanceUpdate];
 }
@@ -649,42 +667,67 @@ static const char kCZFAppearanceDrivenKey;
     // 浮动窗口三钮胶囊（藏栏时才显，见 updateVerticalConstraints）：
     // 像截图顶栏右端 minus / expand / xmark，玻璃底、44pt 命中区。
     {
-        UIVisualEffectView *pill = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
-        pill.layer.cornerRadius = 22;
+        // czf902TopBar: 44pt大钮深色大胶囊压客顶行太丑(901真机),
+        // 改36pt小紧凑液态玻璃, iOS26原生UIGlassEffect可交互,
+        // 低版本超薄材质回落; 染色跟采样客顶色(见czfApply)。
+        UIVisualEffect *pillEffect;
+        if (@available(iOS 26.0, *)) {
+            UIGlassEffect *glass = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+            glass.interactive = YES;
+            pillEffect = glass;
+        } else {
+            pillEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+        }
+        UIVisualEffectView *pill = [[UIVisualEffectView alloc] initWithEffect:pillEffect];
+        pill.layer.cornerRadius = 18;
         pill.layer.masksToBounds = YES;
         pill.hidden = YES;
         pill.translatesAutoresizingMaskIntoConstraints = NO;
+        UIView *pillTint = [[UIView alloc] init];
+        pillTint.userInteractionEnabled = NO;
+        pillTint.translatesAutoresizingMaskIntoConstraints = NO;
+        [pill.contentView addSubview:pillTint];
+        [NSLayoutConstraint activateConstraints:@[
+            [pillTint.leadingAnchor constraintEqualToAnchor:pill.contentView.leadingAnchor],
+            [pillTint.trailingAnchor constraintEqualToAnchor:pill.contentView.trailingAnchor],
+            [pillTint.topAnchor constraintEqualToAnchor:pill.contentView.topAnchor],
+            [pillTint.bottomAnchor constraintEqualToAnchor:pill.contentView.bottomAnchor],
+        ]];
+        self.czfFloatingTintView = pillTint;
         UIStackView *row = [[UIStackView alloc] init];
         row.axis = UILayoutConstraintAxisHorizontal;
-        row.spacing = 2;
+        row.spacing = 0;
         row.translatesAutoresizingMaskIntoConstraints = NO;
         NSArray<NSArray *> *defs = @[
             @[@"minus.circle", @"最小化", NSStringFromSelector(@selector(minimizeWindow))],
             @[@"arrow.down.right.and.arrow.up.left.circle", @"还原窗口", NSStringFromSelector(@selector(maximizeWindow))],
             @[@"xmark.circle", @"关闭窗口", NSStringFromSelector(@selector(closeWindow))],
         ];
+        NSMutableArray<UIButton *> *pillButtons = [NSMutableArray array];
         for (NSArray *def in defs) {
             UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-            UIImage *img = [[UIImage systemImageNamed:def[0]] imageWithConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]];
+            UIImage *img = [[UIImage systemImageNamed:def[0]] imageWithConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium]];
             [b setImage:img forState:UIControlStateNormal];
-            b.tintColor = [UIColor secondaryLabelColor];
+            b.tintColor = [UIColor labelColor];
             b.accessibilityLabel = def[1];
             [b addTarget:self action:NSSelectorFromString(def[2]) forControlEvents:UIControlEventTouchUpInside];
-            [b.widthAnchor constraintEqualToConstant:44].active = YES;
-            [b.heightAnchor constraintEqualToConstant:44].active = YES;
+            [b.widthAnchor constraintEqualToConstant:36].active = YES;
+            [b.heightAnchor constraintEqualToConstant:36].active = YES;
             [row addArrangedSubview:b];
+            [pillButtons addObject:b];
         }
+        self.czfFloatingButtons = pillButtons;
         [pill.contentView addSubview:row];
         [NSLayoutConstraint activateConstraints:@[
-            [row.leadingAnchor constraintEqualToAnchor:pill.contentView.leadingAnchor constant:4],
-            [row.trailingAnchor constraintEqualToAnchor:pill.contentView.trailingAnchor constant:-4],
+            [row.leadingAnchor constraintEqualToAnchor:pill.contentView.leadingAnchor constant:3],
+            [row.trailingAnchor constraintEqualToAnchor:pill.contentView.trailingAnchor constant:-3],
             [row.topAnchor constraintEqualToAnchor:pill.contentView.topAnchor],
             [row.bottomAnchor constraintEqualToAnchor:pill.contentView.bottomAnchor],
         ]];
         [self.view addSubview:pill];
         [NSLayoutConstraint activateConstraints:@[
-            [pill.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:6],
-            [pill.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-10],
+            [pill.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:4],
+            [pill.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-8],
         ]];
         self.czfFloatingWindowControls = pill;
     }
