@@ -1629,7 +1629,10 @@ static const char kCZFAppearanceDrivenKey;
 
 - (void)updateVerticalConstraints {
     [self.view layoutIfNeeded];
-    [UIView animateWithDuration:0.3 animations:^{
+    // czf901SingleAnim: 最大化/还原过渡中本函数被外层动画块调用,
+    // 再自起一套0.3动画与外层同改frame/约束=双影撕裂(900真机)。
+    // 过渡中只同步执行, 继承外层动画; 平时照旧自带动效。
+    void (^czfApply)(void) = ^{
         BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
         // 用户 2026-11-03 令：最大化最小化栏恢复回来——标题栏
         // 不再随快捷栏收起 + 最大化自动藏（原上游沉浸全屏规则
@@ -1712,7 +1715,9 @@ static const char kCZFAppearanceDrivenKey;
         [NSLayoutConstraint activateConstraints:self.activatedVerticalConstraints];
 
         [self.view layoutIfNeeded];
-    }];
+    };
+    if (self.czfMaximizeAnimating) { czfApply(); }
+    else { [UIView animateWithDuration:0.3 animations:czfApply]; }
 }
 
 - (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings {
@@ -1776,9 +1781,9 @@ static const char kCZFAppearanceDrivenKey;
     CGFloat oobOffset = MAX(30, frame.size.width - 30);
     frame.origin.x = MAX(maxFrame.origin.x - oobOffset, MIN(CGRectGetMaxX(maxFrame) - frame.size.width + oobOffset, center.x - frame.size.width / 2));
     frame.origin.y = MAX(maxFrame.origin.y, MIN(center.y - frame.size.height / 2, CGRectGetMaxY(maxFrame) - frame.size.height));
-    [UIView animateWithDuration:0.3 animations:^{
-        self.view.frame = frame;
-    }];
+    // czf901SingleAnim: 同上, 过渡中不自起动画抢frame。
+    if (self.czfMaximizeAnimating) { self.view.frame = frame; }
+    else { [UIView animateWithDuration:0.3 animations:^{ self.view.frame = frame; }]; }
 }
 
 // 3.8.586（GEST-4）：还原用的小窗尺寸——originalFrame 被手动拖大（拉角/移窗时存的当前帧）后尺寸会等于最大帧，按它还原算出来还是大窗、看着像没反应；尺寸退化（<=0 或接近最大帧）时回落 setup 同款默认小窗（竖 320×524 / 横 480×364）。

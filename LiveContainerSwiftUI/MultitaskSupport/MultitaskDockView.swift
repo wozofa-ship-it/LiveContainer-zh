@@ -1039,10 +1039,11 @@ extension Notification.Name {
                 // 插回内容同一行为。非画中画分支一字不动。
                 view.isHidden = false
             } else {
+                // czf901SingleAnim: 只用transform缩放, 不再把frame
+                // 改成正方形再动画回原帧——客场景按正方形帧重排,
+                // 与缩放中的旧画面叠出双影(900真机)。
                 view.transform = CGAffineTransform(scaleX: 0.1, y: 0.1)
                 view.isHidden = false
-                let smaller = min(view.frame.size.width, view.frame.size.height)
-                view.frame.size = CGSize(width: smaller, height: smaller)
                 if let center { view.center = center }
             }
             
